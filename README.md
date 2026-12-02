@@ -1,84 +1,122 @@
-# wkgtkprinter
-HTML to PDF conversion library (with one simple function) using WebkitGtk (similar to wkhtmltopdf, but without the Qt part).
+# zhtml2pdf
 
-A simple snippet (glue code) written in C to demonstrate the conversion process of HTML to PDF using Gtk+ and WebkitGtk.
+`zhtml2pdf` is a Zig library for converting a local HTML file to PDF with
+WebKitGTK. It exports a C ABI, so the existing Node.js, PHP, Python, and Ruby
+FFI bindings continue to work.
 
-You can use this code to generate invoices from command line or from your software. you can use it from any programming language using libffi.
+The conversion result is returned as Base64-encoded PDF data. JavaScript is
+disabled by default, and printing can be customized with GTK print settings.
 
-Very minimalistic code, and easy to tweak, embed and understand. only one function does the conversion in synchronous way.
+Bindings are available for Python, Node.js, PHP, Ruby, Go, Rust, Java, and C#.
 
-example for use in multi-threaded non-gtk application (like web server)
-```c
-#include "wkgtkprinter.h"
-int main()
-{
- // start the main loop thread
- wkgtkprinter_gtk_mainloop_start_thread();
-...
-//from a thread, call to...
- wkgtkprinter_html2pdf(NULL, "<div style=\"background: #ff007e;overflow: hidden;\">HELLO WORLD!<br/>by wkgtkprinter</div>", NULL, "file://hello.pdf", print_settings, NULL);
+Each binding has an independent CI job and test target:
 
-...
-
- //close and join the main loop
- wkgtkprinter_gtk_mainloop_stop_thread();
-
-
- return 0;
-}
-```
-single threaded non-gtk should only contain:
-```c
-#include "wkgtkprinter.h"
-int main()
-{
- wkgtkprinter_gtk_init();
-...
-
- wkgtkprinter_html2pdf(...);
-
-...
-
- return 0;
-}
+```sh
+make binding-test-python
+make binding-test-node
+make binding-test-php
+make binding-test-ruby
+make binding-test-go
+make binding-test-rust
+make binding-test-java
+make binding-test-dotnet
 ```
 
-gtk application should use only the ```wkgtkprinter_html2pdf``` function.
+## Requirements
 
-function usage:
+- Zig 0.17.1 or newer
+- GTK 3
+- WebKitGTK 4.0
+- `pkg-config`
 
-```c
-void wkgtkprinter_html2pdf(const char* in_uri, const char* html_txt, const char* base_uri, const char* out_uri, const char* key_file_data, const char* default_stylesheet)
-// in_uri - the uri to load. eg. www.github.com (optional if raw html is supplied.)
-// html_txt - if in_uri is null, this html string will be rendered.
-// base_uri - the URI of the environment of the html. in brief, the path that all the assets (images,css files etc.) are relative to (mandatory if in_uri is null).
-// out_uri - the destination pdf file in URI format. something like: file:///home/user/pdf_out/x.pdf
-// key_file_data - (can be null) advanced printing setting in INI style. for example:
-/*
-"[Print Settings]\n"
-    "quality=high\n"
-    "resolution-x=320\n"
-    "resolution-y=320\n"
-    "resolution=320\n"
-    "output-file-format=pdf\n"
-    "printer=Print to File\n"
-    "page-set=all\n"
-    "\n"
-            "[Page Setup]\n"
-            "PPDName=A4\n"
-            "DisplayName=A4\n"
-            "Width=210\n"
-            "Height=297\n"
-            "MarginTop=6.35\n"
-            "MarginBottom=14.224\n"
-            "MarginLeft=6.35\n"
-            "MarginRight=6.35\n"
-            "Orientation=landscape\n"
-(Orientation key can be either landscape or portrait)
-(printer key must be equal to "Print to File" as above.)
-*/
+WebKitGTK is a Linux port and is not available on macOS through Homebrew.
+On macOS, unit tests can still be run with `zig build test`; build the shared
+library and run the integration test on Linux or in a Linux container.
 
+## Build
 
-// default_stylesheet - (can be null) stylesheet to override the default css of the webview.
+```sh
+zig build -Doptimize=ReleaseSafe
 ```
 
+This installs:
+
+- `zig-out/lib/libzhtml2pdf.so`
+- `zig-out/include/zhtml2pdf.h`
+
+The Makefile is a convenience wrapper:
+
+```sh
+make
+make test
+```
+
+Make the shared library discoverable when using an FFI binding:
+
+```sh
+export LD_LIBRARY_PATH="$PWD/zig-out/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+```
+
+## C API
+
+Include [zhtml2pdf.h](zhtml2pdf.h).
+
+```c
+init_zhtml2pdf();
+zhtml2pdf("file:///path/to/document.html", settings_ini, css_override);
+
+const unsigned char *encoded = zhtml2pdf_base64_content();
+int encoded_size = zhtml2pdf_base64_content_size();
+
+/* Always consume and release the result before another conversion. */
+zhtml2pdf_base64_content_free();
+deinit_zhtml2pdf();
+```
+
+`settings_ini` and `css_override` may be `NULL`. Only `file://` input URIs are
+accepted; network schemes are rejected to prevent SSRF. `settings_ini` contains GTK
+`[Print Settings]` and `[Page Setup]` key-file data. `css_override` is CSS
+source injected at the user style level.
+
+For a non-GTK application, initialize with `init_zhtml2pdf()` before converting
+on the same thread. Multithreaded applications must use the dedicated GLib loop:
+
+```c
+init_loop_zhtml2pdf();
+/* conversions */
+deinit_loop_zhtml2pdf();
+```
+
+## Development
+
+[![CI](https://github.com/gnudles/wkgtkprinter/actions/workflows/ci.yml/badge.svg)](https://github.com/gnudles/wkgtkprinter/actions/workflows/ci.yml)
+
+```sh
+zig build test
+```
+
+Unit tests do not require WebKitGTK. Building the shared library does require
+the system WebKitGTK development package.
+
+## Safety model
+
+- Concurrent conversions are serialized.
+- Successful output stays reserved until `zhtml2pdf_base64_content_free()`.
+- Every conversion uses a random `/tmp/zhtml2pdf-*.pdf` file.
+- Loading and printing time out after 60 seconds.
+- Network URLs and outbound WebKit requests are blocked. Local HTML can still
+  reference local files, so sandbox untrusted documents at the process or
+  container level if local-file access is not trusted.
+
+Run the WebKitGTK end-to-end conversion test with:
+
+```sh
+zig build integration-test
+```
+
+This test requires WebKitGTK and a display server. In CI or on a headless Linux
+host it can be run through Xvfb:
+
+```sh
+xvfb-run zig build integration-test
+```

@@ -59,6 +59,16 @@ Thumbs.db
 *.vcxproj
 *vcxproj.*
 
+# Zig build output
+.zig-cache/
+zig-out/
+
+# Binding build output
+bindings/rust/target/
+bindings/java/target/
+bindings/dotnet/**/bin/
+bindings/dotnet/**/obj/
+
 # MinGW generated files
 *.Debug
 *.Release

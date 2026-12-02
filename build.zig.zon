@@ -1,0 +1,14 @@
+.{
+    .name = .zhtml2pdf,
+    .version = "0.1.0",
+    .fingerprint = 0xdb96a6afa25e4398,
+    .minimum_zig_version = "0.17.1",
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+        "zhtml2pdf.h",
+        "LICENSE",
+        "README.md",
+    },
+}

@@ -1,10 +1,39 @@
-PKG_CONF = `pkg-config --libs --cflags gtk+-3.0 webkit2gtk-4.0`
-all: libwkgtkprinter.so wkgtkprinter
-libwkgtkprinter.so: wkgtkprinter.c Makefile
-	gcc -g -shared -fPIC -o libwkgtkprinter.so wkgtkprinter.c $(PKG_CONF)
-threaded_example: libwkgtkprinter.so threaded_example.c Makefile
-	gcc -g -o threaded_example threaded_example.c -L. -lwkgtkprinter $(PKG_CONF)
-gui_example_deprecated: gui_example_deprecated.c
-	gcc -o gui_example_deprecated gui_example_deprecated.c $(PKG_CONF)
-wkgtkprinter: libwkgtkprinter.so main.c
-	gcc -g -o wkgtkprinter main.c -L. -lwkgtkprinter $(PKG_CONF)
+ZIG ?= zig
+
+all:
+	$(ZIG) build -Doptimize=ReleaseSafe
+
+test:
+	$(ZIG) build test
+
+binding-test-python:
+	python3 -m unittest discover -s bindings/python/tests -v
+
+binding-test-node:
+	node --test bindings/nodejs/zhtml2pdf.test.js
+
+binding-test-php:
+	php bindings/php/tests/zhtml2pdf.php
+
+binding-test-ruby:
+	ruby bindings/ruby/spec/converter_spec.rb
+
+binding-test-go:
+	cd bindings/go && go test ./...
+
+binding-test-rust:
+	cd bindings/rust && cargo test
+
+binding-test-java:
+	cd bindings/java && mvn test
+
+binding-test-dotnet:
+	dotnet run --project bindings/dotnet/ZHtml2Pdf.Tests
+
+integration-test:
+	$(ZIG) build integration-test
+
+.PHONY: all test integration-test binding-test-python binding-test-node binding-test-php binding-test-ruby binding-test-go binding-test-rust binding-test-java binding-test-dotnet clean
+
+clean:
+	rm -rf zig-out .zig-cache
