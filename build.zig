@@ -3,6 +3,11 @@ const std = @import("std");
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
+    const sanitize_thread = b.option(
+        bool,
+        "sanitize-thread",
+        "Enable ThreadSanitizer for the Zig core",
+    ) orelse false;
     const webkit_package = b.option(
         []const u8,
         "webkit-package",
@@ -61,6 +66,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
         .link_libc = true,
+        .sanitize_thread = sanitize_thread,
         .imports = &.{
             .{ .name = "c", .module = c_bindings.createModule() },
         },
@@ -104,4 +110,19 @@ pub fn build(b: *std.Build) void {
         "Run the WebKitGTK HTML-to-PDF integration test",
     );
     integration_step.dependOn(&run_integration_tests.step);
+
+    const valgrind = b.addSystemCommand(&.{
+        "xvfb-run",
+        "-a",
+        "valgrind",
+        "--error-exitcode=99",
+        "--leak-check=full",
+        "--show-leak-kinds=definite",
+    });
+    valgrind.addArtifactArg(integration_tests);
+    const valgrind_step = b.step(
+        "integration-valgrind",
+        "Run WebKitGTK integration tests under Valgrind",
+    );
+    valgrind_step.dependOn(&valgrind.step);
 }

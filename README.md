@@ -104,9 +104,11 @@ the system WebKitGTK development package.
 - Successful output stays reserved until `zhtml2pdf_base64_content_free()`.
 - Every conversion uses a random `/tmp/zhtml2pdf-*.pdf` file.
 - Loading and printing time out after 60 seconds.
-- Network URLs and outbound WebKit requests are blocked. Local HTML can still
-  reference local files, so sandbox untrusted documents at the process or
-  container level if local-file access is not trusted.
+- Network URLs and outbound WebKit requests are blocked.
+- Secondary `file://`, `data:`, and network resource requests are blocked;
+  only the requested top-level HTML file may be loaded.
+- Active work can be cancelled with `zhtml2pdf_cancel()`.
+- The timeout can be adjusted with `zhtml2pdf_set_timeout_ms()`.
 
 Run the WebKitGTK end-to-end conversion test with:
 
@@ -120,3 +122,14 @@ host it can be run through Xvfb:
 ```sh
 xvfb-run zig build integration-test
 ```
+
+Memory and concurrency diagnostics are available through:
+
+```sh
+make integration-valgrind
+make integration-tsan
+```
+
+Zig 0.17 does not provide AddressSanitizer instrumentation for Zig code.
+Valgrind performs the memory/error instrumentation; ThreadSanitizer covers the
+race-sensitive Zig paths.

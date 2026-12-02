@@ -9,6 +9,8 @@ public interface IBackend
     int Convert(string input, string? settings, string? css);
     byte[] Content(int size);
     void Free();
+    void Cancel();
+    void SetTimeout(uint milliseconds);
 }
 
 public sealed class Converter : IDisposable
@@ -53,6 +55,17 @@ public sealed class Converter : IDisposable
             closed = true;
             backend.Deinit();
         }
+
+        public void Cancel()
+        {
+            backend.Cancel();
+        }
+
+        public void SetTimeout(uint milliseconds)
+        {
+            ArgumentOutOfRangeException.ThrowIfZero(milliseconds);
+            backend.SetTimeout(milliseconds);
+        }
     }
 
     private sealed class NativeBackend(string? libraryPath) : IBackend
@@ -82,6 +95,9 @@ public sealed class Converter : IDisposable
             return new ReadOnlySpan<byte>(pointer.ToPointer(), size).ToArray();
         }
         public void Free() => Load<Action>("zhtml2pdf_base64_content_free")();
+        public void Cancel() => Load<Action>("zhtml2pdf_cancel")();
+        public void SetTimeout(uint milliseconds) =>
+            Load<TimeoutDelegate>("zhtml2pdf_set_timeout_ms")(milliseconds);
 
         private delegate void ConvertDelegate(
             [MarshalAs(UnmanagedType.LPUTF8Str)] string input,
@@ -89,5 +105,6 @@ public sealed class Converter : IDisposable
             [MarshalAs(UnmanagedType.LPUTF8Str)] string? css);
         private delegate int SizeDelegate();
         private delegate nint ContentDelegate();
+        private delegate void TimeoutDelegate(uint milliseconds);
     }
 }

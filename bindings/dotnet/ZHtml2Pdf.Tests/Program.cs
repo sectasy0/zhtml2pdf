@@ -20,4 +20,6 @@ sealed class FakeBackend : IBackend
     public int Convert(string input, string? settings, string? css) => 4;
     public byte[] Content(int size) => "UERG"u8.ToArray();
     public void Free() => FreeCalls++;
+    public void Cancel() { }
+    public void SetTimeout(uint milliseconds) { }
 }

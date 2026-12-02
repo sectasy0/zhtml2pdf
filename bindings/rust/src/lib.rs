@@ -16,6 +16,8 @@ pub trait Backend: Send {
     ) -> Result<usize, String>;
     fn content(&self, size: usize) -> Result<Vec<u8>, String>;
     fn free(&self);
+    fn cancel(&self);
+    fn set_timeout(&self, timeout_ms: u32);
 }
 
 pub struct Converter {
@@ -59,6 +61,24 @@ impl Converter {
         }
         Ok(())
     }
+
+    pub fn cancel(&self) -> Result<(), String> {
+        let backend = self.backend.lock().map_err(|_| "converter lock poisoned")?;
+        backend.as_ref().ok_or("converter is closed")?.cancel();
+        Ok(())
+    }
+
+    pub fn set_timeout(&self, timeout_ms: u32) -> Result<(), String> {
+        if timeout_ms == 0 {
+            return Err("timeout must be positive".into());
+        }
+        let backend = self.backend.lock().map_err(|_| "converter lock poisoned")?;
+        backend
+            .as_ref()
+            .ok_or("converter is closed")?
+            .set_timeout(timeout_ms);
+        Ok(())
+    }
 }
 
 struct NativeBackend {
@@ -69,6 +89,8 @@ struct NativeBackend {
     content: unsafe extern "C" fn() -> *const u8,
     size: unsafe extern "C" fn() -> c_int,
     free: unsafe extern "C" fn(),
+    cancel: unsafe extern "C" fn(),
+    set_timeout: unsafe extern "C" fn(u32),
 }
 
 impl NativeBackend {
@@ -91,6 +113,12 @@ impl NativeBackend {
                     .map_err(|e| e.to_string())?,
                 free: *library
                     .get(b"zhtml2pdf_base64_content_free\0")
+                    .map_err(|e| e.to_string())?,
+                cancel: *library
+                    .get(b"zhtml2pdf_cancel\0")
+                    .map_err(|e| e.to_string())?,
+                set_timeout: *library
+                    .get(b"zhtml2pdf_set_timeout_ms\0")
                     .map_err(|e| e.to_string())?,
                 _library: library,
             };
@@ -140,6 +168,12 @@ impl Backend for NativeBackend {
     fn free(&self) {
         unsafe { (self.free)() }
     }
+    fn cancel(&self) {
+        unsafe { (self.cancel)() }
+    }
+    fn set_timeout(&self, timeout_ms: u32) {
+        unsafe { (self.set_timeout)(timeout_ms) }
+    }
 }
 
 impl Drop for Converter {
@@ -172,6 +206,8 @@ mod tests {
         fn free(&self) {
             self.frees.fetch_add(1, Ordering::SeqCst);
         }
+        fn cancel(&self) {}
+        fn set_timeout(&self, _: u32) {}
     }
 
     #[test]

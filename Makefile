@@ -33,7 +33,13 @@ binding-test-dotnet:
 integration-test:
 	$(ZIG) build integration-test
 
-.PHONY: all test integration-test binding-test-python binding-test-node binding-test-php binding-test-ruby binding-test-go binding-test-rust binding-test-java binding-test-dotnet clean
+integration-valgrind:
+	$(ZIG) build integration-valgrind
+
+integration-tsan:
+	$(ZIG) build integration-test -Dsanitize-thread=true
+
+.PHONY: all test integration-test integration-valgrind integration-tsan binding-test-python binding-test-node binding-test-php binding-test-ruby binding-test-go binding-test-rust binding-test-java binding-test-dotnet clean
 
 clean:
 	rm -rf zig-out .zig-cache

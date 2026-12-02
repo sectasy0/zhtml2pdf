@@ -32,6 +32,10 @@ class ZHtml2Pdf:
         self.lib.zhtml2pdf_base64_content_size.restype = ctypes.c_int
         self.lib.zhtml2pdf_base64_content_free.argtypes = []
         self.lib.zhtml2pdf_base64_content_free.restype = None
+        self.lib.zhtml2pdf_cancel.argtypes = []
+        self.lib.zhtml2pdf_cancel.restype = None
+        self.lib.zhtml2pdf_set_timeout_ms.argtypes = [ctypes.c_uint32]
+        self.lib.zhtml2pdf_set_timeout_ms.restype = None
         self.lib.init_zhtml2pdf()
         self._closed = False
 
@@ -48,6 +52,14 @@ class ZHtml2Pdf:
 
     def __exit__(self, exc_type, exc_value, traceback):
         self.close()
+
+    def cancel(self):
+        self.lib.zhtml2pdf_cancel()
+
+    def set_timeout_ms(self, timeout_ms):
+        if timeout_ms <= 0:
+            raise ValueError("timeout_ms must be positive")
+        self.lib.zhtml2pdf_set_timeout_ms(timeout_ms)
 
     @staticmethod
     def _as_c_string(value):

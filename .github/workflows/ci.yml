@@ -96,6 +96,7 @@ jobs:
           sudo apt-get install --yes \
             libwebkit2gtk-4.1-dev \
             pkg-config \
+            valgrind \
             xvfb
 
       - name: Cache Zig build data
@@ -113,6 +114,12 @@ jobs:
 
       - name: Run WebKitGTK integration tests
         run: xvfb-run -a zig build integration-test -Dwebkit-package=webkit2gtk-4.1
+
+      - name: Run ThreadSanitizer integration tests
+        run: xvfb-run -a zig build integration-test -Dwebkit-package=webkit2gtk-4.1 -Dsanitize-thread=true
+
+      - name: Run Valgrind integration tests
+        run: zig build integration-valgrind -Dwebkit-package=webkit2gtk-4.1
 
   bindings-python:
     name: Binding tests (Python)

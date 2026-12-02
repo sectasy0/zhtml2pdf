@@ -4,7 +4,7 @@ const file_io = @import("file_io.zig");
 const temporary = @import("temporary.zig");
 const c = @import("c");
 
-const conversion_timeout_ms: c.guint = 60_000;
+const default_conversion_timeout_ms: u32 = 60_000;
 
 const Context = extern struct {
     operation: ?*c.WebKitPrintOperation,
@@ -12,6 +12,8 @@ const Context = extern struct {
     timed_out: *bool,
     failed: bool,
     print_started: bool,
+    cancellation_epoch: u64,
+    initial_uri: [*:0]const u8,
 };
 
 const Conversion = struct {
@@ -29,6 +31,9 @@ var background_loop_stop: std.atomic.Value(bool) = .init(false);
 var conversion_lock: std.atomic.Value(bool) = .init(false);
 var result_reserved: std.atomic.Value(bool) = .init(false);
 var pdf_content: ?[]u8 = null;
+var cancellation_epoch: std.atomic.Value(u64) = .init(0);
+var active_conversion: std.atomic.Value(bool) = .init(false);
+var conversion_timeout_ms: std.atomic.Value(u32) = .init(default_conversion_timeout_ms);
 
 pub export fn init_zhtml2pdf() callconv(.c) void {
     lockConversion();
@@ -74,7 +79,7 @@ pub export fn init_loop_zhtml2pdf() callconv(.c) void {
     };
 
     while (!background_loop_ready.load(.acquire)) {
-        std.Thread.sleep(std.time.ns_per_ms);
+        std.Thread.yield() catch {};
     }
 }
 
@@ -107,8 +112,13 @@ pub export fn zhtml2pdf(
     }
 
     lockConversion();
+    active_conversion.store(true, .release);
+    const conversion_epoch = cancellation_epoch.load(.acquire);
     var keep_lock = false;
-    defer if (!keep_lock) unlockConversion();
+    defer {
+        active_conversion.store(false, .release);
+        if (!keep_lock) unlockConversion();
+    }
 
     var conversion = Conversion{
         .input = input.?,
@@ -132,6 +142,7 @@ pub export fn zhtml2pdf(
             .condition = &condition,
             .finished = &finished,
             .converted = false,
+            .cancellation_epoch = conversion_epoch,
         };
         if (c.g_idle_add(scheduledConversion, &request) == 0) {
             std.log.err("zhtml2pdf: unable to schedule conversion", .{});
@@ -145,7 +156,20 @@ pub export fn zhtml2pdf(
         return;
     }
 
-    keep_lock = convert(&conversion);
+    keep_lock = convert(&conversion, conversion_epoch);
+}
+
+pub export fn zhtml2pdf_cancel() callconv(.c) void {
+    _ = cancellation_epoch.fetchAdd(1, .acq_rel);
+    c.g_main_context_wakeup(c.g_main_context_default());
+}
+
+pub export fn zhtml2pdf_is_converting() callconv(.c) c.gboolean {
+    return if (active_conversion.load(.acquire)) 1 else 0;
+}
+
+pub export fn zhtml2pdf_set_timeout_ms(timeout_ms: u32) callconv(.c) void {
+    conversion_timeout_ms.store(@max(1, @min(timeout_ms, 3_600_000)), .release);
 }
 
 pub export fn zhtml2pdf_base64_content() callconv(.c) ?[*]u8 {
@@ -192,11 +216,12 @@ const ScheduledConversion = struct {
     condition: *std.Io.Condition,
     finished: *bool,
     converted: bool,
+    cancellation_epoch: u64,
 };
 
 fn scheduledConversion(user_data: ?*anyopaque) callconv(.c) c.gboolean {
     const request: *ScheduledConversion = @ptrCast(@alignCast(user_data));
-    request.converted = convert(&request.conversion);
+    request.converted = convert(&request.conversion, request.cancellation_epoch);
 
     request.mutex.lockUncancelable(request.io);
     request.finished.* = true;
@@ -205,7 +230,7 @@ fn scheduledConversion(user_data: ?*anyopaque) callconv(.c) c.gboolean {
     return c.G_SOURCE_REMOVE;
 }
 
-fn convert(params: *const Conversion) bool {
+fn convert(params: *const Conversion, conversion_epoch: u64) bool {
     clearPdfContent();
     const output = temporary.TemporaryPdf.init(std.heap.page_allocator) catch |err| {
         std.log.err("zhtml2pdf: unable to create temporary PDF: {s}", .{@errorName(err)});
@@ -242,7 +267,13 @@ fn convert(params: *const Conversion) bool {
         defer c.g_key_file_free(key_file);
 
         var error_ptr: ?*c.GError = null;
-        if (c.g_key_file_load_from_data(key_file, settings_ini, -1, c.G_KEY_FILE_NONE, &error_ptr) == 0) {
+        if (c.g_key_file_load_from_data(
+            key_file,
+            settings_ini,
+            std.math.maxInt(c.gsize),
+            c.G_KEY_FILE_NONE,
+            &error_ptr,
+        ) == 0) {
             reportError("invalid print settings", error_ptr);
             return false;
         }
@@ -294,6 +325,8 @@ fn convert(params: *const Conversion) bool {
     c.webkit_settings_set_enable_html5_database(view_settings, 0);
     c.webkit_settings_set_enable_html5_local_storage(view_settings, 0);
     c.webkit_settings_set_enable_offline_web_application_cache(view_settings, 0);
+    c.webkit_settings_set_allow_file_access_from_file_urls(view_settings, 0);
+    c.webkit_settings_set_allow_universal_access_from_file_urls(view_settings, 0);
 
     if (params.css_override) |css_override| {
         const manager = c.webkit_web_view_get_user_content_manager(web_view);
@@ -327,12 +360,16 @@ fn convert(params: *const Conversion) bool {
         .timed_out = &timed_out,
         .failed = false,
         .print_started = false,
+        .cancellation_epoch = conversion_epoch,
+        .initial_uri = params.input,
     };
-    _ = c.g_signal_connect_data(@ptrCast(operation), "finished", @ptrCast(&printFinished), &context, null, 0);
-    _ = c.g_signal_connect_data(@ptrCast(web_view), "load-changed", @ptrCast(&loadChanged), &context, null, 0);
-    _ = c.g_signal_connect_data(@ptrCast(web_view), "load-failed", @ptrCast(&loadFailed), &context, null, 0);
+    const print_handler = c.g_signal_connect_data(@ptrCast(operation), "finished", @ptrCast(&printFinished), &context, null, 0);
+    const load_changed_handler = c.g_signal_connect_data(@ptrCast(web_view), "load-changed", @ptrCast(&loadChanged), &context, null, 0);
+    const load_failed_handler = c.g_signal_connect_data(@ptrCast(web_view), "load-failed", @ptrCast(&loadFailed), &context, null, 0);
+    const policy_handler = c.g_signal_connect_data(@ptrCast(web_view), "decide-policy", @ptrCast(&decidePolicy), &context, null, 0);
 
-    const timeout_id = c.g_timeout_add(conversion_timeout_ms, conversionTimeout, &context);
+    const timeout_ms = conversion_timeout_ms.load(.acquire);
+    const timeout_id = c.g_timeout_add(timeout_ms, conversionTimeout, &context);
     if (timeout_id == 0) {
         std.log.err("zhtml2pdf: unable to schedule conversion timeout", .{});
         return false;
@@ -340,10 +377,19 @@ fn convert(params: *const Conversion) bool {
 
     c.webkit_web_view_load_uri(web_view, params.input);
     while (!finished.load(.acquire)) {
+        if (isCancelled(conversion_epoch)) {
+            context.failed = true;
+            c.webkit_web_view_stop_loading(web_view);
+            std.log.info("zhtml2pdf: conversion cancelled", .{});
+            break;
+        }
         _ = c.g_main_context_iteration(null, 1);
     }
-
     if (!timed_out) _ = c.g_source_remove(timeout_id);
+    c.g_signal_handler_disconnect(@ptrCast(operation), print_handler);
+    c.g_signal_handler_disconnect(@ptrCast(web_view), load_changed_handler);
+    c.g_signal_handler_disconnect(@ptrCast(web_view), load_failed_handler);
+    c.g_signal_handler_disconnect(@ptrCast(web_view), policy_handler);
     if (context.failed or timed_out) return false;
     return readPdf(output.path);
 }
@@ -366,7 +412,7 @@ fn conversionTimeout(user_data: ?*anyopaque) callconv(.c) c.gboolean {
     context.failed = true;
     context.timed_out.* = true;
     context.finished.store(true, .release);
-    std.log.err("zhtml2pdf: conversion timed out after {d} ms", .{conversion_timeout_ms});
+    std.log.err("zhtml2pdf: conversion timed out after {d} ms", .{conversion_timeout_ms.load(.acquire)});
     return c.G_SOURCE_REMOVE;
 }
 
@@ -385,9 +431,44 @@ fn loadFailed(
     } else {
         std.log.err("zhtml2pdf: unable to load {s}", .{spanCString(uri)});
     }
+
     const context: *Context = @ptrCast(@alignCast(user_data));
     context.failed = true;
     context.finished.store(true, .release);
+}
+
+fn decidePolicy(
+    _: ?*c.WebKitWebView,
+    decision: ?*c.WebKitPolicyDecision,
+    decision_type: c.WebKitPolicyDecisionType,
+    user_data: ?*anyopaque,
+) callconv(.c) c.gboolean {
+    const context: *Context = @ptrCast(@alignCast(user_data));
+    const uri = switch (decision_type) {
+        c.WEBKIT_POLICY_DECISION_TYPE_RESPONSE => blk: {
+            const response: *c.WebKitResponsePolicyDecision = @ptrCast(@alignCast(decision));
+            const request = c.webkit_response_policy_decision_get_request(response) orelse {
+                break :blk null;
+            };
+            break :blk c.webkit_uri_request_get_uri(request);
+        },
+        c.WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION,
+        c.WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION,
+        => blk: {
+            const navigation: *c.WebKitNavigationPolicyDecision = @ptrCast(@alignCast(decision));
+            const request = c.webkit_navigation_policy_decision_get_request(navigation) orelse {
+                break :blk null;
+            };
+            break :blk c.webkit_uri_request_get_uri(request);
+        },
+        else => return 0,
+    };
+
+    if (uri == null or !temporary.isAllowedResource(std.mem.span(context.initial_uri), std.mem.span(uri.?))) {
+        c.webkit_policy_decision_ignore(decision);
+        return 1;
+    }
+    return 0;
 }
 
 fn readPdf(path: []const u8) bool {
@@ -415,8 +496,12 @@ fn readPdf(path: []const u8) bool {
 
 fn lockConversion() void {
     while (conversion_lock.cmpxchgWeak(false, true, .acquire, .monotonic) != null) {
-        std.Thread.yield() catch std.Thread.sleep(std.time.ns_per_ms);
+        std.Thread.yield() catch {};
     }
+}
+
+fn isCancelled(expected_epoch: u64) bool {
+    return cancellation_epoch.load(.acquire) != expected_epoch;
 }
 
 fn unlockConversion() void {

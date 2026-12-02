@@ -26,6 +26,7 @@ class FakeLibrary:
         self.free_called = False
         self.conversion_args = None
         self.deinit_calls = 0
+        self.timeout_ms = None
         self.output = ctypes.create_string_buffer(b"UERG")
         self.output_pointer = ctypes.cast(
             self.output, ctypes.POINTER(ctypes.c_ubyte)
@@ -42,6 +43,10 @@ class FakeLibrary:
         self.zhtml2pdf_base64_content_size = FakeFunction(lambda: 4)
         self.zhtml2pdf_base64_content_free = FakeFunction(
             lambda: setattr(self, "free_called", True)
+        )
+        self.zhtml2pdf_cancel = FakeFunction(lambda: None)
+        self.zhtml2pdf_set_timeout_ms = FakeFunction(
+            lambda value: setattr(self, "timeout_ms", value)
         )
 
     def _deinit(self):
@@ -90,6 +95,12 @@ class ZHtml2PdfTests(unittest.TestCase):
         self.assertEqual(1, self.library.deinit_calls)
         with self.assertRaisesRegex(RuntimeError, "closed"):
             self.converter.convert("file:///input.html")
+
+    def test_timeout_configuration_is_forwarded(self):
+        self.converter.set_timeout_ms(250)
+        self.assertEqual(250, self.library.timeout_ms)
+        with self.assertRaises(ValueError):
+            self.converter.set_timeout_ms(0)
 
 
 if __name__ == "__main__":

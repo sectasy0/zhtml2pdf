@@ -22,7 +22,9 @@ func (f *fakeBackend) Content(int) ([]byte, error) {
 	}
 	return append([]byte(nil), f.output...), nil
 }
-func (f *fakeBackend) Free() { f.frees++ }
+func (f *fakeBackend) Free()             { f.frees++ }
+func (f *fakeBackend) Cancel()           {}
+func (f *fakeBackend) SetTimeout(uint32) {}
 
 func TestConvertCopiesAndFrees(t *testing.T) {
 	fake := &fakeBackend{output: []byte("UERG"), size: 4, contentOK: true}

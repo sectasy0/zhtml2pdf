@@ -12,6 +12,8 @@ module ZHtml2Pdf
       attach_function :zhtml2pdf_base64_content, [], :pointer
       attach_function :zhtml2pdf_base64_content_size, [], :int
       attach_function :zhtml2pdf_base64_content_free, [], :void
+      attach_function :zhtml2pdf_cancel, [], :void
+      attach_function :zhtml2pdf_set_timeout_ms, [:uint], :void
     end
   end
 
@@ -59,5 +61,14 @@ module ZHtml2Pdf
     end
 
     alias close _finalize
+
+    def cancel
+      @library.zhtml2pdf_cancel
+    end
+
+    def timeout_ms=(timeout_ms)
+      raise ArgumentError, 'timeout_ms must be positive' unless timeout_ms.positive?
+      @library.zhtml2pdf_set_timeout_ms(timeout_ms)
+    end
   end
 end

@@ -18,6 +18,8 @@ class ZHtml2PdfTest {
         public Pointer zhtml2pdf_base64_content() { return memory; }
         public int zhtml2pdf_base64_content_size() { return 4; }
         public void zhtml2pdf_base64_content_free() { frees++; }
+        public void zhtml2pdf_cancel() {}
+        public void zhtml2pdf_set_timeout_ms(int timeoutMs) {}
     }
 
     @Test

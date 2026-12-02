@@ -6,7 +6,9 @@ const libzhtml2pdf = ffi.Library('libzhtml2pdf', {
   'zhtml2pdf': ['void', ['string', 'string', 'string']],
   'zhtml2pdf_base64_content': ['pointer', []],
   'zhtml2pdf_base64_content_size': ['int', []],
-  'zhtml2pdf_base64_content_free': ['void', []]
+  'zhtml2pdf_base64_content_free': ['void', []],
+  'zhtml2pdf_cancel': ['void', []],
+  'zhtml2pdf_set_timeout_ms': ['void', ['uint32']]
 });
 
 class Converter {
@@ -38,6 +40,17 @@ class Converter {
     if (this.closed) return;
     this.closed = true;
     this.library.deinit_zhtml2pdf();
+  }
+
+  cancel() {
+    this.library.zhtml2pdf_cancel();
+  }
+
+  setTimeoutMs(timeoutMs) {
+    if (!Number.isInteger(timeoutMs) || timeoutMs <= 0) {
+      throw new RangeError('timeoutMs must be a positive integer');
+    }
+    this.library.zhtml2pdf_set_timeout_ms(timeoutMs);
   }
 }
 

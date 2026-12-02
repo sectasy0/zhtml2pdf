@@ -20,6 +20,9 @@ static void call_convert(void *symbol, const char *input, const char *settings, 
 }
 static unsigned char *call_content(void *symbol) { return ((content_fn)symbol)(); }
 static int call_size(void *symbol) { return ((size_fn)symbol)(); }
+static void call_timeout(void *symbol, uint32_t timeout) {
+	((void (*)(uint32_t))symbol)(timeout);
+}
 */
 import "C"
 
@@ -37,6 +40,8 @@ type backend interface {
 	Convert(input, settings, css string) int
 	Content(size int) ([]byte, error)
 	Free()
+	Cancel()
+	SetTimeout(time uint32)
 }
 
 type Converter struct {
@@ -84,14 +89,27 @@ func (c *Converter) Close() error {
 	if c.closed {
 		return nil
 	}
+
 	c.closed = true
 	c.backend.Deinit()
 	return nil
 }
 
+func (c *Converter) Cancel() {
+	c.backend.Cancel()
+}
+
+func (c *Converter) SetTimeout(ms uint32) error {
+	if ms == 0 {
+		return errors.New("timeout must be positive")
+	}
+	c.backend.SetTimeout(ms)
+	return nil
+}
+
 type nativeBackend struct {
-	handle                                     unsafe.Pointer
-	init, deinit, convert, content, size, free unsafe.Pointer
+	handle                                                         unsafe.Pointer
+	init, deinit, convert, content, size, free, cancel, setTimeout unsafe.Pointer
 }
 
 func openNative(path string) (*nativeBackend, error) {
@@ -112,6 +130,8 @@ func openNative(path string) (*nativeBackend, error) {
 		{"zhtml2pdf_base64_content", &native.content},
 		{"zhtml2pdf_base64_content_size", &native.size},
 		{"zhtml2pdf_base64_content_free", &native.free},
+		{"zhtml2pdf_cancel", &native.cancel},
+		{"zhtml2pdf_set_timeout_ms", &native.setTimeout},
 	}
 	for _, symbol := range symbols {
 		cName := C.CString(symbol.name)
@@ -150,7 +170,11 @@ func (n *nativeBackend) Content(size int) ([]byte, error) {
 	}
 	return C.GoBytes(unsafe.Pointer(content), C.int(size)), nil
 }
-func (n *nativeBackend) Free() { C.call_void(n.free) }
+func (n *nativeBackend) Free()   { C.call_void(n.free) }
+func (n *nativeBackend) Cancel() { C.call_void(n.cancel) }
+func (n *nativeBackend) SetTimeout(ms uint32) {
+	C.call_timeout(n.setTimeout, C.uint32_t(ms))
+}
 func (n *nativeBackend) close() {
 	if n.handle != nil {
 		C.dlclose(n.handle)

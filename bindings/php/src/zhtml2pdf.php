@@ -9,7 +9,9 @@ function default_zhtml2pdf_library() {
       void zhtml2pdf(const char* inputFile, const char* settingsIni, const char* cssOverride);
       void* zhtml2pdf_base64_content();
       int zhtml2pdf_base64_content_size();
-      void zhtml2pdf_base64_content_free();",
+      void zhtml2pdf_base64_content_free();
+      void zhtml2pdf_cancel();
+      void zhtml2pdf_set_timeout_ms(unsigned int timeout_ms);",
       "libzhtml2pdf.so"
     );
   }
@@ -59,5 +61,16 @@ class Converter {
 
   public function __destruct() {
     $this->close();
+  }
+
+  public function cancel(): void {
+    $this->library->zhtml2pdf_cancel();
+  }
+
+  public function setTimeoutMs(int $timeoutMs): void {
+    if ($timeoutMs <= 0) {
+      throw new InvalidArgumentException('timeoutMs must be positive');
+    }
+    $this->library->zhtml2pdf_set_timeout_ms($timeoutMs);
   }
 }
