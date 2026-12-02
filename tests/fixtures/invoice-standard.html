@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <title>Faktura VAT FV/2026/001</title>
+  <style>
+    @page { size: A4; margin: 14mm; }
+    * { box-sizing: border-box; }
+    body { color: #172033; font: 12px/1.45 Arial, sans-serif; margin: 0; }
+    header { display: flex; justify-content: space-between; border-bottom: 3px solid #2563eb; padding-bottom: 8mm; }
+    h1 { color: #1d4ed8; font-size: 28px; margin: 0; }
+    h2 { font-size: 14px; margin: 0 0 2mm; }
+    .meta { text-align: right; }
+    .parties { display: grid; grid-template-columns: 1fr 1fr; gap: 18mm; margin: 10mm 0; }
+    table { border-collapse: collapse; width: 100%; }
+    th { background: #e8eefc; text-align: left; }
+    th, td { border-bottom: 1px solid #cbd5e1; padding: 2.5mm; }
+    .number { text-align: right; white-space: nowrap; }
+    .summary { margin: 8mm 0 0 auto; width: 65mm; }
+    .total td { font-size: 17px; font-weight: bold; border-bottom: 3px double #172033; }
+    footer { border-top: 1px solid #cbd5e1; margin-top: 15mm; padding-top: 4mm; font-size: 10px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div><h1>FAKTURA VAT</h1><strong>FV/2026/001</strong></div>
+    <div class="meta">Data wystawienia: 2026-12-02<br>Termin płatności: 14 dni<br>Waluta: PLN</div>
+  </header>
+  <section class="parties">
+    <div><h2>Sprzedawca</h2><strong>Przykładowa Spółka z o.o.</strong><br>ul. Produkcyjna 12<br>00-001 Warszawa<br>NIP: 123-456-78-90</div>
+    <div><h2>Nabywca</h2><strong>Odbiorca Testowy S.A.</strong><br>ul. Kliencka 7<br>30-002 Kraków<br>NIP: 987-654-32-10</div>
+  </section>
+  <table>
+    <thead><tr><th>Lp.</th><th>Usługa</th><th class="number">Ilość</th><th class="number">Netto</th><th class="number">VAT</th><th class="number">Brutto</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td>Implementacja systemu raportowego</td><td class="number">40 h</td><td class="number">12 000,00 zł</td><td class="number">23%</td><td class="number">14 760,00 zł</td></tr>
+      <tr><td>2</td><td>Szkolenie zespołu</td><td class="number">8 h</td><td class="number">2 400,00 zł</td><td class="number">23%</td><td class="number">2 952,00 zł</td></tr>
+      <tr><td>3</td><td>Wsparcie techniczne</td><td class="number">4 h</td><td class="number">800,00 zł</td><td class="number">23%</td><td class="number">984,00 zł</td></tr>
+    </tbody>
+  </table>
+  <table class="summary">
+    <tr><td>Razem netto</td><td class="number">15 200,00 zł</td></tr>
+    <tr><td>VAT 23%</td><td class="number">3 496,00 zł</td></tr>
+    <tr class="total"><td>Do zapłaty</td><td class="number">18 696,00 zł</td></tr>
+  </table>
+  <footer>Forma płatności: przelew &nbsp;•&nbsp; Konto: 12 3456 7890 1234 5678 9012 3456<br>Dziękujemy za terminową płatność.</footer>
+</body>
+</html>

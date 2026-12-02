@@ -123,6 +123,11 @@ host it can be run through Xvfb:
 xvfb-run zig build integration-test
 ```
 
+The integration suite includes three realistic invoice fixtures: standard A4,
+multi-page landscape with repeated table headers, and a modern Polish-language
+layout. It validates page count, rendered text extraction, and PDF integrity
+using `pdfinfo` and `pdftotext`.
+
 Memory and concurrency diagnostics are available through:
 
 ```sh

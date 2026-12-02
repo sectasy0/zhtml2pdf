@@ -55,17 +55,17 @@ public sealed class Converter : IDisposable
             closed = true;
             backend.Deinit();
         }
+    }
 
-        public void Cancel()
-        {
-            backend.Cancel();
-        }
+    public void Cancel()
+    {
+        backend.Cancel();
+    }
 
-        public void SetTimeout(uint milliseconds)
-        {
-            ArgumentOutOfRangeException.ThrowIfZero(milliseconds);
-            backend.SetTimeout(milliseconds);
-        }
+    public void SetTimeout(uint milliseconds)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(milliseconds);
+        backend.SetTimeout(milliseconds);
     }
 
     private sealed class NativeBackend(string? libraryPath) : IBackend

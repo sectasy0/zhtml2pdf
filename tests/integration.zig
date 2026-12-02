@@ -4,6 +4,9 @@ const file_io = @import("file_io");
 
 const input_path = "/tmp/zhtml2pdf-integration-input.html";
 const input_uri = "file:///tmp/zhtml2pdf-integration-input.html";
+const standard_invoice = @embedFile("fixtures/invoice-standard.html");
+const multipage_invoice = @embedFile("fixtures/invoice-multipage.html");
+const modern_invoice = @embedFile("fixtures/invoice-modern.html");
 
 test "converts HTML to a Base64-encoded PDF" {
     try file_io.writeFileAbsolute(
@@ -156,4 +159,102 @@ test "load test serializes repeated concurrent conversions" {
     }
     for (threads) |thread| thread.join();
     try std.testing.expectEqual(@as(usize, 20), successful.load(.acquire));
+}
+
+test "renders realistic invoice formats and preserves visible text" {
+    const cases = [_]struct {
+        html: []const u8,
+        pdf_path: []const u8,
+        expected_text: []const u8,
+        min_pages: usize,
+    }{
+        .{
+            .html = standard_invoice,
+            .pdf_path = "/tmp/zhtml2pdf-standard.pdf",
+            .expected_text = "FV/2026/001",
+            .min_pages = 1,
+        },
+        .{
+            .html = multipage_invoice,
+            .pdf_path = "/tmp/zhtml2pdf-multipage.pdf",
+            .expected_text = "Dokumentacja techniczna",
+            .min_pages = 2,
+        },
+        .{
+            .html = modern_invoice,
+            .pdf_path = "/tmp/zhtml2pdf-modern.pdf",
+            .expected_text = "30 073,50",
+            .min_pages = 1,
+        },
+    };
+
+    api.init_zhtml2pdf();
+    defer api.deinit_zhtml2pdf();
+
+    for (cases) |case| {
+        try file_io.writeFileAbsolute(input_path, case.html);
+        defer file_io.deleteFileAbsolute(input_path) catch {};
+
+        api.zhtml2pdf(input_uri, null, null);
+        const encoded_size = api.zhtml2pdf_base64_content_size();
+        try std.testing.expect(encoded_size > 1_000);
+
+        const encoded_ptr = api.zhtml2pdf_base64_content() orelse return error.MissingPdfContent;
+        const encoded = encoded_ptr[0..@intCast(encoded_size)];
+        const decoded_size = try std.base64.standard.Decoder.calcSizeForSlice(encoded);
+        const decoded = try std.testing.allocator.alloc(u8, decoded_size);
+        try std.base64.standard.Decoder.decode(decoded, encoded);
+        try file_io.writeFileAbsolute(case.pdf_path, decoded);
+        std.testing.allocator.free(decoded);
+        api.zhtml2pdf_base64_content_free();
+        const preview_path = try std.fmt.allocPrint(
+            std.testing.allocator,
+            "{s}-preview",
+            .{case.pdf_path[0 .. case.pdf_path.len - 4]},
+        );
+        defer std.testing.allocator.free(preview_path);
+
+        const info = try std.process.run(std.testing.allocator, std.testing.io, .{
+            .argv = &.{ "pdfinfo", case.pdf_path },
+        });
+        defer std.testing.allocator.free(info.stdout);
+        defer std.testing.allocator.free(info.stderr);
+        try std.testing.expect(info.term.success());
+        const pages_line_start = std.mem.indexOf(u8, info.stdout, "Pages:") orelse
+            return error.MissingPdfPageCount;
+        const pages_after_label = info.stdout[pages_line_start + "Pages:".len ..];
+        const pages_line_end = std.mem.indexOfScalar(u8, pages_after_label, '\n') orelse pages_after_label.len;
+        const pages = try std.fmt.parseInt(
+            usize,
+            std.mem.trim(u8, pages_after_label[0..pages_line_end], " \t\r"),
+            10,
+        );
+        try std.testing.expect(pages >= case.min_pages);
+
+        const text = try std.process.run(std.testing.allocator, std.testing.io, .{
+            .argv = &.{ "pdftotext", case.pdf_path, "-" },
+        });
+        defer std.testing.allocator.free(text.stdout);
+        defer std.testing.allocator.free(text.stderr);
+        try std.testing.expect(text.term.success());
+        try std.testing.expect(std.mem.indexOf(u8, text.stdout, case.expected_text) != null);
+        try std.testing.expect(info.stdout.len < 32 * 1024);
+
+        const preview = try std.process.run(std.testing.allocator, std.testing.io, .{
+            .argv = &.{
+                "pdftoppm",
+                "-png",
+                "-f",
+                "1",
+                "-singlefile",
+                "-scale-to",
+                "1400",
+                case.pdf_path,
+                preview_path,
+            },
+        });
+        defer std.testing.allocator.free(preview.stdout);
+        defer std.testing.allocator.free(preview.stderr);
+        try std.testing.expect(preview.term.success());
+    }
 }

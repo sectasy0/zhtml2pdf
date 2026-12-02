@@ -96,6 +96,7 @@ jobs:
           sudo apt-get install --yes \
             libwebkit2gtk-4.1-dev \
             pkg-config \
+            poppler-utils \
             valgrind \
             xvfb
 
@@ -114,6 +115,20 @@ jobs:
 
       - name: Run WebKitGTK integration tests
         run: xvfb-run -a zig build integration-test -Dwebkit-package=webkit2gtk-4.1
+
+      - name: Upload rendered invoice samples
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rendered-invoices
+          path: |
+            /tmp/zhtml2pdf-standard.pdf
+            /tmp/zhtml2pdf-standard-preview.png
+            /tmp/zhtml2pdf-multipage.pdf
+            /tmp/zhtml2pdf-multipage-preview.png
+            /tmp/zhtml2pdf-modern.pdf
+            /tmp/zhtml2pdf-modern-preview.png
+          if-no-files-found: warn
 
       - name: Run ThreadSanitizer integration tests
         run: xvfb-run -a zig build integration-test -Dwebkit-package=webkit2gtk-4.1 -Dsanitize-thread=true

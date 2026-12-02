@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <title>Nowoczesna faktura</title>
+  <style>
+    @page { size: A4; margin: 0; }
+    body { font: 12px "DejaVu Sans", sans-serif; margin: 0; color: #14213d; }
+    .hero { background: #0f766e; color: white; padding: 18mm 20mm 15mm; }
+    .hero h1 { font-size: 31px; letter-spacing: 2px; margin: 0; }
+    .hero strong { font-size: 14px; }
+    main { padding: 14mm 20mm; }
+    .cards { display: flex; gap: 12mm; margin-bottom: 12mm; }
+    .card { border-left: 4px solid #14b8a6; padding-left: 4mm; width: 50%; }
+    .label { color: #64748b; font-size: 10px; letter-spacing: 1px; text-transform: uppercase; }
+    table { border-collapse: collapse; width: 100%; }
+    th { border-bottom: 2px solid #0f766e; color: #0f766e; padding: 3mm; text-align: left; }
+    td { border-bottom: 1px solid #e2e8f0; padding: 3.5mm; }
+    .right { text-align: right; }
+    .due { background: #ecfdf5; margin: 10mm 0 0 auto; padding: 6mm; width: 70mm; }
+    .due strong { float: right; font-size: 20px; }
+    .notice { margin-top: 16mm; padding: 5mm; background: #f8fafc; border: 1px solid #cbd5e1; }
+  </style>
+</head>
+<body>
+  <section class="hero">
+    <div class="label">Dokument rozliczeniowy</div>
+    <h1>FAKTURA</h1>
+    <strong>FV/12/2026 &nbsp;—&nbsp; 2 grudnia 2026</strong>
+  </section>
+  <main>
+    <section class="cards">
+      <div class="card"><div class="label">Od</div><strong>Studio Kodowania sp. z o.o.</strong><br>ul. Zielona 4, Wrocław<br>kontakt@studio.example</div>
+      <div class="card"><div class="label">Dla</div><strong>Nowoczesny Klient S.A.</strong><br>al. Jerozolimskie 100, Warszawa<br>NIP 111-222-33-44</div>
+    </section>
+    <table>
+      <thead><tr><th>Zakres</th><th class="right">Wartość netto</th></tr></thead>
+      <tbody>
+        <tr><td>Projekt interfejsu użytkownika</td><td class="right">8 500,00 zł</td></tr>
+        <tr><td>Implementacja komponentów</td><td class="right">12 750,00 zł</td></tr>
+        <tr><td>Testy dostępności i wydajności</td><td class="right">3 200,00 zł</td></tr>
+      </tbody>
+    </table>
+    <div class="due">Suma brutto <strong>30 073,50 zł</strong></div>
+    <div class="notice"><strong>Płatność w terminie 14 dni.</strong><br>Prosimy o podanie numeru faktury w tytule przelewu.</div>
+  </main>
+</body>
+</html>

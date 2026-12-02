@@ -309,15 +309,16 @@ fn convert(params: *const Conversion, conversion_epoch: u64) bool {
         proxy_settings,
     );
 
-    const web_view = c.webkit_web_view_new_with_context(web_context) orelse {
+    const web_view_widget = c.webkit_web_view_new_with_context(web_context) orelse {
         std.log.err("zhtml2pdf: unable to create WebKit view", .{});
         return false;
     };
+    const web_view: ?*c.WebKitWebView = @ptrCast(web_view_widget);
     defer {
-        c.gtk_widget_destroy(@ptrCast(web_view));
-        c.g_object_unref(web_view);
+        c.gtk_widget_destroy(web_view_widget);
+        c.g_object_unref(web_view_widget);
     }
-    _ = c.g_object_ref_sink(web_view);
+    _ = c.g_object_ref_sink(web_view_widget);
 
     const view_settings = c.webkit_web_view_get_settings(web_view);
     c.webkit_settings_set_enable_javascript(view_settings, 0);

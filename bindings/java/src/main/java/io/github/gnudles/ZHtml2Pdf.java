@@ -42,15 +42,15 @@ public final class ZHtml2Pdf implements AutoCloseable {
         } finally {
             backend.zhtml2pdf_base64_content_free();
         }
+    }
 
-        public void cancel() {
-            backend.zhtml2pdf_cancel();
-        }
+    public void cancel() {
+        backend.zhtml2pdf_cancel();
+    }
 
-        public void setTimeoutMs(int timeoutMs) {
-            if (timeoutMs <= 0) throw new IllegalArgumentException("timeout must be positive");
-            backend.zhtml2pdf_set_timeout_ms(timeoutMs);
-        }
+    public void setTimeoutMs(int timeoutMs) {
+        if (timeoutMs <= 0) throw new IllegalArgumentException("timeout must be positive");
+        backend.zhtml2pdf_set_timeout_ms(timeoutMs);
     }
 
     @Override
