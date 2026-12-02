@@ -54,7 +54,7 @@ jobs:
       - name: Install base tools
         run: |
           apt-get update
-          apt-get install --yes ca-certificates curl git python3
+          apt-get install --yes ca-certificates curl git python3 tar xz-utils
 
       - name: Check out repository
         uses: actions/checkout@v4
@@ -94,7 +94,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes \
-            libwebkit2gtk-4.0-dev \
+            libwebkit2gtk-4.1-dev \
             pkg-config \
             xvfb
 
@@ -109,10 +109,10 @@ jobs:
             webkit-${{ runner.os }}-${{ runner.arch }}-${{ env.ZIG_VERSION }}-
 
       - name: Build shared library
-        run: zig build -Doptimize=ReleaseSafe
+        run: zig build -Doptimize=ReleaseSafe -Dwebkit-package=webkit2gtk-4.1
 
       - name: Run WebKitGTK integration tests
-        run: xvfb-run -a zig build integration-test
+        run: xvfb-run -a zig build integration-test -Dwebkit-package=webkit2gtk-4.1
 
   bindings-python:
     name: Binding tests (Python)

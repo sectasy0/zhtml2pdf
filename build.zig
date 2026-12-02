@@ -3,6 +3,11 @@ const std = @import("std");
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
+    const webkit_package = b.option(
+        []const u8,
+        "webkit-package",
+        "pkg-config package for WebKitGTK (webkit2gtk-4.0 or webkit2gtk-4.1)",
+    ) orelse "webkit2gtk-4.0";
 
     const tests = b.addTest(.{
         .root_module = b.createModule(.{
@@ -47,7 +52,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    c_bindings.linkSystemLibrary("webkit2gtk-4.0", .{
+    c_bindings.linkSystemLibrary(webkit_package, .{
         .use_pkg_config = .yes,
     });
 
@@ -60,7 +65,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "c", .module = c_bindings.createModule() },
         },
     });
-    lib_module.linkSystemLibrary("webkit2gtk-4.0", .{
+    lib_module.linkSystemLibrary(webkit_package, .{
         .use_pkg_config = .yes,
     });
 
@@ -86,7 +91,7 @@ pub fn build(b: *std.Build) void {
             }) },
         },
     });
-    integration_module.linkSystemLibrary("webkit2gtk-4.0", .{
+    integration_module.linkSystemLibrary(webkit_package, .{
         .use_pkg_config = .yes,
     });
     const integration_tests = b.addTest(.{
