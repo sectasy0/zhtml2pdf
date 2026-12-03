@@ -1,6 +1,6 @@
 const std = @import("std");
 const base64 = @import("base64.zig");
-const file_io = @import("file_io.zig");
+pub const file_io = @import("file_io.zig");
 const temporary = @import("temporary.zig");
 const c = @import("c");
 

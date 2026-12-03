@@ -90,11 +90,6 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
         .imports = &.{
             .{ .name = "zhtml2pdf", .module = lib_module },
-            .{ .name = "file_io", .module = b.createModule(.{
-                .root_source_file = b.path("src/file_io.zig"),
-                .target = target,
-                .optimize = optimize,
-            }) },
         },
     });
     integration_module.linkSystemLibrary(webkit_package, .{

@@ -1,6 +1,6 @@
 const std = @import("std");
 const api = @import("zhtml2pdf");
-const file_io = @import("file_io");
+const file_io = api.file_io;
 
 const input_path = "/tmp/zhtml2pdf-integration-input.html";
 const input_uri = "file:///tmp/zhtml2pdf-integration-input.html";
