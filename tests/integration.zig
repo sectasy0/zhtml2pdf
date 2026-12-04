@@ -8,7 +8,12 @@ const standard_invoice = @embedFile("fixtures/invoice-standard.html");
 const multipage_invoice = @embedFile("fixtures/invoice-multipage.html");
 const modern_invoice = @embedFile("fixtures/invoice-modern.html");
 
+fn reportProgress(comptime message: []const u8) void {
+    std.debug.print("integration: " ++ message ++ "\n", .{});
+}
+
 test "converts HTML to a Base64-encoded PDF" {
+    reportProgress("START converts HTML to a Base64-encoded PDF");
     try file_io.writeFileAbsolute(
         input_path,
         "<!doctype html><html><body><h1>ZHTML2PDF integration test</h1></body></html>",
@@ -18,7 +23,9 @@ test "converts HTML to a Base64-encoded PDF" {
     api.init_zhtml2pdf();
     defer api.deinit_zhtml2pdf();
 
+    reportProgress("converting simple HTML");
     api.zhtml2pdf(input_uri, null, "body { font-family: sans-serif; }");
+    reportProgress("simple HTML conversion returned");
 
     const encoded_size = api.zhtml2pdf_base64_content_size();
     try std.testing.expect(encoded_size > 4);
@@ -38,25 +45,32 @@ test "converts HTML to a Base64-encoded PDF" {
     api.zhtml2pdf_base64_content_free();
     try std.testing.expect(api.zhtml2pdf_base64_content() == null);
 
+    reportProgress("converting HTML again after freeing the result");
     api.zhtml2pdf(input_uri, null, null);
+    reportProgress("second HTML conversion returned");
     try std.testing.expect(api.zhtml2pdf_base64_content_size() > 0);
 }
 
 test "rejects network URL and releases conversion lock" {
+    reportProgress("START rejects network URL and releases conversion lock");
     api.init_zhtml2pdf();
     defer api.deinit_zhtml2pdf();
 
+    reportProgress("rejecting network URL");
     api.zhtml2pdf("https://example.test/document", null, null);
     try std.testing.expectEqual(@as(c_int, 0), api.zhtml2pdf_base64_content_size());
     try std.testing.expect(api.zhtml2pdf_base64_content() == null);
 
     try file_io.writeFileAbsolute(input_path, "<p>local conversion after rejection</p>");
     defer file_io.deleteFileAbsolute(input_path) catch {};
+    reportProgress("converting local HTML after network rejection");
     api.zhtml2pdf(input_uri, null, null);
+    reportProgress("local conversion after network rejection returned");
     try std.testing.expect(api.zhtml2pdf_base64_content_size() > 0);
 }
 
 test "serializes conversions from multiple worker threads" {
+    reportProgress("START serializes conversions from multiple worker threads");
     try file_io.writeFileAbsolute(input_path, "<p>thread-safe conversion</p>");
     defer file_io.deleteFileAbsolute(input_path) catch {};
 
@@ -81,10 +95,12 @@ test "serializes conversions from multiple worker threads" {
     const second = try std.Thread.spawn(.{}, Worker.convert, .{&successful});
     first.join();
     second.join();
+    reportProgress("both worker threads joined");
     try std.testing.expectEqual(@as(usize, 2), successful.load(.acquire));
 }
 
 test "times out slow work and leaves the converter reusable" {
+    reportProgress("START times out slow work and leaves the converter reusable");
     try file_io.writeFileAbsolute(input_path, "<html><body>timeout test</body></html>");
     defer file_io.deleteFileAbsolute(input_path) catch {};
 
@@ -93,15 +109,20 @@ test "times out slow work and leaves the converter reusable" {
     api.zhtml2pdf_set_timeout_ms(1);
     defer api.zhtml2pdf_set_timeout_ms(60_000);
 
+    reportProgress("running conversion with 1 ms timeout");
     api.zhtml2pdf(input_uri, null, null);
+    reportProgress("timed conversion returned");
     try std.testing.expectEqual(@as(c_int, 0), api.zhtml2pdf_base64_content_size());
 
     api.zhtml2pdf_set_timeout_ms(60_000);
+    reportProgress("retrying conversion with 60 s timeout");
     api.zhtml2pdf(input_uri, null, null);
+    reportProgress("retry conversion returned");
     try std.testing.expect(api.zhtml2pdf_base64_content_size() > 0);
 }
 
 test "cancels an active conversion and leaves the converter reusable" {
+    reportProgress("START cancels an active conversion and leaves the converter reusable");
     const page_size = 8 * 1024 * 1024;
     const html = try std.testing.allocator.alloc(u8, page_size);
     defer std.testing.allocator.free(html);
@@ -125,16 +146,21 @@ test "cancels an active conversion and leaves the converter reusable" {
         std.Thread.yield() catch {};
     }
     try std.testing.expectEqual(@as(c_int, 1), api.zhtml2pdf_is_converting());
+    reportProgress("cancelling conversion and joining worker");
     api.zhtml2pdf_cancel();
     thread.join();
+    reportProgress("cancelled worker joined");
 
     try std.testing.expectEqual(@as(c_int, 0), api.zhtml2pdf_base64_content_size());
     try file_io.writeFileAbsolute(input_path, "<p>conversion after cancel</p>");
+    reportProgress("converting after cancellation");
     api.zhtml2pdf(input_uri, null, null);
+    reportProgress("conversion after cancellation returned");
     try std.testing.expect(api.zhtml2pdf_base64_content_size() > 0);
 }
 
 test "load test serializes repeated concurrent conversions" {
+    reportProgress("START load test serializes repeated concurrent conversions");
     try file_io.writeFileAbsolute(input_path, "<h1>load test</h1>");
     defer file_io.deleteFileAbsolute(input_path) catch {};
 
@@ -158,10 +184,12 @@ test "load test serializes repeated concurrent conversions" {
         thread.* = try std.Thread.spawn(.{}, Worker.run, .{&successful});
     }
     for (threads) |thread| thread.join();
+    reportProgress("all load-test workers joined");
     try std.testing.expectEqual(@as(usize, 20), successful.load(.acquire));
 }
 
 test "renders realistic invoice formats and preserves visible text" {
+    reportProgress("START renders realistic invoice formats and preserves visible text");
     const cases = [_]struct {
         html: []const u8,
         pdf_path: []const u8,
@@ -192,10 +220,13 @@ test "renders realistic invoice formats and preserves visible text" {
     defer api.deinit_zhtml2pdf();
 
     for (cases) |case| {
+        std.debug.print("integration: rendering {s}\n", .{case.pdf_path});
         try file_io.writeFileAbsolute(input_path, case.html);
         defer file_io.deleteFileAbsolute(input_path) catch {};
 
+        reportProgress("starting invoice HTML-to-PDF conversion");
         api.zhtml2pdf(input_uri, null, null);
+        reportProgress("invoice HTML-to-PDF conversion returned");
         const encoded_size = api.zhtml2pdf_base64_content_size();
         try std.testing.expect(encoded_size > 1_000);
 
@@ -214,9 +245,11 @@ test "renders realistic invoice formats and preserves visible text" {
         );
         defer std.testing.allocator.free(preview_path);
 
+        reportProgress("running pdfinfo");
         const info = try std.process.run(std.testing.allocator, std.testing.io, .{
             .argv = &.{ "pdfinfo", case.pdf_path },
         });
+        reportProgress("pdfinfo returned");
         defer std.testing.allocator.free(info.stdout);
         defer std.testing.allocator.free(info.stderr);
         try std.testing.expect(info.term.success());
@@ -231,15 +264,18 @@ test "renders realistic invoice formats and preserves visible text" {
         );
         try std.testing.expect(pages >= case.min_pages);
 
+        reportProgress("running pdftotext");
         const text = try std.process.run(std.testing.allocator, std.testing.io, .{
             .argv = &.{ "pdftotext", case.pdf_path, "-" },
         });
+        reportProgress("pdftotext returned");
         defer std.testing.allocator.free(text.stdout);
         defer std.testing.allocator.free(text.stderr);
         try std.testing.expect(text.term.success());
         try std.testing.expect(std.mem.indexOf(u8, text.stdout, case.expected_text) != null);
         try std.testing.expect(info.stdout.len < 32 * 1024);
 
+        reportProgress("running pdftoppm");
         const preview = try std.process.run(std.testing.allocator, std.testing.io, .{
             .argv = &.{
                 "pdftoppm",
@@ -253,6 +289,7 @@ test "renders realistic invoice formats and preserves visible text" {
                 preview_path,
             },
         });
+        reportProgress("pdftoppm returned");
         defer std.testing.allocator.free(preview.stdout);
         defer std.testing.allocator.free(preview.stderr);
         try std.testing.expect(preview.term.success());

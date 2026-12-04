@@ -114,6 +114,7 @@ jobs:
         run: zig build -Doptimize=ReleaseSafe -Dwebkit-package=webkit2gtk-4.1
 
       - name: Run WebKitGTK integration tests
+        timeout-minutes: 15
         run: xvfb-run -a zig build integration-test -Dwebkit-package=webkit2gtk-4.1
 
       - name: Upload rendered invoice samples

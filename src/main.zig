@@ -231,6 +231,8 @@ fn scheduledConversion(user_data: ?*anyopaque) callconv(.c) c.gboolean {
 }
 
 fn convert(params: *const Conversion, conversion_epoch: u64) bool {
+    if (isCancelled(conversion_epoch)) return false;
+
     clearPdfContent();
     const output = temporary.TemporaryPdf.init(std.heap.page_allocator) catch |err| {
         std.log.err("zhtml2pdf: unable to create temporary PDF: {s}", .{@errorName(err)});
@@ -373,6 +375,11 @@ fn convert(params: *const Conversion, conversion_epoch: u64) bool {
     const timeout_id = c.g_timeout_add(timeout_ms, conversionTimeout, &context);
     if (timeout_id == 0) {
         std.log.err("zhtml2pdf: unable to schedule conversion timeout", .{});
+        return false;
+    }
+
+    if (isCancelled(conversion_epoch)) {
+        _ = c.g_source_remove(timeout_id);
         return false;
     }
 
