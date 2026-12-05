@@ -94,11 +94,11 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes \
+            libgtk-3-bin \
             libwebkit2gtk-4.1-dev \
             pkg-config \
             poppler-utils \
-            valgrind \
-            xvfb
+            valgrind
 
       - name: Cache Zig build data
         uses: actions/cache@v4
@@ -115,7 +115,12 @@ jobs:
 
       - name: Run WebKitGTK integration tests
         timeout-minutes: 15
-        run: xvfb-run -a zig build integration-test -Dwebkit-package=webkit2gtk-4.1
+        run: |
+          broadwayd :5 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          export GDK_BACKEND=broadway BROADWAY_DISPLAY=:5
+          zig build integration-test -Dwebkit-package=webkit2gtk-4.1
 
       - name: Upload rendered invoice samples
         if: always()
@@ -132,10 +137,20 @@ jobs:
           if-no-files-found: warn
 
       - name: Run ThreadSanitizer integration tests
-        run: xvfb-run -a zig build integration-test -Dwebkit-package=webkit2gtk-4.1 -Dsanitize-thread=true
+        run: |
+          broadwayd :5 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          export GDK_BACKEND=broadway BROADWAY_DISPLAY=:5
+          zig build integration-test -Dwebkit-package=webkit2gtk-4.1 -Dsanitize-thread=true
 
       - name: Run Valgrind integration tests
-        run: zig build integration-valgrind -Dwebkit-package=webkit2gtk-4.1
+        run: |
+          broadwayd :5 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          export GDK_BACKEND=broadway BROADWAY_DISPLAY=:5
+          zig build integration-valgrind -Dwebkit-package=webkit2gtk-4.1
 
   bindings-python:
     name: Binding tests (Python)

@@ -61,6 +61,7 @@ pub fn build(b: *std.Build) void {
         .use_pkg_config = .yes,
     });
 
+    const c_module = c_bindings.createModule();
     const lib_module = b.createModule(.{
         .root_source_file = b.path("src/main.zig"),
         .target = target,
@@ -68,7 +69,7 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
         .sanitize_thread = sanitize_thread,
         .imports = &.{
-            .{ .name = "c", .module = c_bindings.createModule() },
+            .{ .name = "c", .module = c_module },
         },
     });
     lib_module.linkSystemLibrary(webkit_package, .{
@@ -90,6 +91,7 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
         .imports = &.{
             .{ .name = "zhtml2pdf", .module = lib_module },
+            .{ .name = "c", .module = c_module },
         },
     });
     integration_module.linkSystemLibrary(webkit_package, .{
@@ -99,6 +101,7 @@ pub fn build(b: *std.Build) void {
         .root_module = integration_module,
     });
     const run_integration_tests = b.addRunArtifact(integration_tests);
+    run_integration_tests.stdio = .inherit;
 
     const integration_step = b.step(
         "integration-test",
@@ -107,8 +110,6 @@ pub fn build(b: *std.Build) void {
     integration_step.dependOn(&run_integration_tests.step);
 
     const valgrind = b.addSystemCommand(&.{
-        "xvfb-run",
-        "-a",
         "valgrind",
         "--error-exitcode=99",
         "--leak-check=full",

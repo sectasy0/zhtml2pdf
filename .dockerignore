@@ -1,0 +1,6 @@
+.git
+.zig-cache
+zig-out
+**/target
+**/node_modules
+**/vendor

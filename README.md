@@ -116,11 +116,25 @@ Run the WebKitGTK end-to-end conversion test with:
 zig build integration-test
 ```
 
-This test requires WebKitGTK and a display server. In CI or on a headless Linux
-host it can be run through Xvfb:
+This test requires WebKitGTK and a GTK display backend. On a headless host, use
+the Docker test image below, which runs the Broadway backend without Xvfb.
 
 ```sh
-xvfb-run zig build integration-test
+docker build -f Dockerfile.test -t zhtml2pdf-test .
+docker run --rm zhtml2pdf-test
+```
+
+The image includes Zig 0.17.1, WebKitGTK 4.1, the GTK Broadway backend, and
+Poppler utilities.
+Mount the repository instead of using the source copied into the image to test
+unbuilt local changes:
+
+```sh
+docker run --rm \
+  --user "$(id -u):$(id -g)" \
+  --env HOME=/tmp \
+  --volume "$PWD:/workspace" \
+  zhtml2pdf-test
 ```
 
 The integration suite includes three realistic invoice fixtures: standard A4,

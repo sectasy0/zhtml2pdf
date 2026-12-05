@@ -107,7 +107,7 @@ pub export fn zhtml2pdf(
         return;
     }
     if (!temporary.isSupportedUri(std.mem.span(input.?))) {
-        std.log.err("zhtml2pdf: unsupported input URI scheme", .{});
+        std.log.warn("zhtml2pdf: unsupported input URI scheme", .{});
         return;
     }
 
@@ -144,7 +144,7 @@ pub export fn zhtml2pdf(
             .converted = false,
             .cancellation_epoch = conversion_epoch,
         };
-        if (c.g_idle_add(scheduledConversion, &request) == 0) {
+        if (c.g_idle_add_full(c.G_PRIORITY_DEFAULT, scheduledConversion, &request, null) == 0) {
             std.log.err("zhtml2pdf: unable to schedule conversion", .{});
             return;
         }
@@ -316,11 +316,20 @@ fn convert(params: *const Conversion, conversion_epoch: u64) bool {
         return false;
     };
     const web_view: ?*c.WebKitWebView = @ptrCast(web_view_widget);
-    defer {
-        c.gtk_widget_destroy(web_view_widget);
-        c.g_object_unref(web_view_widget);
-    }
     _ = c.g_object_ref_sink(web_view_widget);
+    defer c.g_object_unref(web_view_widget);
+
+    const offscreen_window = c.gtk_offscreen_window_new() orelse {
+        std.log.err("zhtml2pdf: unable to create offscreen window", .{});
+        return false;
+    };
+    defer {
+        c.gtk_widget_destroy(offscreen_window);
+    }
+
+    c.gtk_container_add(@ptrCast(offscreen_window), web_view_widget);
+    c.gtk_window_set_default_size(@ptrCast(offscreen_window), 1024, 768);
+    c.gtk_widget_show_all(offscreen_window);
 
     const view_settings = c.webkit_web_view_get_settings(web_view);
     c.webkit_settings_set_enable_javascript(view_settings, 0);
@@ -420,7 +429,7 @@ fn conversionTimeout(user_data: ?*anyopaque) callconv(.c) c.gboolean {
     context.failed = true;
     context.timed_out.* = true;
     context.finished.store(true, .release);
-    std.log.err("zhtml2pdf: conversion timed out after {d} ms", .{conversion_timeout_ms.load(.acquire)});
+    std.log.warn("zhtml2pdf: conversion timed out after {d} ms", .{conversion_timeout_ms.load(.acquire)});
     return c.G_SOURCE_REMOVE;
 }
 

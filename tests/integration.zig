@@ -1,5 +1,6 @@
 const std = @import("std");
 const api = @import("zhtml2pdf");
+const c = @import("c");
 const file_io = api.file_io;
 
 const input_path = "/tmp/zhtml2pdf-integration-input.html";
@@ -10,6 +11,17 @@ const modern_invoice = @embedFile("fixtures/invoice-modern.html");
 
 fn reportProgress(comptime message: []const u8) void {
     std.debug.print("integration: " ++ message ++ "\n", .{});
+}
+
+fn runMainLoopUntil(finished: *std.atomic.Value(usize), expected: usize) void {
+    while (finished.load(.acquire) < expected) {
+        _ = c.g_main_context_iteration(null, 1);
+    }
+}
+
+fn cancelConversion(_: ?*anyopaque) callconv(.c) c.gboolean {
+    api.zhtml2pdf_cancel();
+    return c.G_SOURCE_REMOVE;
 }
 
 test "converts HTML to a Base64-encoded PDF" {
@@ -74,11 +86,13 @@ test "serializes conversions from multiple worker threads" {
     try file_io.writeFileAbsolute(input_path, "<p>thread-safe conversion</p>");
     defer file_io.deleteFileAbsolute(input_path) catch {};
 
-    api.init_loop_zhtml2pdf();
-    defer api.deinit_loop_zhtml2pdf();
+    api.init_zhtml2pdf();
+    reportProgress("GTK main loop initialized");
+    defer api.deinit_zhtml2pdf();
 
     const Worker = struct {
-        fn convert(success: *std.atomic.Value(usize)) void {
+        fn convert(success: *std.atomic.Value(usize), finished: *std.atomic.Value(usize)) void {
+            defer _ = finished.fetchAdd(1, .acq_rel);
             api.zhtml2pdf(input_uri, null, null);
             if (api.zhtml2pdf_base64_content_size() <= 0) return;
             if (api.zhtml2pdf_base64_content() == null) {
@@ -91,9 +105,14 @@ test "serializes conversions from multiple worker threads" {
     };
 
     var successful = std.atomic.Value(usize).init(0);
-    const first = try std.Thread.spawn(.{}, Worker.convert, .{&successful});
-    const second = try std.Thread.spawn(.{}, Worker.convert, .{&successful});
+    var finished = std.atomic.Value(usize).init(0);
+    const first = try std.Thread.spawn(.{}, Worker.convert, .{ &successful, &finished });
+    reportProgress("first worker spawned");
+    const second = try std.Thread.spawn(.{}, Worker.convert, .{ &successful, &finished });
+    reportProgress("second worker spawned");
+    runMainLoopUntil(&finished, 2);
     first.join();
+    reportProgress("first worker joined");
     second.join();
     reportProgress("both worker threads joined");
     try std.testing.expectEqual(@as(usize, 2), successful.load(.acquire));
@@ -132,22 +151,31 @@ test "cancels an active conversion and leaves the converter reusable" {
     try file_io.writeFileAbsolute(input_path, html);
     defer file_io.deleteFileAbsolute(input_path) catch {};
 
-    api.init_loop_zhtml2pdf();
-    defer api.deinit_loop_zhtml2pdf();
+    api.init_zhtml2pdf();
+    defer api.deinit_zhtml2pdf();
 
+    var finished = std.atomic.Value(usize).init(0);
     const thread = try std.Thread.spawn(.{}, struct {
-        fn run() void {
+        fn run(finished_count: *std.atomic.Value(usize)) void {
+            defer _ = finished_count.fetchAdd(1, .acq_rel);
             api.zhtml2pdf(input_uri, null, null);
         }
-    }.run, .{});
+    }.run, .{&finished});
 
     var waits: usize = 0;
-    while (api.zhtml2pdf_is_converting() == 0 and waits < 10_000) : (waits += 1) {
+    while (api.zhtml2pdf_is_converting() == 0 and finished.load(.acquire) == 0 and waits < 10_000) : (waits += 1) {
         std.Thread.yield() catch {};
     }
     try std.testing.expectEqual(@as(c_int, 1), api.zhtml2pdf_is_converting());
+    try std.testing.expect(c.g_timeout_add_full(
+        c.G_PRIORITY_DEFAULT_IDLE,
+        1,
+        cancelConversion,
+        null,
+        null,
+    ) > 0);
     reportProgress("cancelling conversion and joining worker");
-    api.zhtml2pdf_cancel();
+    runMainLoopUntil(&finished, 1);
     thread.join();
     reportProgress("cancelled worker joined");
 
@@ -164,11 +192,12 @@ test "load test serializes repeated concurrent conversions" {
     try file_io.writeFileAbsolute(input_path, "<h1>load test</h1>");
     defer file_io.deleteFileAbsolute(input_path) catch {};
 
-    api.init_loop_zhtml2pdf();
-    defer api.deinit_loop_zhtml2pdf();
+    api.init_zhtml2pdf();
+    defer api.deinit_zhtml2pdf();
 
     const Worker = struct {
-        fn run(success: *std.atomic.Value(usize)) void {
+        fn run(success: *std.atomic.Value(usize), finished: *std.atomic.Value(usize)) void {
+            defer _ = finished.fetchAdd(1, .acq_rel);
             for (0..5) |_| {
                 api.zhtml2pdf(input_uri, null, null);
                 if (api.zhtml2pdf_base64_content_size() <= 0) return;
@@ -179,10 +208,12 @@ test "load test serializes repeated concurrent conversions" {
     };
 
     var successful = std.atomic.Value(usize).init(0);
+    var finished = std.atomic.Value(usize).init(0);
     var threads: [4]std.Thread = undefined;
     for (&threads) |*thread| {
-        thread.* = try std.Thread.spawn(.{}, Worker.run, .{&successful});
+        thread.* = try std.Thread.spawn(.{}, Worker.run, .{ &successful, &finished });
     }
+    runMainLoopUntil(&finished, threads.len);
     for (threads) |thread| thread.join();
     reportProgress("all load-test workers joined");
     try std.testing.expectEqual(@as(usize, 20), successful.load(.acquire));
