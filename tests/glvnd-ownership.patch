@@ -1,0 +1,12 @@
+--- a/src/GLdispatch/GLdispatch.c
++++ b/src/GLdispatch/GLdispatch.c
+@@ -405,7 +405,7 @@
+ typedef struct __GLdispatchStubCallbackRec {
++    struct glvnd_list entry;
++
+     __GLdispatchStubPatchCallbacks callbacks;
+     int id;
+     GLboolean isPatched;
+-
+-    struct glvnd_list entry;
+ } __GLdispatchStubCallback;

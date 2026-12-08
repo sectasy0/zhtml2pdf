@@ -1,0 +1,45 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -44,3 +44,4 @@
+     "afl-fuzz",
+     "fuzz",
++    "debian/missing-sources/regex-automata",
+ ]
+@@ -48,1 +49,4 @@
+ resolver = "2"
++
++[patch.crates-io]
++regex-automata = { path = "debian/missing-sources/regex-automata" }
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -1812,5 +1812,3 @@
+ name = "regex-automata"
+ version = "0.4.5"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "5bb987efffd3c6d0d8f5f89510bb458559eab11e4f869acb20bf845e016259cd"
+ dependencies = [
+--- a/rsvg/src/element.rs
++++ b/rsvg/src/element.rs
+@@ -4,1 +4,1 @@
+-use std::collections::{HashMap, HashSet};
++use std::collections::{BTreeMap, HashSet};
+@@ -181,1 +181,1 @@
+-fn get_element_creators() -> &'static HashMap<&'static str, (ElementDataCreateFn, ElementCreateFlags)> {
++fn get_element_creators() -> &'static BTreeMap<&'static str, (ElementDataCreateFn, ElementCreateFlags)> {
+@@ -657,1 +657,1 @@
+-    HashMap<&'static str, (ElementDataCreateFn, ElementCreateFlags)>,
++    BTreeMap<&'static str, (ElementDataCreateFn, ElementCreateFlags)>,
+--- a/debian/missing-sources/regex-automata/src/util/captures.rs
++++ b/debian/missing-sources/regex-automata/src/util/captures.rs
+@@ -2168,4 +2168,1 @@
+-#[cfg(feature = "std")]
+-type CaptureNameMap = std::collections::HashMap<Arc<str>, SmallIndex>;
+-#[cfg(not(feature = "std"))]
+ type CaptureNameMap = alloc::collections::BTreeMap<Arc<str>, SmallIndex>;
+--- a/debian/missing-sources/regex-automata/src/hybrid/dfa.rs
++++ b/debian/missing-sources/regex-automata/src/hybrid/dfa.rs
+@@ -2073,4 +2073,1 @@
+-#[cfg(feature = "std")]
+-type StateMap = std::collections::HashMap<State, LazyStateID>;
+-#[cfg(not(feature = "std"))]
+ type StateMap = alloc::collections::BTreeMap<State, LazyStateID>;

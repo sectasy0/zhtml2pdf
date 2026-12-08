@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <title>Raport projektu Northstar</title>
+  <style>
+    @page { size: A4; margin: 30mm 17mm 23mm; }
+    body { margin: 0; font: 11px/1.5 "DejaVu Sans", sans-serif; color: #233344; }
+    header { position: fixed; top: -23mm; left: 0; height: 14mm; border-bottom: 1px solid #c9dedb; }
+    footer { position: fixed; bottom: -16mm; left: 0; height: 8mm; border-top: 1px solid #c9dedb; padding-top: 3mm; font-size: 9px; color: #617681; }
+    .brand { color: #0f766e; font-size: 12px; font-weight: bold; }
+    .header-meta { font-size: 9px; color: #617681; }
+    h1 { margin: 0 0 5mm; font-size: 30px; line-height: 1.15; color: #163f43; }
+    h2 { margin: 0 0 5mm; font-size: 21px; color: #163f43; }
+    h3 { margin: 0 0 2mm; font-size: 12px; color: #0f766e; }
+    p { margin: 0 0 4mm; }
+    .eyebrow { margin-bottom: 4mm; font-size: 9px; font-weight: bold; color: #0f766e; }
+    .lead { font-size: 13px; color: #526a76; }
+    .callout { margin: 7mm 0; padding: 6mm; background: #eaf5f2; border-left: 3px solid #0f766e; }
+    .metrics { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4mm; margin: 7mm 0; }
+    .metric { padding: 4mm; border: 1px solid #d6e5e2; }
+    .metric strong { font-size: 20px; color: #0f766e; }
+    .metric p { margin: 1mm 0 0; font-size: 9px; color: #617681; }
+    .section { break-before: page; }
+    table { width: 100%; border-collapse: collapse; margin: 5mm 0; font-size: 10px; }
+    th { padding: 3mm; background: #0f766e; color: white; text-align: left; }
+    td { padding: 3mm; border-bottom: 1px solid #d6e5e2; }
+    .muted { color: #617681; }
+    .recommendation { margin: 4mm 0; padding: 4mm 5mm; background: #f0f7f5; }
+    .signoff { margin-top: 8mm; padding: 5mm; border: 1px solid #d6e5e2; }
+    @media screen {
+      body { max-width: 760px; margin: 32px auto; padding: 0 24px; }
+      header, footer { position: static; height: auto; margin: 24px 0; }
+      .section { margin-top: 48px; }
+    }
+  </style>
+</head>
+<body>
+  <header class="{{HEADER_CLASS}}">
+    <div class="brand">NORTHSTAR / PROJECT OFFICE</div>
+    <div class="header-meta">Raport dla zarządu · grudzień 2026</div>
+  </header>
+  <section>
+    <p class="eyebrow">RAPORT ZARZĄDCZY / 2026.12</p>
+    <h1>Od strategii<br>do rezultatu</h1>
+    <p class="lead">Podsumowanie prac, najważniejszych decyzji i kolejnych kroków
+      w projekcie Northstar.</p>
+    <div class="callout">
+      <h3>Podsumowanie wykonawcze</h3>
+      <p>Projekt osiągnął kluczowe cele etapu wdrożenia. Zespół zakończył
+        prace nad zakresem podstawowym i przygotował plan przekazania rozwiązania
+        do codziennej obsługi.</p>
+    </div>
+    <div class="metrics">
+      <div class="metric"><strong>92%</strong><p>Realizacja planu</p></div>
+      <div class="metric"><strong>12</strong><p>Ukończone zadania</p></div>
+      <div class="metric"><strong>3</strong><p>Priorytety na kolejny etap</p></div>
+    </div>
+    <h3>Cel raportu</h3>
+    <p>Dokument przedstawia stan realizacji, ustalenia zespołu oraz rekomendacje
+      dla osób odpowiedzialnych za dalszy rozwój projektu.</p>
+    <p class="muted">Dane i nazwy wykorzystane w przykładzie są fikcyjne.</p>
+  </section>
+
+  <section class="section">
+    <p class="eyebrow">01 / PRZEGLĄD REALIZACJI</p>
+    <h2>Najważniejsze rezultaty</h2>
+    <p>Prace prowadzono w czterech uzupełniających się obszarach. Każdy z nich
+      ma przypisaną osobę odpowiedzialną oraz mierzalny rezultat.</p>
+    <table>
+      <thead><tr><th>Obszar</th><th>Rezultat</th><th>Status</th></tr></thead>
+      <tbody>
+        <tr><td>Strategia</td><td>Uzgodniony zakres i harmonogram</td><td>Zakończono</td></tr>
+        <tr><td>Produkt</td><td>Gotowy proces obsługi dokumentów</td><td>Zakończono</td></tr>
+        <tr><td>Jakość</td><td>Kontrola treści i zgodności wydruków</td><td>W toku</td></tr>
+        <tr><td>Przekazanie</td><td>Materiały i instrukcje dla zespołu</td><td>Zaplanowano</td></tr>
+      </tbody>
+    </table>
+    <div class="callout">
+      <h3>Decyzja projektowa</h3>
+      <p>Priorytetem pozostaje czytelna prezentacja informacji i spójna jakość
+        dokumentów, niezależnie od liczby stron lub użytego szablonu.</p>
+    </div>
+    <h3>Kontrola postępu</h3>
+    <p>Przegląd odbywa się co dwa tygodnie. Ryzyka i działania korygujące
+      są zapisywane w jednym rejestrze dostępnym dla właścicieli obszarów.</p>
+  </section>
+
+  <section class="section">
+    <p class="eyebrow">02 / NASTĘPNE KROKI</p>
+    <h2>Rekomendacje i decyzje</h2>
+    <p>Na kolejny etap proponujemy trzy działania, które zabezpieczą jakość
+      wdrożenia i ułatwią przekazanie odpowiedzialności.</p>
+    <div class="recommendation"><h3>01 / Utrzymanie jakości</h3><p>Regularnie
+      weryfikować próbki dokumentów, numerację stron i kompletność danych.</p></div>
+    <div class="recommendation"><h3>02 / Przekazanie wiedzy</h3><p>Udostępnić
+      zespołowi przykładowe szablony oraz krótką instrukcję ich aktualizacji.</p></div>
+    <div class="recommendation"><h3>03 / Monitorowanie efektów</h3><p>Po pierwszym
+      miesiącu zebrać uwagi użytkowników i uzgodnić listę usprawnień.</p></div>
+    <div class="signoff">
+      <h3>Gotowe do przeglądu</h3>
+      <p>Przygotowano dla zespołu zarządzającego projektem Northstar.</p>
+      <p class="muted">Status: do akceptacji · Wersja demonstracyjna</p>
+    </div>
+  </section>
+  <footer class="{{FOOTER_CLASS}}">
+    <div>POUFNE · Materiał demonstracyjny · Strona <span class="page-number">1</span> / <span class="page-count">3</span></div>
+  </footer>
+</body>
+</html>

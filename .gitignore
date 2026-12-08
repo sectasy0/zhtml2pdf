@@ -63,7 +63,11 @@ Thumbs.db
 .zig-cache/
 zig-out/
 
+# Generated fast-renderer and WebKit fixture previews
+/tests/previews/
+
 # Binding build output
+bindings/nodejs/node_modules/
 bindings/rust/target/
 bindings/java/target/
 bindings/dotnet/**/bin/

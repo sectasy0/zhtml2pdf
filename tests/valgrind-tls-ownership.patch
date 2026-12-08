@@ -1,0 +1,138 @@
+--- a/memcheck/mc_include.h
++++ b/memcheck/mc_include.h
+@@ -665,11 +665,13 @@
+       LchMultipleInheritance =4,
+       // Conside interior pointer pointing just after what looks a vtable
+       // as reachable.
++      LchGlibcTls            =5,
++      // Recognise the allocation header preceding glibc's TLS dtv.
+   }
+   LeakCheckHeuristic;
+ 
+ // Nr of heuristics, including the LchNone heuristic.
+-#define N_LEAK_CHECK_HEURISTICS 5
++#define N_LEAK_CHECK_HEURISTICS 6
+ 
+ // Build mask to check or set Heuristic h membership
+ #define H2S(h) (1 << (h))
+--- a/memcheck/mc_main.c
++++ b/memcheck/mc_main.c
+@@ -6074,7 +6074,8 @@
+ UInt          MC_(clo_leak_check_heuristics)  =   H2S(LchStdString)
+                                                 | H2S( LchLength64)
+                                                 | H2S( LchNewArray)
+-                                                | H2S( LchMultipleInheritance);
++                                                | H2S( LchMultipleInheritance)
++                                                | H2S( LchGlibcTls);
+ Bool          MC_(clo_xtree_leak)             = False;
+ const HChar*  MC_(clo_xtree_leak_file) = "xtleak.kcg.%p";
+ Bool          MC_(clo_workaround_gcc296_bugs) = False;
+@@ -6093,7 +6094,7 @@
+ UInt          MC_(clo_ignore_range_below_sp__last_offset)  = 0;
+ 
+ static const HChar * MC_(parse_leak_heuristics_tokens) =
+-   "-,stdstring,length64,newarray,multipleinheritance";
++   "-,stdstring,length64,newarray,multipleinheritance,glibctls";
+ /* The first heuristic value (LchNone) has no keyword, as this is
+    a fake heuristic used to collect the blocks found without any
+    heuristic. */
+@@ -6317,7 +6318,7 @@
+ "    --leak-check-heuristics=heur1,heur2,... which heuristics to use for\n"
+ "        improving leak search false positive [all]\n"
+ "        where heur is one of:\n"
+-"          stdstring length64 newarray multipleinheritance all none\n"
++"          stdstring length64 newarray multipleinheritance glibctls all none\n"
+ "    --show-reachable=yes             same as --show-leak-kinds=all\n"
+ "    --show-reachable=no --show-possibly-lost=yes\n"
+ "                                     same as --show-leak-kinds=definite,possible\n"
+@@ -6470,7 +6471,7 @@
+ "       where kind is one of:\n"
+ "         definite indirect possible reachable all none\n"
+ "       where heur is one of:\n"
+-"         stdstring length64 newarray multipleinheritance all none*\n"
++"         stdstring length64 newarray multipleinheritance glibctls all none*\n"
+ "       Examples: leak_check\n"
+ "                 leak_check summary any\n"
+ "                 leak_check full kinds indirect,possible\n"
+--- a/memcheck/mc_leakcheck.c
++++ b/memcheck/mc_leakcheck.c
+@@ -620,6 +620,7 @@
+    case LchLength64:            return "length64";
+    case LchNewArray:            return "newarray";
+    case LchMultipleInheritance: return "multipleinheritance";
++   case LchGlibcTls:            return "glibctls";
+    default:                     return "???invalid heuristic???";
+    }
+ }
+@@ -774,6 +775,57 @@
+ // inspired from DrMemory:
+ //  see http://www.burningcutlery.com/derek/docs/drmem-CGO11.pdf [section VI,C]
+ //  and bug 280271.
++#if defined(VGO_linux)
++static Bool is_glibc_dtv(Addr ptr, MC_Chunk *ch)
++{
++   const SizeT slot_size = 2 * sizeof(Addr);
++   if (ptr != ch->data + slot_size || ch->szB < 16 * slot_size
++       || ch->szB % slot_size != 0)
++      return False;
++   for (SizeT i = 0; i < 4; i++)
++      if (!MC_(is_valid_aligned_word)(ch->data + i * sizeof(Addr)))
++         return False;
++
++   const Addr *header = (const Addr *)ch->data;
++   const SizeT capacity = ch->szB / slot_size - 2;
++   if (header[0] != capacity || header[1] != 0 || header[3] != 0)
++      return False;
++
++   // INSTALL_DTV stores &dtv[1]; dtv[-1] owns the capacity header.
++   // Validate every module's {value, allocation_base} before accepting it.
++   Bool has_data = False;
++   for (SizeT i = 1; i <= capacity; i++) {
++      const Addr slot = ptr + i * slot_size;
++      if (!MC_(is_valid_aligned_word)(slot)
++          || !MC_(is_valid_aligned_word)(slot + sizeof(Addr)))
++         return False;
++      const Addr value = *((const Addr *)slot);
++      const Addr to_free = *((const Addr *)(slot + sizeof(Addr)));
++      if (value == 0 || value == ~(Addr)0) {
++         if (to_free != 0)
++            return False;
++         continue;
++      }
++      const NSegment *seg = VG_(am_find_nsegment)(value);
++      if (value < (Addr)VKI_PAGE_SIZE || seg == NULL || !seg->hasR
++          || (seg->kind != SkAnonC && seg->kind != SkFileC
++              && seg->kind != SkShmC))
++         return False;
++      if (to_free != 0) {
++         Int owner_no;
++         MC_Chunk *owner;
++         LC_Extra *owner_ex;
++         if (!lc_is_a_chunk_ptr(to_free, &owner_no, &owner, &owner_ex)
++             || owner == ch || owner->data != to_free
++             || value < owner->data || value - owner->data >= owner->szB)
++            return False;
++      }
++      has_data = True;
++   }
++   return has_data;
++}
++#endif
++
+ static LeakCheckHeuristic heuristic_reachedness (Addr ptr,
+                                                  MC_Chunk *ch, LC_Extra *ex,
+                                                  UInt heur_set)
+@@ -835,6 +887,13 @@
+       }
+    }
+ 
++#if defined(VGO_linux)
++   if (HiS(LchGlibcTls, heur_set) && is_glibc_dtv(ptr, ch)) {
++      VG_(set_fault_catcher) (prev_catcher);
++      return LchGlibcTls;
++   }
++#endif
++
+    if (HiS(LchNewArray, heur_set)) {
+       // Detects inner pointers at second word of new[] array, following
+       // a plausible nr of elements.

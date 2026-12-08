@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="pl"><head><meta charset="utf-8"><title>Broszura — dokumenty w praktyce</title><style>
+@page { size: A4 landscape; margin: 10mm; }
+body { margin: 0; font: 12px/1.45 "DejaVu Sans"; color: #243448; }
+h1 { font-size: 36px; margin: 8px 0; } h2 { font-size: 21px; margin: 10px 0; }
+.header { display: flex; justify-content: space-between; margin-bottom: 12px; }
+.hero { background: linear-gradient(90deg, #102b46, #176b72); color: white; padding: 22px; border-radius: 14px; }
+.columns { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 18px; margin: 14px 0; }
+.card { background: #edf5f6; padding: 16px; border-radius: 12px; }
+svg { display: block; width: 100%; height: auto; } .landscape { width: 100%; height: 140px; object-fit: cover; border-radius: 12px; margin: 12px 0; }
+.page { break-before: page; } .accent { color: #176b72; font-weight: bold; }
+footer { border-top: 1px solid #c7dbe0; padding-top: 8px; margin-top: 14px; font-size: 10px; }
+</style></head><body>
+<div class="header"><strong>DOCUMENT STUDIO</strong><span>BROCHURE-2026</span></div><section class="hero"><h1>Dokumenty, które opowiadają</h1><p>Raporty, materiały techniczne i prezentacje informacji w jednym formacie.</p></section>
+<img class="landscape" src="{{RASTER}}" alt="Oryginalna ilustracja krajobrazowa">
+<section class="columns"><div class="card"><h2>Raporty</h2><p>Wyniki i wskaźniki połączone z czytelnymi tabelami i wykresami.</p></div><div class="card"><h2>Instrukcje</h2><p>Przykłady kodu, procedury i diagramy opisujące procesy.</p></div><div class="card"><h2>Materiały</h2><p>Broszury i dokumenty ofertowe z wyraźną strukturą informacji.</p></div></section><footer>BROCHURE-COVER — oryginalna ilustracja rastrowa</footer>
+<section class="page"><h2>Od danych do gotowego dokumentu</h2><section class="columns"><div><div class="accent">01 / DANE</div><h2>Uporządkuj</h2><ul><li>Treść i metadane</li><li>Tabele i ilustracje</li><li>Wymagane formaty papieru</li></ul></div><div><div class="accent">02 / SKŁAD</div><h2>Połącz</h2><ul><li>Typografia i hierarchia</li><li>Kolumny i proporcje</li><li>Kontrolowane podziały stron</li></ul></div><div><div class="accent">03 / KONTROLA</div><h2>Zweryfikuj</h2><ul><li>Ekstrakcja tekstu</li><li>Przegląd podglądów</li><li>Testy wielu wariantów</li></ul></div></section><section class="hero"><h2>Jedna treść, wiele zastosowań</h2><p>Dokument dla zarządu, instrukcja dla zespołu i materiał dla klienta mogą korzystać z tej samej infrastruktury składu.</p></section><footer>BROCHURE-END — koniec broszury</footer></section>
+</body></html>

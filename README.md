@@ -1,154 +1,110 @@
 # zhtml2pdf
 
-`zhtml2pdf` is a Zig library for converting a local HTML file to PDF with
-WebKitGTK. It exports a C ABI, so the existing Node.js, PHP, Python, and Ruby
-FFI bindings continue to work.
+**The era of needing a fucking web browser to print a PDF has ENDED!**
 
-The conversion result is returned as Base64-encoded PDF data. JavaScript is
-disabled by default, and printing can be customized with GTK print settings.
+**A native HTML-to-PDF renderer for documents, written in zig with a C API.**
 
-Bindings are available for Python, Node.js, PHP, Ruby, Go, Rust, Java, and C#.
-
-Each binding has an independent CI job and test target:
-
-```sh
-make binding-test-python
-make binding-test-node
-make binding-test-php
-make binding-test-ruby
-make binding-test-go
-make binding-test-rust
-make binding-test-java
-make binding-test-dotnet
-```
+Use it for invoices, reports, proposals, technical documents and other printable
+HTML templates. The native engine, **Loom**, handles document layout, text,
+tables, images and pagination without starting a browser or a GUI.
+It implements a document-oriented HTML/CSS profile, not the entire web platform.
+JavaScript is not executed.
 
 ## Requirements
 
-- Zig 0.17.1 or newer
-- GTK 3
-- WebKitGTK 4.0
-- `pkg-config`
+- **Linux (x86_64 or aarch64)** for building and running the renderer. On macOS or Windows, use a
+  Linux container; portable unit tests can run locally.
+- **Zig 0.17.1** and a C compiler for your application.
+- **pkg-config**, libxml2, Pango/PangoCairo, Cairo, GdkPixbuf/GTK 3, Fontconfig,
+  librsvg and QPDF, including development headers when building.
+- Fonts covering the scripts used in your documents.
+- The native C API requires a non-root worker and Linux Landlock ABI 3+,
+  seccomp, pidfds and `close_range` (normally Linux 6.2+).
 
-WebKitGTK is a Linux port and is not available on macOS through Homebrew.
-On macOS, unit tests can still be run with `zig build test`; build the shared
-library and run the integration test on Linux or in a Linux container.
-
-## Build
+For Ubuntu 24.04:
 
 ```sh
-zig build -Doptimize=ReleaseSafe
+sudo apt-get update
+sudo apt-get install --yes build-essential pkg-config \
+  libgtk-3-dev libxml2-dev librsvg2-dev libqpdf-dev \
+  libwebkit2gtk-4.1-dev fonts-dejavu-core fonts-noto-core fonts-noto-cjk
+zig build -Doptimize=ReleaseSafe -Dcpu=baseline -Dwebkit-package=webkit2gtk-4.1
 ```
 
-This installs:
+Install Zig separately. The build produces `zig-out/lib/libzhtml2pdf.so`,
+`zig-out/include/zhtml2pdf.h` and `zig-out/bin/zhtml2pdf`.
 
-- `zig-out/lib/libzhtml2pdf.so`
-- `zig-out/include/zhtml2pdf.h`
+**Transition note:** WebKitGTK is retained only for comparing output and is
+planned for removal. It is not the recommended renderer. The current combined
+shared-library build still needs its development package; the standalone native
+worker does not. No display, Broadway or Xvfb is needed for native rendering.
 
-The Makefile is a convenience wrapper:
+## Basic C API usage
 
-```sh
-make
-make test
+Use **`zhtml2pdf_render()`** for all native rendering. It accepts UTF-8 HTML
+bytes, runs Loom in a supervised, isolated worker, and returns an independently
+owned **raw PDF**. No GTK initialization or Base64 decoding is needed.
+Isolation is mandatory; it cannot be disabled or silently bypassed.
+
+```c
+#include <stdio.h>
+#include "zhtml2pdf.h"
+
+int main(int argc, char** argv)
+{
+    if (argc != 2) {
+        fprintf(stderr, "Usage: %s /absolute/path/zhtml2pdf\n", argv[0]);
+        return 1;
+    }
+    zhtml2pdf_render_policy policy;
+    if (zhtml2pdf_render_policy_init(&policy, sizeof(policy)) != ZHTML2PDF_OK) {
+        fprintf(stderr, "Incompatible render policy ABI\n");
+        return 1;
+    }
+    policy.worker_path = argv[1];
+    const unsigned char html[] = "<h1>Native report</h1><p>Rendered by Loom.</p>";
+    zhtml2pdf_render_result* result = NULL;
+    zhtml2pdf_status status = zhtml2pdf_render(NULL, html, sizeof(html) - 1, NULL, NULL, &policy, &result);
+    if (status != ZHTML2PDF_OK || result == NULL) {
+        const char* message = zhtml2pdf_result_message(result);
+        fprintf(stderr, "Render status %d: %s\n", (int)status, message != NULL ? message : "No diagnostic result");
+        zhtml2pdf_result_free(result);
+        return 1;
+    }
+    const unsigned char* pdf = zhtml2pdf_result_pdf(result);
+    size_t size = zhtml2pdf_result_pdf_size(result);
+    int ok = pdf != NULL && size > 0 && fwrite(pdf, 1, size, stdout) == size && fflush(stdout) == 0;
+    zhtml2pdf_result_free(result);
+    if (!ok) {
+      fprintf(stderr, "Cannot write PDF\n");
+      return 1;
+    }
+    return 0;
+}
 ```
 
-Make the shared library discoverable when using an FFI binding:
+Save this as `example.c`, then compile and run on Linux:
 
 ```sh
+cc -std=c11 -Izig-out/include example.c -Lzig-out/lib -lzhtml2pdf -o example
 export LD_LIBRARY_PATH="$PWD/zig-out/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+./example "$PWD/zig-out/bin/zhtml2pdf" > output.pdf
 ```
 
-## C API
+Results remain valid across other calls until `zhtml2pdf_result_free()`.
+Embed images as data URIs or inline SVG. See the [C API guide](docs/c-api.md)
+for configuration, cancellation and the second, transitional WebKit comparison
+route. There is no direct in-process native C rendering route.
 
-Include [zhtml2pdf.h](zhtml2pdf.h).
+The isolated path is the production-oriented API; outstanding native-library
+[diagnostic gates](docs/deployment.md#remaining-diagnostic-gate) mean it is not
+yet a blanket production certification.
 
-```c
-init_zhtml2pdf();
-zhtml2pdf("file:///path/to/document.html", settings_ini, css_override);
+## Documentation
 
-const unsigned char *encoded = zhtml2pdf_base64_content();
-int encoded_size = zhtml2pdf_base64_content_size();
-
-/* Always consume and release the result before another conversion. */
-zhtml2pdf_base64_content_free();
-deinit_zhtml2pdf();
-```
-
-`settings_ini` and `css_override` may be `NULL`. Only `file://` input URIs are
-accepted; network schemes are rejected to prevent SSRF. `settings_ini` contains GTK
-`[Print Settings]` and `[Page Setup]` key-file data. `css_override` is CSS
-source injected at the user style level.
-
-For a non-GTK application, initialize with `init_zhtml2pdf()` before converting
-on the same thread. Multithreaded applications must use the dedicated GLib loop:
-
-```c
-init_loop_zhtml2pdf();
-/* conversions */
-deinit_loop_zhtml2pdf();
-```
-
-## Development
-
-[![CI](https://github.com/gnudles/wkgtkprinter/actions/workflows/ci.yml/badge.svg)](https://github.com/gnudles/wkgtkprinter/actions/workflows/ci.yml)
-
-```sh
-zig build test
-```
-
-Unit tests do not require WebKitGTK. Building the shared library does require
-the system WebKitGTK development package.
-
-## Safety model
-
-- Concurrent conversions are serialized.
-- Successful output stays reserved until `zhtml2pdf_base64_content_free()`.
-- Every conversion uses a random `/tmp/zhtml2pdf-*.pdf` file.
-- Loading and printing time out after 60 seconds.
-- Network URLs and outbound WebKit requests are blocked.
-- Secondary `file://`, `data:`, and network resource requests are blocked;
-  only the requested top-level HTML file may be loaded.
-- Active work can be cancelled with `zhtml2pdf_cancel()`.
-- The timeout can be adjusted with `zhtml2pdf_set_timeout_ms()`.
-
-Run the WebKitGTK end-to-end conversion test with:
-
-```sh
-zig build integration-test
-```
-
-This test requires WebKitGTK and a GTK display backend. On a headless host, use
-the Docker test image below, which runs the Broadway backend without Xvfb.
-
-```sh
-docker build -f Dockerfile.test -t zhtml2pdf-test .
-docker run --rm zhtml2pdf-test
-```
-
-The image includes Zig 0.17.1, WebKitGTK 4.1, the GTK Broadway backend, and
-Poppler utilities.
-Mount the repository instead of using the source copied into the image to test
-unbuilt local changes:
-
-```sh
-docker run --rm \
-  --user "$(id -u):$(id -g)" \
-  --env HOME=/tmp \
-  --volume "$PWD:/workspace" \
-  zhtml2pdf-test
-```
-
-The integration suite includes three realistic invoice fixtures: standard A4,
-multi-page landscape with repeated table headers, and a modern Polish-language
-layout. It validates page count, rendered text extraction, and PDF integrity
-using `pdfinfo` and `pdftotext`.
-
-Memory and concurrency diagnostics are available through:
-
-```sh
-make integration-valgrind
-make integration-tsan
-```
-
-Zig 0.17 does not provide AddressSanitizer instrumentation for Zig code.
-Valgrind performs the memory/error instrumentation; ThreadSanitizer covers the
-race-sensitive Zig paths.
+- [Language bindings and migration to the native renderer](bindings/README.md)
+- [C API and result ownership](docs/c-api.md)
+- [Renderer capabilities and PDF options](docs/rendering.md)
+- [Architecture and modules](docs/architecture.md)
+- [Contributing, tests and previews](docs/contributing.md)
+- [Isolation, deployment and operational limits](docs/deployment.md)

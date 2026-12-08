@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <title>Raport realizacji projektu — numeracja stron</title>
+  <style>
+    @page { size: A4; margin: 32mm 16mm 24mm; }
+    body { margin: 0; font: 12px/1.4 "DejaVu Sans", sans-serif; color: #243449; }
+    header { position: fixed; top: -24mm; left: 0; height: 16mm; display: flex; justify-content: space-between; border-bottom: 1px solid #b7d8d4; padding-bottom: 2mm; color: #0f766e; }
+    .brand img { width: 12mm; height: 12mm; margin-right: 3mm; }
+    .edition { font-size: 9px; text-align: right; }
+    footer { position: fixed; bottom: -16mm; left: 0; height: 8mm; display: flex; justify-content: space-between; border-top: 1px solid #b7d8d4; padding-top: 3mm; font-size: 8px; color: #587080; }
+    h1 { font-size: 32px; margin: 0 0 6mm; color: #0f766e; }
+    h2 { font-size: 20px; margin: 0 0 5mm; }
+    h3 { font-size: 13px; margin: 0 0 3mm; color: #0f766e; }
+    p { margin: 0 0 4mm; }
+    .cover { break-after: page; }
+    .eyebrow { font-size: 9px; color: #587080; }
+    .intro { padding: 6mm; background: #edf7f5; border-left: 3px solid #0f766e; margin: 6mm 0; }
+    .cards { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4mm; margin: 6mm 0; }
+    .card { padding: 5mm; border: 1px solid #b7d8d4; border-radius: 2mm; }
+    .card strong { font-size: 22px; color: #0f766e; }
+    .chart { padding: 5mm; border: 1px solid #dce9e7; border-radius: 2mm; }
+    .chart svg { display: block; width: 100%; height: 24mm; }
+    .legend { display: flex; gap: 5mm; font-size: 9px; color: #587080; margin-top: 3mm; }
+    table { width: 100%; border-collapse: collapse; font-size: 10px; }
+    th { background: #0f766e; color: white; text-align: left; padding: 2.5mm; }
+    td { padding: 2.5mm; border-bottom: 1px solid #dce9e7; }
+    tr:nth-child(even) td { background: #f2f8f7; }
+    .amount { text-align: right; white-space: nowrap; }
+    .closing { break-before: page; }
+    .recommendations { display: grid; grid-template-columns: 1fr 1fr; gap: 5mm; margin: 6mm 0; }
+    .recommendation { padding: 5mm; background: #edf7f5; border-radius: 2mm; }
+    .signoff { margin-top: 8mm; padding: 5mm; border: 1px solid #b7d8d4; }
+    @media screen {
+      header, footer { position: static; height: auto; margin: 12px 0; }
+      body { max-width: 900px; margin: 24px auto; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand"><img src="{{LOGO}}" alt="Logo"><strong>ZHTML2PDF</strong></div>
+    <div class="edition">COUNTER-HEADER<br>Raport projektowy / grudzień 2026<br>Strona <span class="page-number">CURRENT</span>/<span class="page-count">TOTAL</span></div>
+  </header>
+  <footer>
+    <div>COUNTER-FOOTER / dane demonstracyjne</div>
+    <div>Raport realizacji / Strona <span class="page-number">CURRENT</span>/<span class="label page-count">TOTAL</span></div>
+  </footer>
+  <section class="cover">
+    <p class="eyebrow">COUNTER-COVER / RAPORT DLA ZARZĄDU / ZHP-2026</p>
+    <h1>Od planu do gotowego dokumentu</h1>
+    <p>Podsumowanie realizacji projektu, rejestr prac i rekomendacje dla kolejnego etapu.
+      Raport łączy logo PNG, wektorowy wykres, karty wyników i tabelę przechodzącą
+      automatycznie na kolejne strony.</p>
+    <div class="intro">
+      <h2>Wynik przeglądu</h2>
+      <p>Najważniejsze obszary projektu są gotowe do odbioru. Ostatnia faza obejmuje
+        kontrolę jakości, dokumentację oraz przekazanie szablonów zespołowi.</p>
+      <p>Numer bieżącej strony i łączna liczba stron są wstawiane do HTML nagłówka
+        i stopki przed składem tekstu — razem z pozostałą treścią, nie jako nakładka na PDF.</p>
+    </div>
+    <div class="cards">
+      <div class="card"><p class="eyebrow">Pakiety robocze</p><strong>36</strong></div>
+      <div class="card"><p class="eyebrow">Gotowość projektu</p><strong>83%</strong></div>
+      <div class="card"><p class="eyebrow">Budżet kontrolowany</p><strong>96%</strong></div>
+    </div>
+    <div class="chart">
+      <h3>Stan realizacji według obszaru</h3>
+      <svg xmlns="http://www.w3.org/2000/svg" width="600" height="90" viewBox="0 0 600 90">
+        <rect x="0" y="4" width="600" height="18" rx="4" fill="#edf2f5"/>
+        <rect x="0" y="4" width="564" height="18" rx="4" fill="#0f766e"/>
+        <rect x="0" y="34" width="600" height="18" rx="4" fill="#edf2f5"/>
+        <rect x="0" y="34" width="498" height="18" rx="4" fill="#38a89d"/>
+        <rect x="0" y="64" width="600" height="18" rx="4" fill="#edf2f5"/>
+        <rect x="0" y="64" width="408" height="18" rx="4" fill="#9acdc5"/>
+      </svg>
+      <div class="legend"><div>Architektura / 94%</div><div>Implementacja / 83%</div><div>Odbiór / 68%</div></div>
+    </div>
+  </section>
+  <section>
+    <p class="eyebrow">COUNTER-REGISTER / REJESTR REALIZACJI</p>
+    <h2>Pakiety robocze i rozliczenie</h2>
+    <p>Nagłówek tabeli jest powtarzany przy automatycznym podziale. Każda strona
+      zachowuje identyfikację projektu i własny numer w obu stałych pasach strony.</p>
+    <table>
+      <thead><tr><th>Pakiet</th><th>Obszar prac</th><th>Status</th><th class="amount">Budżet PLN</th></tr></thead>
+      <tbody>{{ROWS}}</tbody>
+    </table>
+  </section>
+  <section class="closing">
+    <p class="eyebrow">COUNTER-CLOSING / WNIOSKI I ODBIÓR</p>
+    <h2>Rekomendacje na kolejny etap</h2>
+    <p>Wyniki potwierdzają spójność założeń projektu. Pozostałe działania można
+      realizować równolegle, bez zmiany podstawowej architektury rozwiązania.</p>
+    <div class="recommendations">
+      <div class="recommendation"><h3>Jakość dokumentów</h3><p>Zachować kontrolę treści,
+        numeracji, logo i marginesów na każdej stronie, także powstałej automatycznie.</p></div>
+      <div class="recommendation"><h3>Przekazanie zespołowi</h3><p>Udostępnić szablony,
+        przykładowe raporty oraz instrukcję aktualizacji danych przed generowaniem PDF.</p></div>
+    </div>
+    <h3>Kryteria akceptacji</h3>
+    <ul>
+      <li>Wszystkie pakiety robocze występują w raporcie dokładnie raz.</li>
+      <li>Numeracja w nagłówku jest zgodna z numeracją w stopce.</li>
+      <li>Łączna liczba stron odpowiada rzeczywistemu dokumentowi.</li>
+      <li>Wartości są zwykłą treścią HTML, z zachowaniem stylów i szerokości tekstu.</li>
+    </ul>
+    <div class="signoff"><h3>COUNTER-END / Gotowe do przeglądu</h3>
+      <p>Dokument demonstracyjny. Wszystkie dane, kwoty i identyfikatory są syntetyczne.</p>
+      <p>Przygotował: zespół projektu / Status: weryfikacja końcowa</p>
+    </div>
+  </section>
+</body>
+</html>

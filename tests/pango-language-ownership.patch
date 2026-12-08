@@ -1,0 +1,27 @@
+--- a/pango/pango-language.c
++++ b/pango/pango-language.c
+@@ -345,9 +345,12 @@
+     hash = g_hash_table_new (lang_hash, lang_equal);
+   else
+     {
+-      result = g_hash_table_lookup (hash, language);
+-      if (result)
+-        goto out;
++      priv = g_hash_table_lookup (hash, language);
++      if (priv)
++        {
++          result = (char *) (priv + 1);
++          goto out;
++        }
+     }
+ 
+   len = strlen (language);
+@@ -363,7 +366,7 @@
+   while ((*(p++) = canon_map[*(guchar *)language++]))
+     ;
+ 
+-  g_hash_table_insert (hash, result, result);
++  g_hash_table_insert (hash, result, priv);
+ 
+ out:
+   G_UNLOCK (lang_from_string);

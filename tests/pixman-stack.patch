@@ -1,0 +1,12 @@
+--- a/pixman/pixman-arma64-neon-asm-bilinear.S
++++ b/pixman/pixman-arma64-neon-asm-bilinear.S
+@@ -704,3 +704,4 @@
+     stp      x29, x30, [sp, -16]!
+     mov      x29, sp
++    sub      sp, sp, 128
+     sub      x29, x29, 64
+@@ -712,4 +713,3 @@
+     str      x8, [x29, -120]
+     ldr      w8, [x29, 16]
+-    sub      sp, sp, 120
+ .endif

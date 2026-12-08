@@ -1,0 +1,88 @@
+const std = @import("std");
+const c = @import("c");
+const maestro = @import("maestro.zig");
+const stencil = @import("stencil.zig");
+const loom = @import("loom.zig");
+const metadata = @import("metadata.zig");
+const file_io = @import("file_io.zig");
+const sentinel = @import("sentinel.zig");
+
+pub const std_options: std.Options = .{ .logFn = captureLog };
+var log_buffer: [4096]u8 = @splat(0);
+var log_length: usize = 0;
+var log_lock: std.atomic.Value(bool) = .init(false);
+
+fn captureLog(comptime _: std.log.Level, comptime _: @EnumLiteral(), comptime format: []const u8, args: anytype) void {
+    while (log_lock.swap(true, .acquire)) std.atomic.spinLoopHint();
+    defer log_lock.store(false, .release);
+    const line = std.fmt.bufPrint(log_buffer[log_length..], format, args) catch {
+        const marker = "diagnostics truncated";
+        @memcpy(log_buffer[log_buffer.len - marker.len ..], marker);
+        log_length = log_buffer.len;
+        return;
+    };
+    log_length += line.len;
+    if (log_length < log_buffer.len) {
+        log_buffer[log_length] = '\n';
+        log_length += 1;
+    }
+}
+
+pub fn main(init: std.process.Init) !void {
+    const args = try init.minimal.args.toSlice(init.arena.allocator());
+    if (args.len != 2) return error.InvalidWorkerArguments;
+    const allocator = init.arena.allocator();
+    const directory = args[1];
+    const report_path = try std.fmt.allocPrintSentinel(allocator, "{s}/report.json", .{directory}, 0);
+    const report = run(allocator, directory, true) catch |err| maestro.Report{
+        .status = switch (err) {
+            error.SandboxUnavailable => .sandbox_unavailable,
+            error.ResourceLimit, error.StreamTooLong, error.OutOfMemory => .resource_limit,
+            error.UnsupportedCss, error.MissingGlyphs => .unsupported,
+            error.InvalidRendererOptions => .invalid_request,
+            else => .render_failed,
+        },
+        .message = try std.fmt.allocPrint(allocator, "{s}: {s}", .{ @errorName(err), log_buffer[0..log_length] }),
+    };
+    const json = try std.json.Stringify.valueAlloc(allocator, report, .{});
+    try file_io.writeFileAbsolute(report_path, json);
+}
+
+pub fn run(allocator: std.mem.Allocator, directory: [:0]const u8, enforce_isolation: bool) !maestro.Report {
+    if (enforce_isolation and sentinel.zhtml2pdf_worker_close_inherited_fds() != 0) return error.SandboxUnavailable;
+    if (enforce_isolation and sentinel.zhtml2pdf_worker_limits(8 * 1024 * 1024 * 1024, 256 * 1024 * 1024, 3600) != 0) return error.ResourceLimit;
+    const request_path = try std.fmt.allocPrintSentinel(allocator, "{s}/request.json", .{directory}, 0);
+    const bytes = try file_io.readFileAlloc(allocator, request_path, 96 * 1024 * 1024);
+    try file_io.deleteFileAbsolute(request_path);
+    const parsed = try std.json.parseFromSlice(maestro.Wire, allocator, bytes, .{ .allocate = .alloc_always });
+    const request = parsed.value;
+    var options = try maestro.decode(stencil.Options, allocator, request.options);
+    const features = try maestro.decode(stencil.PdfFeatures, allocator, request.features);
+    const policy = try maestro.decode(maestro.Policy, allocator, request.policy);
+    try options.validate();
+    try features.validate(options.pdf_version);
+    try policy.validate();
+    if (request.html.len == 0 or request.html.len >= options.max_input_bytes) return error.InvalidRendererOptions;
+    if (enforce_isolation and sentinel.zhtml2pdf_worker_limits(policy.max_memory_bytes, policy.max_output_bytes, (policy.timeout_ms + 999) / 1000 + 1) != 0)
+        return error.ResourceLimit;
+    if (enforce_isolation and (c.geteuid() == 0 or sentinel.zhtml2pdf_worker_isolate(directory.ptr) != 0))
+        return error.SandboxUnavailable;
+    // The snapshot has no caller-controlled filesystem resources.
+    options.allow_local_images = 0;
+    const input_path = try std.fmt.allocPrintSentinel(allocator, "{s}/input.html", .{directory}, 0);
+    try file_io.writeFileAbsolute(input_path, request.html);
+    const uri = c.g_filename_to_uri(input_path.ptr, null, null) orelse return error.InvalidFileUri;
+    defer c.g_free(uri);
+    const raw_path = try std.fmt.allocPrintSentinel(allocator, "{s}/raw.pdf", .{directory}, 0);
+    const diagnostics = try loom.renderFileToPdfWithPolicy(uri, options, raw_path, policy);
+    const raw = try file_io.readFileAlloc(allocator, raw_path, policy.max_output_bytes + 1);
+    var write_options = options.pdfWriteOptions();
+    write_options.features = features;
+    const pdf = try metadata.finalize(allocator, raw, write_options);
+    if (pdf.len > policy.max_output_bytes) return error.ResourceLimit;
+    const output = try std.fmt.allocPrintSentinel(allocator, "{s}/output.pdf", .{directory}, 0);
+    try file_io.writeFileAbsolute(output, pdf);
+    return .{ .status = .ok, .message = try std.fmt.allocPrint(allocator, "pages={d}; unsupported_css={d}; missing_glyphs={d}; omitted={s}", .{
+        diagnostics.pages, diagnostics.unsupported_css, diagnostics.missing_glyphs, diagnostics.details[0..diagnostics.details_len],
+    }) };
+}

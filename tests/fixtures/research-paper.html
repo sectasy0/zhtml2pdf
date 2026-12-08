@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="pl"><head><meta charset="utf-8"><title>Artykuł badawczy — skład dokumentów</title><style>
+@page { size: A4; margin: 14mm; }
+body { margin: 0; font: 12px/1.5 "DejaVu Sans"; color: #263448; }
+h1 { font-size: 25px; margin: 8px 0; } h2 { font-size: 17px; margin: 14px 0 6px; }
+.meta { color: #64748b; font-size: 11px; } .abstract { padding: 14px; background: #eff4fa; border-left: 3px solid #4263a8; }
+.columns { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; }
+p { margin: 7px 0; } svg { display: block; width: 100%; height: auto; }
+figcaption { text-align: center; font-size: 10px; margin: 5px 0; }
+figure { margin: 10px 0; } .page { break-before: page; }
+pre { background: #f1f5f9; padding: 12px; font: 11px/1.45 monospace; white-space: pre-wrap; }
+table { width: 100%; border-collapse: collapse; } th,td { padding: 7px; border-bottom: 1px solid #cbd5e1; }
+th { background: #e5edf7; } footer { margin-top: 16px; font-size: 10px; color: #64748b; }
+</style></head><body>
+<div class="meta">RESEARCH-01 / Demonstracyjny artykuł techniczny</div><h1>Skład dokumentów bez przeglądarki</h1><p class="meta">Zespół badawczy · grudzień 2026 · wersja 1.0</p>
+<div class="abstract"><strong>Streszczenie</strong><p>Badamy przewidywalność składu tekstu, tabel i ilustracji w statycznym rendererze dokumentów. Celem jest sprawdzalny wynik PDF, a nie jedynie poprawne utworzenie pliku.</p></div>
+<section class="columns"><div><h2>1. Metoda</h2><p>Dokument łączy tekst ciągły z opisem eksperymentu, wykresem i kodem źródłowym. Sprawdzamy zachowanie typografii i elementów inline.</p><p>Model opisujemy równaniem E = mc<sup>2</sup>, a zbiór próbek oznaczamy jako x<sub>i</sub>. <em>Kursywa</em> i <strong>pogrubienie</strong> podkreślają różne rodzaje informacji.</p><h2>2. Dane</h2><p>Zbiór zawiera dokumenty o zmiennej długości. Każdy przypadek obejmuje kontrolę treści, granic strony i liczby stron.</p></div><div><h2>3. Wyniki</h2><p>Próbki syntetyczne pokazują stabilny układ dokumentów o kontrolowanej strukturze. Ilustracja przedstawia punkty pomiarowe.</p><figure><svg xmlns="http://www.w3.org/2000/svg" width="300" height="180" viewBox="0 0 300 180"><rect width="300" height="180" fill="#f8fafc"/><path d="M35 20V145H280" stroke="#94a3b8" fill="none"/><path d="M50 128L95 108L140 78L185 62L245 30" stroke="#4263a8" stroke-width="3" fill="none"/><g fill="#ef8a3c"><circle cx="50" cy="128" r="5"/><circle cx="95" cy="108" r="5"/><circle cx="140" cy="78" r="5"/><circle cx="185" cy="62" r="5"/><circle cx="245" cy="30" r="5"/></g><text x="105" y="168" font-family="DejaVu Sans" font-size="11">Liczba próbek</text></svg><figcaption>Rysunek 1. Syntetyczne pomiary</figcaption></figure></div></section>
+<footer>RESEARCH-PAGE1 — dokument naukowy</footer>
+<section class="page"><h2>4. Implementacja i porównanie</h2><pre>def render_document(source):
+    document = parse(source)
+    layout = measure(document)
+    return write_pdf(layout)</pre>
+<table><thead><tr><th rowspan="2">Wariant</th><th colspan="2">Kontrola PDF</th></tr><tr><th>Treść</th><th>Geometria</th></tr></thead><tbody><tr><td>Tekst i Unicode</td><td>Pełna ekstrakcja</td><td>Granice strony</td></tr><tr><td>Tabele i obrazy</td><td>Wiersze końcowe</td><td>Szerokości i proporcje</td></tr><tr><td>Wiele stron</td><td>Brak utraty treści</td><td>Nagłówki powtarzane</td></tr></tbody></table>
+<h2>5. Ograniczenia</h2><p>Wynik zależy od dostępnych fontów. Obsługa poszczególnych cech musi być potwierdzona testami, a testy nie zastępują kontroli właściwych dokumentów.</p><h2>Bibliografia</h2><ol><li>Wewnętrzna specyfikacja dokumentów, 2026.</li><li>Opis eksperymentu i danych syntetycznych.</li><li>Przewodnik testowania układu PDF.</li></ol><footer>RESEARCH-END — koniec artykułu</footer></section>
+</body></html>

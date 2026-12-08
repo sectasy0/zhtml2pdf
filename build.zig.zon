@@ -10,5 +10,6 @@
         "zhtml2pdf.h",
         "LICENSE",
         "README.md",
+        "docs",
     },
 }

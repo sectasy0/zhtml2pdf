@@ -1,0 +1,28 @@
+--- a/Source/WTF/wtf/text/StringCommon.cpp
++++ b/Source/WTF/wtf/text/StringCommon.cpp
+@@ -109,6 +109,12 @@ const Latin1Character* find8NonASCIIAlignedImpl(std::span<const Latin1Character>
+     simde_uint8x16_t charactersVector = simde_vdupq_n_u8(0x80);
+ 
+     while (true) {
++        if (length < stride) {
++            for (size_t i = 0; i < length; ++i)
++                if (cursor[i] >= 0x80)
++                    return std::bit_cast<const Latin1Character*>(cursor + i);
++            return nullptr;
++        }
+         simde_uint8x16_t value = simde_vld1q_u8(cursor);
+         simde_uint8x16_t mask = simde_vcgeq_u8(value, charactersVector);
+         if (simde_vmaxvq_u8(mask)) {
+@@ -141,6 +147,12 @@ const char16_t* find16NonASCIIAlignedImpl(std::span<const char16_t> data)
+     simde_uint16x8_t charactersVector = simde_vdupq_n_u16(0x80);
+ 
+     while (true) {
++        if (length < stride) {
++            for (size_t i = 0; i < length; ++i)
++                if (cursor[i] >= 0x80)
++                    return std::bit_cast<const char16_t*>(cursor + i);
++            return nullptr;
++        }
+         simde_uint16x8_t value = simde_vld1q_u16(cursor);
+         simde_uint16x8_t mask = simde_vcgeq_u16(value, charactersVector);
+         if (simde_vget_lane_u64(simde_vreinterpret_u64_u8(simde_vmovn_u16(mask)), 0)) {

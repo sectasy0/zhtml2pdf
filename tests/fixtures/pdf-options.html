@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Native PDF options showcase</title>
+  <style>
+    body { margin: 0; }
+    h1 { font-size: 1.8em; margin: 12pt 0; }
+    h2 { font-size: 1.3em; margin: 12pt 0; }
+    p { margin: 8pt 0; }
+    .variant { font-size: 9pt; }
+    .swatch { background: #edf7f5; padding: 8pt; margin: 12pt 0; }
+    .logo { width: 40pt; height: 40pt; }
+    .next { page-break-before: always; }
+    table { width: 100%; border-collapse: collapse; margin: 12pt 0; }
+    th { background: #edf7f5; text-align: left; padding: 5pt; }
+    td { padding: 5pt; border-bottom: 1pt solid #b7d8d4; }
+  </style>
+</head>
+<body>
+  <div>Marker</div>
+  <p class="variant">Configuration: {{VARIANT}}</p>
+  <h1>Document settings</h1>
+  <img class="logo" src="{{LOGO}}" alt="Project logo">
+  <p>The same content is rendered with different paper, margins, fonts and colors.</p>
+  <div class="swatch">SWATCH<br>CSS backgrounds are independent of the full-page background.</div>
+  <h2>Typography</h2>
+  <div>LineOne<br>LineTwo</div>
+  <p>iiii<br>WWWW</p>
+  <p>Compare line spacing, glyph widths and the usable page area.</p>
+  <section class="next">
+    <h2>OPTIONS-SECOND</h2>
+    <p>Page backgrounds and margins also apply to subsequent pages.</p>
+    <svg xmlns="http://www.w3.org/2000/svg" width="240" height="80" viewBox="0 0 240 80">
+      <rect width="240" height="80" fill="#edf7f5"/>
+      <rect x="16" y="45" width="48" height="25" fill="#0f766e"/>
+      <rect x="88" y="30" width="48" height="40" fill="#347f98"/>
+      <rect x="160" y="10" width="48" height="60" fill="#587080"/>
+    </svg>
+    <table>
+      <thead><tr><th>Setting</th><th>What to inspect</th></tr></thead>
+      <tbody>
+        <tr><td>Paper</td><td>Dimensions and orientation</td></tr>
+        <tr><td>Margins</td><td>Distance from the edges</td></tr>
+        <tr><td>Fonts</td><td>Family, size and line spacing</td></tr>
+        <tr><td>Colors</td><td>Text, panels and page background</td></tr>
+        <tr><td>Output</td><td>Metadata, version and file size</td></tr>
+      </tbody>
+    </table>
+    <p>OPTIONS-END</p>
+  </section>
+</body>
+</html>

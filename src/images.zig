@@ -1,0 +1,195 @@
+const std = @import("std");
+const c = @import("c");
+const file_io = @import("file_io.zig");
+const ImageLimits = @import("stencil.zig").ImageLimits;
+
+pub const Fit = enum { fill, contain, cover, none, scale_down };
+
+pub const Image = struct {
+    raster: ?*c.GdkPixbuf = null,
+    svg: ?*c.RsvgHandle = null,
+    width: f64,
+    height: f64,
+
+    pub fn draw(self: Image, cr: *c.cairo_t, x: f64, y: f64, width: f64, height: f64, fit: Fit) !void {
+        if (width <= 0 or height <= 0) return;
+        c.cairo_save(cr);
+        defer c.cairo_restore(cr);
+        c.cairo_rectangle(cr, x, y, width, height);
+        c.cairo_clip(cr);
+        var draw_width = width;
+        var draw_height = height;
+        if (fit != .fill) {
+            const scale = switch (fit) {
+                .contain => @min(width / self.width, height / self.height),
+                .cover => @max(width / self.width, height / self.height),
+                .none => 1,
+                .scale_down => @min(1, @min(width / self.width, height / self.height)),
+                .fill => unreachable,
+            };
+            draw_width = self.width * scale;
+            draw_height = self.height * scale;
+        }
+        const dx = x + (width - draw_width) / 2;
+        const dy = y + (height - draw_height) / 2;
+        if (self.raster) |raster| {
+            c.cairo_translate(cr, dx, dy);
+            c.cairo_scale(cr, draw_width / @as(f64, @floatFromInt(c.gdk_pixbuf_get_width(raster))), draw_height / @as(f64, @floatFromInt(c.gdk_pixbuf_get_height(raster))));
+            c.gdk_cairo_set_source_pixbuf(cr, raster, 0, 0);
+            c.cairo_paint(cr);
+        } else if (self.svg) |svg| {
+            const viewport: c.RsvgRectangle = .{ .x = dx, .y = dy, .width = draw_width, .height = draw_height };
+            var err: ?*c.GError = null;
+            defer reportError(err);
+            if (c.rsvg_handle_render_document(svg, cr, &viewport, &err) == 0) return error.ImageRenderingFailed;
+        }
+        if (c.cairo_status(cr) != c.CAIRO_STATUS_SUCCESS) return error.ImageRenderingFailed;
+    }
+};
+
+pub const Images = struct {
+    allocator: std.mem.Allocator,
+    input_uri: [*:0]const u8,
+    root: []const u8,
+    cache: std.StringHashMapUnmanaged(*Image) = .empty,
+    bytes: usize = 0,
+    pixels: usize = 0,
+    limits: ImageLimits,
+
+    pub fn init(allocator: std.mem.Allocator, input_uri: [*:0]const u8, input_path: []const u8, limits: ImageLimits) !Images {
+        const directory = std.fs.path.dirname(input_path) orelse return error.InvalidImageRoot;
+        const path = try std.fmt.allocPrintSentinel(allocator, "{s}", .{directory}, 0);
+        const canonical = c.realpath(path, null) orelse return error.InvalidImageRoot;
+        defer c.free(canonical);
+        return .{ .allocator = allocator, .input_uri = input_uri, .root = try allocator.dupe(u8, std.mem.span(canonical)), .limits = limits };
+    }
+
+    pub fn deinit(self: *Images) void {
+        var values = self.cache.valueIterator();
+        while (values.next()) |image| {
+            if (image.*.raster) |raster| c.g_object_unref(raster);
+            if (image.*.svg) |svg| c.g_object_unref(svg);
+        }
+    }
+
+    pub fn load(self: *Images, raw_source: []const u8) !*Image {
+        const source = std.mem.trim(u8, raw_source, " \t\r\n");
+        if (self.cache.get(source)) |image| return image;
+        if (source.len == 0) return error.InvalidImageSource;
+        if (std.mem.startsWith(u8, source, "data:")) {
+            if (!self.limits.allow_data) return error.InvalidImageSource;
+            const comma = std.mem.indexOfScalar(u8, source, ',') orelse return error.InvalidImageSource;
+            const header = source[5..comma];
+            if (!std.mem.startsWith(u8, header, "image/")) return error.InvalidImageSource;
+            const payload = source[comma + 1 ..];
+            var bytes: []const u8 = undefined;
+            if (std.mem.endsWith(u8, header, ";base64")) {
+                const size = std.base64.standard.Decoder.calcSizeForSlice(payload) catch return error.InvalidImageSource;
+                if (size >= self.limits.bytes) return error.ImageTooLarge;
+                const decoded = try self.allocator.alloc(u8, size);
+                std.base64.standard.Decoder.decode(decoded, payload) catch return error.InvalidImageSource;
+                bytes = decoded;
+            } else {
+                if (payload.len >= self.limits.bytes * 3) return error.ImageTooLarge;
+                var err: ?*c.GError = null;
+                defer reportError(err);
+                const decoded = c.g_uri_unescape_bytes(payload.ptr, @intCast(payload.len), null, &err) orelse return error.InvalidImageSource;
+                defer c.g_bytes_unref(decoded);
+                var size: c.gsize = 0;
+                const ptr = c.g_bytes_get_data(decoded, &size) orelse return error.InvalidImageSource;
+                bytes = try self.allocator.dupe(u8, @as([*]const u8, @ptrCast(ptr))[0..size]);
+            }
+            return self.loadBytes(source, bytes);
+        }
+        if (!self.limits.allow_local) return error.InvalidImageSource;
+        const relative = try std.fmt.allocPrintSentinel(self.allocator, "{s}", .{source}, 0);
+        var err: ?*c.GError = null;
+        defer reportError(err);
+        const uri = c.g_uri_resolve_relative(self.input_uri, relative, c.G_URI_FLAGS_NONE, &err) orelse return error.InvalidImageSource;
+        defer c.g_free(uri);
+        var host: [*c]u8 = null;
+        defer c.g_free(host);
+        const path = c.g_filename_from_uri(uri, &host, &err) orelse return error.InvalidImageSource;
+        defer c.g_free(path);
+        if (host != null and std.mem.span(host).len > 0 and !std.ascii.eqlIgnoreCase(std.mem.span(host), "localhost")) return error.InvalidImageSource;
+        const canonical = c.realpath(path, null) orelse return error.FileNotFound;
+        defer c.free(canonical);
+        const resolved = std.mem.span(canonical);
+        if (!std.mem.eql(u8, self.root, "/") and
+            (!std.mem.startsWith(u8, resolved, self.root) or resolved.len <= self.root.len or resolved[self.root.len] != '/'))
+        {
+            return error.ImageOutsideDocumentDirectory;
+        }
+        const bytes = try file_io.readFileAlloc(self.allocator, resolved, self.limits.bytes);
+        return self.loadBytes(source, bytes);
+    }
+
+    pub fn loadBytes(self: *Images, key: []const u8, data: []const u8) !*Image {
+        if (self.cache.get(key)) |image| return image;
+        if (data.len == 0) return error.InvalidImageSource;
+        if (data.len >= self.limits.bytes or data.len > self.limits.total_bytes - self.bytes) return error.ImageTooLarge;
+        const image = try self.allocator.create(Image);
+        const start = std.mem.trimStart(u8, data, " \t\r\n");
+        if (std.mem.startsWith(u8, start, "<svg") or std.mem.startsWith(u8, start, "<?xml")) {
+            var err: ?*c.GError = null;
+            defer reportError(err);
+            const svg = c.rsvg_handle_new_from_data(data.ptr, data.len, &err) orelse return error.InvalidImageSource;
+            errdefer c.g_object_unref(svg);
+            c.rsvg_handle_set_dpi(svg, 96);
+            var width: f64 = 0;
+            var height: f64 = 0;
+            if (c.rsvg_handle_get_intrinsic_size_in_pixels(svg, &width, &height) == 0) {
+                var has_viewbox: c.gboolean = 0;
+                var viewbox: c.RsvgRectangle = undefined;
+                c.rsvg_handle_get_intrinsic_dimensions(svg, null, null, null, null, &has_viewbox, &viewbox);
+                if (has_viewbox == 0) return error.InvalidImageDimensions;
+                width = viewbox.width;
+                height = viewbox.height;
+            }
+            if (!std.math.isFinite(width) or !std.math.isFinite(height) or width <= 0 or height <= 0 or width > @as(f64, @floatFromInt(self.limits.dimension)) or height > @as(f64, @floatFromInt(self.limits.dimension))) return error.InvalidImageDimensions;
+            image.* = .{ .svg = svg, .width = width * 0.75, .height = height * 0.75 };
+            try self.cache.put(self.allocator, try self.allocator.dupe(u8, key), image);
+        } else {
+            var err: ?*c.GError = null;
+            defer reportError(err);
+            const loader = c.gdk_pixbuf_loader_new() orelse return error.ImageDecodeFailed;
+            defer c.g_object_unref(loader);
+            var guard: SizeGuard = .{ .max_pixels = @min(self.limits.pixels, self.limits.total_pixels - self.pixels), .max_dimension = self.limits.dimension };
+            const handler = c.g_signal_connect_data(loader, "size-prepared", @ptrCast(&imageSizePrepared), &guard, null, 0);
+            if (handler == 0) return error.ImageDecodeFailed;
+            defer c.g_signal_handler_disconnect(loader, handler);
+            if (c.gdk_pixbuf_loader_write(loader, data.ptr, data.len, &err) == 0) {
+                _ = c.gdk_pixbuf_loader_close(loader, null);
+                return error.ImageDecodeFailed;
+            }
+            if (c.gdk_pixbuf_loader_close(loader, &err) == 0) return error.ImageDecodeFailed;
+            if (!guard.valid) return error.ImageTooLarge;
+            const raster = c.gdk_pixbuf_loader_get_pixbuf(loader) orelse return error.ImageDecodeFailed;
+            _ = c.g_object_ref(raster);
+            errdefer c.g_object_unref(raster);
+            image.* = .{ .raster = raster, .width = @as(f64, @floatFromInt(c.gdk_pixbuf_get_width(raster))) * 0.75, .height = @as(f64, @floatFromInt(c.gdk_pixbuf_get_height(raster))) * 0.75 };
+            try self.cache.put(self.allocator, try self.allocator.dupe(u8, key), image);
+            self.pixels += guard.pixels;
+        }
+        self.bytes += data.len;
+        return image;
+    }
+};
+
+const SizeGuard = struct { valid: bool = false, pixels: usize = 0, max_pixels: usize, max_dimension: c_uint };
+
+fn imageSizePrepared(loader: ?*c.GdkPixbufLoader, width: c_int, height: c_int, data: ?*anyopaque) callconv(.c) void {
+    const guard: *SizeGuard = @ptrCast(@alignCast(data));
+    if (width > 0 and height > 0 and @as(c_uint, @intCast(width)) <= guard.max_dimension and @as(c_uint, @intCast(height)) <= guard.max_dimension) {
+        guard.pixels = @as(usize, @intCast(width)) * @as(usize, @intCast(height));
+        guard.valid = guard.pixels <= guard.max_pixels;
+    }
+    if (!guard.valid) c.gdk_pixbuf_loader_set_size(loader, 1, 1);
+}
+
+fn reportError(err: ?*c.GError) void {
+    if (err) |value| {
+        defer c.g_error_free(value);
+        std.log.warn("zhtml2pdf-fast: image: {s}", .{std.mem.span(value.message)});
+    }
+}

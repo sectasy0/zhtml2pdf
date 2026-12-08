@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Native / WebKit PDF comparison</title>
+  <style>
+    body { margin: 20px; font: 14px system-ui, sans-serif; background: #edf2f5; color: #243449; }
+    h1 { font-size: 24px; }
+    select { padding: 8px; min-width: 320px; max-width: 100%; }
+    .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    iframe { width: 100%; height: 78vh; border: 1px solid #a9bdc8; background: white; }
+    a { color: #0f766e; }
+    #summary { padding: 12px; background: white; }
+    @media (max-width: 800px) { .pair { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <h1>Native renderer / WebKit</h1>
+  <p>Select a variant and compare the PDFs side by side. Open the links if your browser cannot embed local PDFs.</p>
+  <label>Configuration / language <select id="variant">
+    <optgroup label="Render options">{{OPTIONS}}</optgroup>
+    <optgroup label="Languages and scripts">{{LANGUAGES}}</optgroup>
+  </select></label>
+  <p><a href="languages.html">Open the language-only comparison gallery</a>.
+    Language samples use identical HTML, two pages and installed Noto fonts.
+    Arabic and Hebrew include RTL alignment and mixed Latin/number checks.
+    Both renderers mirror table columns for RTL.</p>
+  <p><a href="page-counters.html">Open the native page-counter test previews</a>
+    (current page, total pages, repeated headers/footers and scope checks).</p>
+  <p id="summary" aria-live="polite"></p>
+  <p>The WebKit samples reproduce visual options through HTML/CSS and GTK page setup.
+    Native metadata, compression, linearization and image-budget settings are not WebKit options.
+    Full-page margin backgrounds and fixed elements outside the printable area can differ.
+    Position deltas below compare document anchors, not every pixel.</p>
+  <div class="pair">
+    <section><h2><a id="native-link">Native PDF</a></h2><iframe id="native" title="Native PDF"></iframe></section>
+    <section><h2><a id="webkit-link">WebKit PDF</a></h2><iframe id="webkit" title="WebKit PDF"></iframe></section>
+  </div>
+  <script>
+    const selector = document.getElementById('variant');
+    function update() {
+      const option = selector.selectedOptions[0];
+      document.getElementById('summary').textContent = option.dataset.summary;
+      for (const backend of ['native', 'webkit']) {
+        const filename = option.dataset.file || ('preview-options-' + option.value + '.pdf');
+        const path = backend + '/' + filename;
+        document.getElementById(backend).src = path;
+        document.getElementById(backend + '-link').href = path;
+      }
+    }
+    selector.addEventListener('change', update);
+    update();
+  </script>
+</body>
+</html>

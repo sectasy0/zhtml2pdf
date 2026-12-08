@@ -1,0 +1,22 @@
+--- a/atk-adaptor/bridge.c
++++ b/atk-adaptor/bridge.c
+@@ -1111,6 +1111,9 @@
+   spi_global_app_data->bus = atspi_get_a11y_bus ();
+   if (!spi_global_app_data->bus)
+     {
++      g_clear_object (&spi_global_app_data->root);
++      g_free (spi_global_app_data->desktop_name);
++      g_free (spi_global_app_data->desktop_path);
+       g_free (spi_global_app_data);
+       spi_global_app_data = NULL;
+       inited = FALSE;
+@@ -1277,6 +1280,9 @@
+   droute_free (spi_global_app_data->droute);
+ 
++  g_clear_object (&spi_global_app_data->root);
++  g_free (spi_global_app_data->desktop_name);
++  g_free (spi_global_app_data->desktop_path);
+   g_free (spi_global_app_data);
+   spi_global_app_data = NULL;
+ 
+   inited = FALSE;

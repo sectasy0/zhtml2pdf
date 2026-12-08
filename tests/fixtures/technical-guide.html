@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="pl"><head><meta charset="utf-8"><title>Instrukcja techniczna API</title><style>
+@page { size: A4; margin: 12mm; }
+body { margin: 0; font: 12px/1.45 "DejaVu Sans"; color: #233347; }
+h1 { font-size: 30px; margin: 8px 0; } h2 { font-size: 20px; margin: 14px 0 7px; }
+.banner { padding: 22px; color: white; background: linear-gradient(90deg, #243247, #446ca0); border-radius: 12px; }
+.page { break-before: page; } .notice { padding: 12px; background: #fff4dc; border-left: 4px solid #e5a331; }
+pre { padding: 14px; background: #edf2f8; font: 11px/1.5 monospace; white-space: pre-wrap; }
+code,kbd { color: #244f86; } svg { display: block; width: 100%; height: auto; margin: 15px 0; }
+table { width: 100%; border-collapse: collapse; } th { background: #e4edf8; }
+th,td { padding: 8px; border-bottom: 1px solid #c1d0e1; vertical-align: top; }
+.columns { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; } footer { margin-top: 18px; font-size: 10px; color: #64748b; }
+</style></head><body>
+<header class="banner"><div>TECH-GUIDE / wersja 2.0</div><h1>Instrukcja integracji API</h1><p>Przepływ danych, przykłady i procedury operacyjne.</p></header>
+<h2>Architektura</h2><svg xmlns="http://www.w3.org/2000/svg" width="600" height="155" viewBox="0 0 600 155"><rect x="10" y="35" width="155" height="80" rx="12" fill="#dfeaf7"/><rect x="222" y="35" width="155" height="80" rx="12" fill="#243247"/><rect x="435" y="35" width="155" height="80" rx="12" fill="#dcefe8"/><path d="M170 75H210M385 75H425" stroke="#446ca0" stroke-width="3"/><path d="M200 67L210 75L200 83M415 67L425 75L415 83" fill="none" stroke="#446ca0" stroke-width="3"/><g font-family="DejaVu Sans" font-size="15" text-anchor="middle"><text x="88" y="81" fill="#233347">Dokument HTML</text><text x="300" y="81" fill="white">Renderer</text><text x="512" y="81" fill="#233347">Wynik PDF</text></g></svg>
+<div class="columns"><div><h2>Przygotowanie</h2><ol><li>Wybierz kontrolowany szablon dokumentu.</li><li>Przygotuj dane i ilustracje.</li><li>Sprawdź wynik testem integracyjnym.</li></ol></div><div><h2>Wymagania</h2><ul><li>Fonty dostępne w środowisku</li><li>Worker Linux z izolacją</li><li>Jawne ustawienia papieru</li></ul></div></div><div class="notice"><strong>Ważne:</strong> wynik jest niezależny; zwolnij go po zakończeniu użytkowania.</div><footer>TECH-OVERVIEW — architektura rozwiązania</footer>
+<section class="page"><h2>Wywołanie konwersji</h2><p>Zainicjalizuj <code>policy</code> przez <code>zhtml2pdf_render_policy_init()</code> i ustaw zaufaną ścieżkę workera. Izolacja jest obowiązkowa.</p><pre>zhtml2pdf_render_result *result = NULL;
+zhtml2pdf_status status = zhtml2pdf_render(
+    NULL, html, html_size, NULL, NULL,
+    &amp;policy, &amp;result);
+if (status == ZHTML2PDF_OK) {
+    save_result(zhtml2pdf_result_pdf(result),
+        zhtml2pdf_result_pdf_size(result));
+} else {
+    report_error(status,
+        zhtml2pdf_result_message(result));
+}
+zhtml2pdf_result_free(result);</pre><h2>Parametry dokumentu</h2><table><thead><tr><th>Grupa</th><th>Parametr</th><th>Znaczenie</th></tr></thead><tbody><tr><td rowspan="2">Wejście</td><td><code>html</code></td><td>Bajty dokumentu UTF-8</td></tr><tr><td><code>html_size</code></td><td>Rozmiar dokumentu w bajtach</td></tr><tr><td rowspan="2">Wyjście</td><td><code>result</code></td><td>Niezależny wynik z surowym PDF</td></tr><tr><td><code>zhtml2pdf_result_pdf_size</code></td><td>Rozmiar bufora PDF</td></tr></tbody></table><p>Sprawdź status i rozmiar wyniku przed zapisaniem pliku. Nie zakładaj sukcesu na podstawie samego powrotu funkcji.</p><footer>TECH-API — przykład integracji</footer></section>
+<section class="page"><h2>Procedura kontrolna</h2><ol start="4"><li>Wykonaj ekstrakcję tekstu i sprawdź słowa końcowe.</li><li>Sprawdź liczbę stron i orientację papieru.</li><li>Porównaj proporcje ilustracji oraz szerokości tabel.</li><li>Zapisz podgląd dokumentu do przeglądu.</li></ol><h2>Lista operacyjna</h2><ul><li><strong>Fonty</strong><ul><li>Ten sam zestaw w testach i wdrożeniu</li><li>Kontrola znaków wymaganych przez dokument</li></ul></li><li><strong>Ilustracje</strong><ul><li>Źródła osadzone jako data URI lub SVG</li><li>Kontrola rozmiarów i proporcji</li></ul></li></ul><div class="notice">Nie publikuj dokumentu bez sprawdzenia treści, obrazów i końcowego wiersza tabeli.</div><footer>TECH-END — koniec instrukcji</footer></section>
+</body></html>

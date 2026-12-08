@@ -1,0 +1,53 @@
+--- a/pango/pangocairo-context.c
++++ b/pango/pangocairo-context.c
+@@ -66,1 +66,1 @@
+-  static GQuark context_info_quark; /* MT-safe */
++  static gsize context_info_quark;
+@@ -69,2 +69,5 @@
+-  if (G_UNLIKELY (!context_info_quark))
+-    context_info_quark = g_quark_from_static_string ("pango-cairo-context-info");
++  if (g_once_init_enter (&context_info_quark))
++    {
++      GQuark quark = g_quark_from_static_string ("pango-cairo-context-info");
++      g_once_init_leave (&context_info_quark, quark);
++    }
+--- a/pango/pangocairo-font.c
++++ b/pango/pangocairo-font.c
+@@ -227,1 +227,1 @@
+-  static int in_get_metrics;
++  static GPrivate in_get_metrics = G_PRIVATE_INIT (NULL);
+@@ -282,1 +282,1 @@
+-      if (!in_get_metrics)
++      if (!g_private_get (&in_get_metrics))
+@@ -284,1 +284,1 @@
+-          in_get_metrics = 1;
++          g_private_set (&in_get_metrics, GINT_TO_POINTER (1));
+@@ -303,1 +303,1 @@
+-          in_get_metrics = 0;
++          g_private_set (&in_get_metrics, NULL);
+--- a/pango/pango-language.c
++++ b/pango/pango-language.c
+@@ -512,2 +512,6 @@
+-  if (G_LIKELY (cache && *cache != (gconstpointer) -1))
+-    return *cache;
++  if (cache)
++    {
++      result = g_atomic_pointer_get (cache);
++      if (G_LIKELY (result != (gconstpointer) -1))
++        return result;
++    }
+@@ -521,1 +525,1 @@
+-    *cache = result;
++    g_atomic_pointer_set (cache, result);
+--- a/pango/itemize.c
++++ b/pango/itemize.c
+@@ -75,3 +75,6 @@
+-  static GQuark cache_quark = 0; /* MT-safe */
+-  if (G_UNLIKELY (!cache_quark))
+-    cache_quark = g_quark_from_static_string ("pango-font-cache");
++  static gsize cache_quark;
++  if (g_once_init_enter (&cache_quark))
++    {
++      GQuark quark = g_quark_from_static_string ("pango-font-cache");
++      g_once_init_leave (&cache_quark, quark);
++    }

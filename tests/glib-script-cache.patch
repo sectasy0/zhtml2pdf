@@ -1,0 +1,11 @@
+--- a/glib/guniprop.c
++++ b/glib/guniprop.c
+@@ -1280,1 +1280,1 @@
+-  int mid = saved_mid;
++  int mid = g_atomic_int_get (&saved_mid);
+@@ -1290,1 +1290,4 @@
+-	return g_script_table[saved_mid = mid].script;
++        {
++          g_atomic_int_set (&saved_mid, mid);
++          return g_script_table[mid].script;
++        }

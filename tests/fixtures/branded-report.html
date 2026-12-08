@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <title>Raport projektowy z logo i powtarzanym nagłówkiem</title>
+  <style>
+    @page { size: A4; margin: 32mm 16mm 24mm; }
+    body { margin: 0; font: 12px/1.4 "DejaVu Sans", sans-serif; color: #243449; }
+    header { position: fixed; top: -24mm; left: 0; height: 16mm; display: flex; justify-content: space-between; border-bottom: 1px solid #b7d8d4; padding-bottom: 2mm; color: #0f766e; }
+    .brand img { width: 12mm; height: 12mm; margin-right: 3mm; }
+    .edition { font-size: 9px; text-align: right; }
+    footer { position: fixed; bottom: -16mm; left: 0; height: 8mm; border-top: 1px solid #b7d8d4; padding-top: 3mm; font-size: 8px; color: #587080; display: flex; justify-content: space-between; }
+    h1 { font-size: 30px; margin: 0 0 6mm; color: #0f766e; }
+    h2 { font-size: 20px; margin: 0 0 5mm; }
+    p { margin: 0 0 4mm; }
+    .cover { page-break-after: always; }
+    .summary { padding: 7mm; background: #edf7f5; border-radius: 3mm; margin: 8mm 0; }
+    .cards { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4mm; margin: 8mm 0; }
+    .card { padding: 5mm; border: 1px solid #b7d8d4; border-radius: 2mm; }
+    .card strong { font-size: 22px; color: #0f766e; }
+    .label { font-size: 9px; color: #587080; }
+    table { width: 100%; border-collapse: collapse; font-size: 10px; }
+    th { background: #0f766e; color: white; text-align: left; padding: 2.5mm; }
+    td { padding: 2.5mm; border-bottom: 1px solid #dce9e7; }
+    tr:nth-child(even) td { background: #f2f8f7; }
+    .closing { page-break-before: always; }
+    .end { margin-top: 8mm; padding: 5mm; border-left: 3px solid #0f766e; background: #edf7f5; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand"><img src="document-logo.png" alt="Logo projektu zhtml2pdf"><strong>ZHTML2PDF</strong></div>
+    <div class="edition">BRANDED-HEADER<br>Raport projektowy · grudzień 2026</div>
+  </header>
+  <footer><div>BRANDED-FOOTER · dokument demonstracyjny</div><div>Wewnętrzny raport · zhtml2pdf</div></footer>
+  <section class="cover">
+    <p class="label">BRANDED-COVER / RAPORT DLA ZARZĄDU</p>
+    <h1>Przewidywalny skład dokumentów</h1>
+    <p>Raport z lokalnym logo PNG, nagłówkiem i stopką powtarzanymi na każdej stronie — również przy automatycznym podziale długiej tabeli.</p>
+    <div class="summary"><h2>Podsumowanie projektu</h2><p>Dokument powstaje bez przeglądarki. Obraz logo jest odczytywany z pliku <strong>document-logo.png</strong>, a stałe elementy strony pozostają poza obszarem treści.</p><p>Dane i oznaczenia w tym raporcie są syntetyczne.</p></div>
+    <div class="cards"><div class="card"><div class="label">Pakiety robocze</div><strong>36</strong></div><div class="card"><div class="label">Etapy projektu</div><strong>3</strong></div><div class="card"><div class="label">Dokumenty</div><strong>128</strong></div></div>
+    <h2>Zakres raportu</h2>
+    <ol><li>Podsumowanie i założenia projektu.</li><li>Rejestr pakietów roboczych z powtarzanym nagłówkiem tabeli.</li><li>Rekomendacje i kryteria odbioru.</li></ol>
+  </section>
+  <section>
+    <h2>Rejestr pakietów roboczych</h2>
+    <p>Wiersze przechodzą automatycznie na kolejną stronę. Logo, nagłówek i stopka nie przesuwają się wraz z tabelą.</p>
+    <table>
+      <thead><tr><th>Pakiet</th><th>Obszar</th><th>Status</th></tr></thead>
+      <tbody>
+        <tr><td>WORK-01</td><td>Analiza wymagań</td><td>Gotowe</td></tr>
+        <tr><td>WORK-02</td><td>Model dokumentów</td><td>Gotowe</td></tr>
+        <tr><td>WORK-03</td><td>Typografia</td><td>Gotowe</td></tr>
+        <tr><td>WORK-04</td><td>Paleta kolorów</td><td>Gotowe</td></tr>
+        <tr><td>WORK-05</td><td>Projekt logo</td><td>Gotowe</td></tr>
+        <tr><td>WORK-06</td><td>Układ nagłówka</td><td>Gotowe</td></tr>
+        <tr><td>WORK-07</td><td>Układ stopki</td><td>Gotowe</td></tr>
+        <tr><td>WORK-08</td><td>Format papieru</td><td>Gotowe</td></tr>
+        <tr><td>WORK-09</td><td>Marginesy stron</td><td>Gotowe</td></tr>
+        <tr><td>WORK-10</td><td>Karty podsumowania</td><td>Gotowe</td></tr>
+        <tr><td>WORK-11</td><td>Tabele danych</td><td>Gotowe</td></tr>
+        <tr><td>WORK-12</td><td>Wykresy wyników</td><td>Gotowe</td></tr>
+        <tr><td>WORK-13</td><td>Ilustracje PNG</td><td>Gotowe</td></tr>
+        <tr><td>WORK-14</td><td>Diagramy SVG</td><td>Gotowe</td></tr>
+        <tr><td>WORK-15</td><td>Metadane PDF</td><td>Gotowe</td></tr>
+        <tr><td>WORK-16</td><td>Kod źródłowy</td><td>Gotowe</td></tr>
+        <tr><td>WORK-17</td><td>Listy kontrolne</td><td>Gotowe</td></tr>
+        <tr><td>WORK-18</td><td>Scalanie komórek</td><td>Gotowe</td></tr>
+        <tr><td>WORK-19</td><td>Podział stron</td><td>Weryfikacja</td></tr>
+        <tr><td>WORK-20</td><td>Nagłówki tabel</td><td>Weryfikacja</td></tr>
+        <tr><td>WORK-21</td><td>Łamanie tekstu</td><td>Weryfikacja</td></tr>
+        <tr><td>WORK-22</td><td>Polskie znaki</td><td>Weryfikacja</td></tr>
+        <tr><td>WORK-23</td><td>Stopki stron</td><td>Weryfikacja</td></tr>
+        <tr><td>WORK-24</td><td>Powtarzanie logo</td><td>Weryfikacja</td></tr>
+        <tr><td>WORK-25</td><td>Ekstrakcja tekstu</td><td>Weryfikacja</td></tr>
+        <tr><td>WORK-26</td><td>Kontrola pozycji</td><td>Weryfikacja</td></tr>
+        <tr><td>WORK-27</td><td>Wymiary papieru</td><td>Weryfikacja</td></tr>
+        <tr><td>WORK-28</td><td>Jakość obrazów</td><td>Weryfikacja</td></tr>
+        <tr><td>WORK-29</td><td>Integralność PDF</td><td>Weryfikacja</td></tr>
+        <tr><td>WORK-30</td><td>Przegląd raportu</td><td>Weryfikacja</td></tr>
+        <tr><td>WORK-31</td><td>Dokumentacja API</td><td>Plan</td></tr>
+        <tr><td>WORK-32</td><td>Przykłady wdrożeń</td><td>Plan</td></tr>
+        <tr><td>WORK-33</td><td>Instrukcja obsługi</td><td>Plan</td></tr>
+        <tr><td>WORK-34</td><td>Odbiór techniczny</td><td>Plan</td></tr>
+        <tr><td>WORK-35</td><td>Publikacja szablonów</td><td>Plan</td></tr>
+        <tr><td>WORK-36</td><td>Przekazanie projektu</td><td>Plan</td></tr>
+      </tbody>
+    </table>
+  </section>
+  <section class="closing">
+    <h2>Rekomendacje i odbiór</h2>
+    <p>Szablon pozostawia osobne pasy strony dla identyfikacji projektu i informacji o dokumencie. Treść nie jest przykrywana przez stałe elementy.</p>
+    <ul><li>Kontroluj obecność logo PNG na każdej stronie.</li><li>Sprawdzaj nagłówek i stopkę także na stronach powstałych automatycznie.</li><li>Weryfikuj końcowy wiersz tabeli i ostatni akapit raportu.</li></ul>
+    <div class="end"><strong>BRANDED-END</strong><p>Koniec raportu. Nagłówek i stopka są takie same jak na pierwszej stronie.</p></div>
+  </section>
+</body>
+</html>

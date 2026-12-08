@@ -1,0 +1,24 @@
+--- a/Source/WebKit/WebProcess/WebPage/gtk/WebPrintOperationGtk.cpp
++++ b/Source/WebKit/WebProcess/WebPage/gtk/WebPrintOperationGtk.cpp
+@@ -413,9 +413,8 @@ void WebPrintOperationGtk::endPrint()
+     }
+     document->close();
+ 
+-    printDone(WebCore::SharedBuffer::create(memoryBuffer.detachAsData()), { });
+-
+     m_pages.clear();
++    printDone(WebCore::SharedBuffer::create(memoryBuffer.detachAsData()), { });
+ }
+ #endif
+ 
+@@ -751,8 +750,8 @@ void WebPrintOperationGtk::printPagesDone()
+ {
+     m_printPagesIdleId = 0;
+ #if USE(CAIRO)
+-    endPrint(m_cairoContext.get());
+-    m_cairoContext = nullptr;
++    auto context = WTF::move(m_cairoContext);
++    endPrint(context.get());
+ #elif USE(SKIA)
+     endPrint();
+ #endif

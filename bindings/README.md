@@ -1,0 +1,91 @@
+# Language bindings
+
+All eight bindings use `zhtml2pdf_render`: the supervised, isolated **Loom**
+renderer. They do not initialize GTK, start WebKit, or use the shared Base64
+buffer.
+
+## Migration from the WebKit bindings
+
+- Pass **HTML content**, not a `file://` URI. Read a template and populate its
+  application values before calling `convert`.
+- `convert(html)` accepts one document and returns **raw PDF bytes**. Remove
+  Base64 decoding and write the result in binary mode.
+- The old positional INI/settings/CSS arguments are removed. Put supported
+  document CSS in the HTML's `<style>` elements.
+- PDF options/features currently use native defaults; configure them through
+  the [C API](../docs/c-api.md#native-options-and-pdf-features) when needed.
+- Explicitly close/dispose the converter. Python context managers, Java
+  try-with-resources, .NET `using`, and Rust `Drop` also release resources.
+- Cancellation is per converter, not global. **Cancellation is sticky**:
+  recreate the converter to render again after `cancel`.
+
+Native failures include the numeric C status and worker diagnostic when
+available. Results are copied before native memory is freed, including cleanup
+on errors; null/empty successful results are wrapper errors. No sandbox failure
+causes a browser or in-process fallback.
+
+## Runtime requirements
+
+Build/install both `libzhtml2pdf.so` and the `zhtml2pdf` worker from the same
+revision. Run as a **non-root Linux user** with Landlock ABI 3+, seccomp, pidfds,
+and `close_range` (normally Linux 6.2+). No display server is required.
+See [build requirements](../README.md#requirements) and
+[deployment](../docs/deployment.md).
+
+Configure the worker's absolute path using trusted application configuration,
+not document/user-controlled input. Library and worker paths are separate.
+Timeout setters accept **1..3,600,000 milliseconds**; other policy limits use
+native defaults, including mandatory isolation. The library admits at most four
+workers; an exhausted admission budget reports status 2 (`BUSY`).
+
+Each converter serializes renders. Python, Ruby, Go, Rust, Java and .NET allow
+another thread to cancel a running render; closing waits for the render to
+finish. In Node.js use `convertAsync` to keep the event loop available for
+`cancel`, and await its settlement before `close` (active close reports `BUSY`).
+PHP offers synchronous rendering and per-task cancellation; it does not add an
+asynchronous execution mechanism.
+
+## HTML templates and page counters
+
+Fill business placeholders first, then pass the resulting HTML to the binding:
+
+```html
+<!doctype html>
+<html>
+<head><style>
+body { font-family: sans-serif; }
+header { position: fixed; top: -24pt; left: 0; }
+footer { position: fixed; bottom: -24pt; left: 0; }
+</style></head>
+<body>
+<header>Project: Example report</header>
+<h1>Prepared report</h1>
+<p>The application has already substituted its values here.</p>
+<footer>
+  Page <span class="page-number"></span> of <span class="page-count"></span>
+  Copy <span class="page-number"></span> / <span class="page-count"></span>
+</footer>
+</body>
+</html>
+```
+
+The renderer substitutes current/total page values into header/footer HTML
+before layout for each page. Fixed headers/footers repeat on every page; reserve
+sufficient page margins for them. All counter occurrences are populated. These special
+classes work **only inside `<header>` or `<footer>`**, not in body content.
+See the [rendering guide](../docs/rendering.md) for the supported HTML/CSS
+profile, embedded images, tables and pagination.
+
+## Installation and examples
+
+- [Python](python/README.md): `bytes`
+- [Node.js](nodejs/README.md): `Buffer`, synchronous or Promise-based rendering
+- [PHP](php/README.md): binary `string`
+- [Ruby](ruby/README.md): binary `String`
+- [Go](go/README.md): `[]byte`
+- [Rust](rust/README.md): `Vec<u8>`
+- [Java](java/README.md): `byte[]`
+- [.NET](dotnet/README.md): `byte[]`
+
+The [binding test guide](../docs/contributing.md#binding-tests) covers portable
+wrapper tests and real native/ABI tests for all eight languages.

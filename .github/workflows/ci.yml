@@ -45,6 +45,9 @@ jobs:
       - name: Run Zig unit tests
         run: zig build test
 
+      - name: Check quality and test reporting
+        run: python3 tests/test_production_quality.py
+
   unit-debian:
     name: Unit tests (Debian Bookworm)
     runs-on: ubuntu-latest
@@ -94,11 +97,23 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes \
+            build-essential \
+            bzip2 \
+            libc6-dbg \
             libgtk-3-bin \
+            fonts-dejavu-core \
+            fonts-noto-core \
+            fonts-noto-cjk \
+            libqpdf-dev \
+            librsvg2-dev \
+            libxml2-dev \
             libwebkit2gtk-4.1-dev \
             pkg-config \
-            poppler-utils \
-            valgrind
+            patch \
+            poppler-utils
+
+      - name: Install checksum-pinned Valgrind with pidfd support
+        run: sudo sh tests/install_valgrind.sh
 
       - name: Cache Zig build data
         uses: actions/cache@v4
@@ -113,12 +128,27 @@ jobs:
       - name: Build shared library
         run: zig build -Doptimize=ReleaseSafe -Dwebkit-package=webkit2gtk-4.1
 
+      - name: Run fast renderer variants without a display
+        timeout-minutes: 5
+        run: |
+          env -u DISPLAY -u WAYLAND_DISPLAY -u BROADWAY_DISPLAY \
+            GDK_BACKEND=invalid zig build integration-test \
+            -Dwebkit-package=webkit2gtk-4.1 -Dintegration-test-filter="fast renderer"
+
+      - name: Run supervised renderer production tests
+        timeout-minutes: 5
+        run: |
+          GDK_BACKEND=invalid zig build integration-test \
+            -Dwebkit-package=webkit2gtk-4.1 -Dintegration-test-filter="production worker"
+
       - name: Run WebKitGTK integration tests
         timeout-minutes: 15
         run: |
-          broadwayd :5 &
+          broadwayd :5 > /tmp/zhtml2pdf-broadway.log 2>&1 &
           server=$!
           trap 'kill "$server" 2>/dev/null || true' EXIT
+          sleep 1
+          if ! kill -0 "$server"; then cat /tmp/zhtml2pdf-broadway.log >&2; exit 1; fi
           export GDK_BACKEND=broadway BROADWAY_DISPLAY=:5
           zig build integration-test -Dwebkit-package=webkit2gtk-4.1
 
@@ -136,21 +166,92 @@ jobs:
             /tmp/zhtml2pdf-modern-preview.png
           if-no-files-found: warn
 
-      - name: Run ThreadSanitizer integration tests
-        run: |
-          broadwayd :5 &
-          server=$!
-          trap 'kill "$server" 2>/dev/null || true' EXIT
-          export GDK_BACKEND=broadway BROADWAY_DISPLAY=:5
-          zig build integration-test -Dwebkit-package=webkit2gtk-4.1 -Dsanitize-thread=true
+      - name: Upload native and WebKit document previews
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rendered-documents
+          path: tests/previews/
+          if-no-files-found: warn
 
-      - name: Run Valgrind integration tests
+      - name: Run ThreadSanitizer supervisor tests
         run: |
-          broadwayd :5 &
-          server=$!
-          trap 'kill "$server" 2>/dev/null || true' EXIT
-          export GDK_BACKEND=broadway BROADWAY_DISPLAY=:5
-          zig build integration-valgrind -Dwebkit-package=webkit2gtk-4.1
+          GDK_BACKEND=invalid zig build integration-test -Dwebkit-package=webkit2gtk-4.1 \
+            -Dsanitize-thread=true -Dintegration-test-filter="production worker"
+
+      - name: Run Valgrind supervisor memory tests
+        run: |
+          zig build production-valgrind -Dcpu=baseline -Dwebkit-package=webkit2gtk-4.1
+
+  production-quality:
+    name: Production corpus and visual regression (pinned image)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build pinned test environment
+        run: docker build --target test -t zhtml2pdf-test .
+      - name: Build browser-free production image
+        run: docker build --target zhtml2pdf -t zhtml2pdf .
+      - name: Smoke test the restricted production deployment
+        run: |
+          printf '%s\n' '{"html":"<p>Isolated CI worker</p>","options":{},"features":{},"policy":{"require_sandbox":1}}' |
+            docker run --rm --interactive --read-only --network=none --cap-drop=ALL \
+              --security-opt=no-new-privileges --memory=768m --cpus=2 --pids-limit=64 \
+              --tmpfs /job:rw,noexec,nosuid,size=16m,uid=10001,gid=10001,mode=0700 \
+              --tmpfs /tmp:rw,noexec,nosuid,size=16m --entrypoint sh zhtml2pdf -c '
+                set -eu
+                test "$(id -u)" != 0
+                cat > /job/request.json
+                /usr/local/bin/zhtml2pdf /job
+                test ! -e /job/request.json
+                grep -q "\"status\":\"ok\"" /job/report.json
+                test "$(head -c 5 /job/output.pdf)" = "%PDF-"
+                if ldd /usr/local/bin/zhtml2pdf | grep -i webkit; then exit 1; fi
+              '
+      - name: Generate and verify the full corpus
+        run: docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/workspace" zhtml2pdf-test
+      - name: Run mutation soak visual and supervisor memory checks
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/workspace" --entrypoint sh zhtml2pdf-test -c '
+            set -eu
+            python3 tests/test_production_quality.py
+            python3 tests/production_quality.py fuzz --samples 1000
+            python3 tests/production_quality.py soak --samples 1000
+            python3 tests/production_quality.py visual
+            zig build production-valgrind -Dcpu=baseline -Dwebkit-package=webkit2gtk-4.1
+          '
+      - name: Upload regression diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: production-previews
+          path: tests/previews/
+          if-no-files-found: warn
+
+  native-diagnostics:
+    name: Unsuppressed native dependency diagnostics
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build --target native-diagnostics -t zhtml2pdf-native-diagnostics .
+      - name: Check the native renderer under Valgrind
+        run: |
+          docker run --rm --entrypoint sh zhtml2pdf-native-diagnostics -c '
+            set -eu
+            zig build prism -Dcpu=baseline -Dwebkit-package=webkit2gtk-4.1
+            python3 tests/production_quality.py memory
+          '
+      - name: Check direct native rendering under ThreadSanitizer
+        if: always()
+        run: |
+          docker run --rm --entrypoint sh zhtml2pdf-native-diagnostics -c '
+            GDK_BACKEND=invalid zig build integration-test -Dwebkit-package=webkit2gtk-4.1 \
+              -Dsanitize-thread=true -Dtsan-library-path=/opt/native-tsan/lib \
+              -Dintegration-test-filter="fast renderer"
+          '
 
   bindings-python:
     name: Binding tests (Python)
@@ -185,7 +286,9 @@ jobs:
           node-version: "22"
 
       - name: Run Node.js tests
-        run: make binding-test-node
+        run: |
+          npm ci --prefix bindings/nodejs
+          make binding-test-node
 
   bindings-php:
     name: Binding tests (PHP)

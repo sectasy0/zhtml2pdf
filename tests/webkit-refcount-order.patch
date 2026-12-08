@@ -1,0 +1,14 @@
+--- a/Source/WTF/wtf/ThreadSafeWeakPtr.h
++++ b/Source/WTF/wtf/ThreadSafeWeakPtr.h
+@@ -239,10 +239,9 @@ public:
+             bits -= refIncrement;
+             newStrongOnlyRefCount = bits;
+             return true;
+-        }, std::memory_order_release);
++        }, std::memory_order_acq_rel);
+         if (didDerefStrongOnly) {
+             if (newStrongOnlyRefCount == strongOnlyFlag) {
+-                std::atomic_thread_fence(std::memory_order_acquire);
+                 ASSERT(m_bits.exchangeOr(destructionStartedFlag) == newStrongOnlyRefCount);
+                 SUPPRESS_UNCOUNTED_LAMBDA_CAPTURE auto deleteObject = [this] {
+                     delete static_cast<const T*>(this);

@@ -1,51 +1,84 @@
 import ctypes
+import threading
+import weakref
+
+
+class RenderPolicy(ctypes.Structure):
+    _fields_ = [
+        ("struct_size", ctypes.c_size_t),
+        ("abi_version", ctypes.c_uint),
+        ("timeout_ms", ctypes.c_uint),
+        ("max_memory_bytes", ctypes.c_size_t),
+        ("max_output_bytes", ctypes.c_size_t),
+        ("max_nodes", ctypes.c_size_t),
+        ("max_depth", ctypes.c_size_t),
+        ("max_pages", ctypes.c_size_t),
+        ("strict_css", ctypes.c_uint),
+        ("strict_fonts", ctypes.c_uint),
+        ("require_sandbox", ctypes.c_uint),
+        ("worker_path", ctypes.c_char_p),
+    ]
+
+
+class RenderError(RuntimeError):
+    def __init__(self, status, message):
+        self.status = status
+        super().__init__(f"HTML to PDF conversion failed (status {status}): {message}")
+
 
 class ZHtml2Pdf:
-
-    class ManagedBuffer:
-        def __init__(self, size):
-            self.size = size
-            self.buffer = ctypes.create_string_buffer(size)
-
-        def __del__(self):
-            del self.buffer
-
-        def get_buffer(self):
-            return self.buffer
-
-        def to_bytes(self):
-            return bytes(self.buffer)
-
-
-    def __init__(self, lib_path='libzhtml2pdf.so'):
+    def __init__(self, lib_path="libzhtml2pdf.so", worker_path=None):
         self._closed = True
+        self._task = None
+        self._lock = threading.Lock()
+        self._task_lock = threading.Lock()
         self.lib = ctypes.CDLL(lib_path)
-        self.lib.init_zhtml2pdf.argtypes = []
-        self.lib.init_zhtml2pdf.restype = None
-        self.lib.deinit_zhtml2pdf.argtypes = []
-        self.lib.deinit_zhtml2pdf.restype = None
-        self.lib.zhtml2pdf.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p]
-        self.lib.zhtml2pdf.restype = None
-        self.lib.zhtml2pdf_base64_content.argtypes = []
-        self.lib.zhtml2pdf_base64_content.restype = ctypes.POINTER(ctypes.c_ubyte)
-        self.lib.zhtml2pdf_base64_content_size.argtypes = []
-        self.lib.zhtml2pdf_base64_content_size.restype = ctypes.c_int
-        self.lib.zhtml2pdf_base64_content_free.argtypes = []
-        self.lib.zhtml2pdf_base64_content_free.restype = None
-        self.lib.zhtml2pdf_cancel.argtypes = []
-        self.lib.zhtml2pdf_cancel.restype = None
-        self.lib.zhtml2pdf_set_timeout_ms.argtypes = [ctypes.c_uint32]
-        self.lib.zhtml2pdf_set_timeout_ms.restype = None
-        self.lib.init_zhtml2pdf()
+        signatures = {
+            "zhtml2pdf_render_policy_init": ([ctypes.POINTER(RenderPolicy), ctypes.c_size_t], ctypes.c_int),
+            "zhtml2pdf_task_create": ([], ctypes.c_void_p),
+            "zhtml2pdf_task_cancel": ([ctypes.c_void_p], ctypes.c_int),
+            "zhtml2pdf_task_free": ([ctypes.c_void_p], ctypes.c_int),
+            "zhtml2pdf_render": ([ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p,
+                                 ctypes.c_void_p, ctypes.POINTER(RenderPolicy),
+                                 ctypes.POINTER(ctypes.c_void_p)], ctypes.c_int),
+            "zhtml2pdf_result_pdf": ([ctypes.c_void_p], ctypes.c_void_p),
+            "zhtml2pdf_result_pdf_size": ([ctypes.c_void_p], ctypes.c_size_t),
+            "zhtml2pdf_result_message": ([ctypes.c_void_p], ctypes.c_char_p),
+            "zhtml2pdf_result_free": ([ctypes.c_void_p], None),
+        }
+        for name, (args, result) in signatures.items():
+            function = getattr(self.lib, name)
+            function.argtypes = args
+            function.restype = result
+        self._policy = RenderPolicy()
+        status = self.lib.zhtml2pdf_render_policy_init(ctypes.byref(self._policy), ctypes.sizeof(RenderPolicy))
+        if status != 0:
+            raise RenderError(status, "incompatible render policy ABI")
+        self._worker_path = worker_path.encode("utf-8") if worker_path is not None else None
+        if self._worker_path is not None and b"\0" in self._worker_path:
+            raise ValueError("worker_path contains a NUL byte")
+        self._policy.worker_path = self._worker_path
+        self._task = self.lib.zhtml2pdf_task_create()
+        if not self._task:
+            raise RuntimeError("could not allocate render task")
         self._closed = False
+        self._finalizer = weakref.finalize(self, self._release_task, self.lib, self._task)
 
-    def __del__(self):
-        self.close()
+    @staticmethod
+    def _release_task(library, task):
+        status = library.zhtml2pdf_task_free(task)
+        if status != 0:
+            raise RenderError(status, "could not free render task")
 
     def close(self):
-        if not self._closed:
-            self._closed = True
-            self.lib.deinit_zhtml2pdf()
+        with self._lock, self._task_lock:
+            if not self._closed:
+                status = self.lib.zhtml2pdf_task_free(self._task)
+                if status != 0:
+                    raise RenderError(status, "could not free render task")
+                self._finalizer.detach()
+                self._task = None
+                self._closed = True
 
     def __enter__(self):
         return self
@@ -54,37 +87,43 @@ class ZHtml2Pdf:
         self.close()
 
     def cancel(self):
-        self.lib.zhtml2pdf_cancel()
+        with self._task_lock:
+            if self._closed:
+                raise RuntimeError("converter is closed")
+            status = self.lib.zhtml2pdf_task_cancel(self._task)
+            if status != 0:
+                raise RenderError(status, "could not cancel render task")
 
     def set_timeout_ms(self, timeout_ms):
-        if timeout_ms <= 0:
-            raise ValueError("timeout_ms must be positive")
-        self.lib.zhtml2pdf_set_timeout_ms(timeout_ms)
+        if not isinstance(timeout_ms, int) or isinstance(timeout_ms, bool) or not 0 < timeout_ms <= 3_600_000:
+            raise ValueError("timeout_ms must be an integer in 1..3600000")
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("converter is closed")
+            self._policy.timeout_ms = timeout_ms
 
-    @staticmethod
-    def _as_c_string(value):
-        if value is None:
-            return None
-        return value.encode('utf-8')
-
-    def convert(self, input_file, settings_ini=None, css_override=None):
-        if self._closed:
-            raise RuntimeError("converter is closed")
-        self.lib.zhtml2pdf(
-            self._as_c_string(input_file),
-            self._as_c_string(settings_ini),
-            self._as_c_string(css_override),
-        )
-        content_size = self.lib.zhtml2pdf_base64_content_size()
-        if content_size <= 0:
-            raise RuntimeError("HTML to PDF conversion failed")
-
-        try:
-            content_ptr = self.lib.zhtml2pdf_base64_content()
-            if not content_ptr:
-                raise RuntimeError("HTML to PDF conversion returned no data")
-            managed_buffer = self.ManagedBuffer(content_size)
-            ctypes.memmove(managed_buffer.get_buffer(), content_ptr, content_size)
-            return managed_buffer.to_bytes()
-        finally:
-            self.lib.zhtml2pdf_base64_content_free()
+    def convert(self, html):
+        if not isinstance(html, (str, bytes, bytearray, memoryview)):
+            raise TypeError("html must be a string or bytes-like object")
+        data = html.encode("utf-8") if isinstance(html, str) else bytes(html)
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("converter is closed")
+            result = ctypes.c_void_p()
+            try:
+                status = self.lib.zhtml2pdf_render(
+                    self._task, data, len(data), None, None, ctypes.byref(self._policy), ctypes.byref(result)
+                )
+                if status != 0:
+                    message = self.lib.zhtml2pdf_result_message(result) if result.value else None
+                    raise RenderError(status, message.decode("utf-8") if message else "no diagnostic result")
+                if not result.value:
+                    raise RuntimeError("HTML to PDF conversion returned no result")
+                size = self.lib.zhtml2pdf_result_pdf_size(result)
+                pointer = self.lib.zhtml2pdf_result_pdf(result)
+                if not pointer or size == 0:
+                    raise RuntimeError("HTML to PDF conversion returned no PDF data")
+                return ctypes.string_at(pointer, size)
+            finally:
+                if result.value:
+                    self.lib.zhtml2pdf_result_free(result)

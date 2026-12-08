@@ -1,110 +1,194 @@
 using System.Runtime.InteropServices;
+using System.Text;
 
 namespace ZHtml2Pdf;
 
 public interface IBackend
 {
-    void Init();
-    void Deinit();
-    int Convert(string input, string? settings, string? css);
-    byte[] Content(int size);
-    void Free();
+    byte[] Render(byte[] html);
+    void Close();
     void Cancel();
     void SetTimeout(uint milliseconds);
+}
+
+public sealed class RenderException(int status, string message)
+    : InvalidOperationException($"HTML to PDF conversion failed (status {status}): {message}")
+{
+    public int Status { get; } = status;
 }
 
 public sealed class Converter : IDisposable
 {
     private readonly IBackend backend;
+    private readonly object renderLock = new();
+    private readonly object taskLock = new();
     private bool closed;
 
-    public Converter(string? libraryPath = null)
-        : this(new NativeBackend(libraryPath)) { }
+    public Converter(string? libraryPath = null, string? workerPath = null)
+        : this(new NativeBackend(libraryPath, workerPath)) { }
 
-    public Converter(IBackend backend)
-    {
-        this.backend = backend;
-        backend.Init();
-    }
+    public Converter(IBackend backend) { this.backend = backend; }
 
-    public string Convert(string input, string? settings = null, string? css = null)
+    public byte[] Convert(string html)
     {
-        lock (this)
+        ArgumentNullException.ThrowIfNull(html);
+        lock (renderLock)
         {
             ObjectDisposedException.ThrowIf(closed, this);
-            var size = backend.Convert(input, settings, css);
-            if (size <= 0)
-                throw new InvalidOperationException("HTML to PDF conversion failed");
-
-            try
-            {
-                return System.Text.Encoding.UTF8.GetString(backend.Content(size));
-            }
-            finally
-            {
-                backend.Free();
-            }
+            return backend.Render(Encoding.UTF8.GetBytes(html));
         }
     }
 
     public void Dispose()
     {
-        lock (this)
+        lock (renderLock)
+        lock (taskLock)
         {
             if (closed) return;
+            backend.Close();
             closed = true;
-            backend.Deinit();
         }
     }
 
     public void Cancel()
     {
-        backend.Cancel();
+        lock (taskLock)
+        {
+            ObjectDisposedException.ThrowIf(closed, this);
+            backend.Cancel();
+        }
     }
 
     public void SetTimeout(uint milliseconds)
     {
-        ArgumentOutOfRangeException.ThrowIfZero(milliseconds);
-        backend.SetTimeout(milliseconds);
+        if (milliseconds == 0 || milliseconds > 3600000)
+            throw new ArgumentOutOfRangeException(nameof(milliseconds), "Timeout must be in 1..3600000");
+        lock (renderLock)
+        {
+            ObjectDisposedException.ThrowIf(closed, this);
+            backend.SetTimeout(milliseconds);
+        }
     }
 
-    private sealed class NativeBackend(string? libraryPath) : IBackend
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Policy
     {
-        private readonly nint handle = NativeLibrary.Load(
-            libraryPath ?? "libzhtml2pdf.so");
+        public nuint StructSize;
+        public uint AbiVersion;
+        public uint TimeoutMs;
+        public nuint MaxMemoryBytes;
+        public nuint MaxOutputBytes;
+        public nuint MaxNodes;
+        public nuint MaxDepth;
+        public nuint MaxPages;
+        public uint StrictCss;
+        public uint StrictFonts;
+        public uint RequireSandbox;
+        public nint WorkerPath;
+    }
+
+    private sealed class NativeBackend : IBackend
+    {
+        private readonly nint handle;
+        private readonly nint task;
+        private readonly nint worker;
+        private readonly TaskDelegate cancel;
+        private readonly TaskDelegate freeTask;
+        private readonly RenderDelegate render;
+        private readonly PointerDelegate pdf;
+        private readonly SizeDelegate size;
+        private readonly PointerDelegate message;
+        private readonly FreeDelegate free;
+        private Policy policy;
+
+        public NativeBackend(string? libraryPath, string? workerPath)
+        {
+            if (workerPath?.Contains('\0') == true)
+                throw new ArgumentException("Worker path contains a NUL byte", nameof(workerPath));
+            handle = NativeLibrary.Load(libraryPath ?? "libzhtml2pdf.so");
+            try
+            {
+                var init = Load<PolicyDelegate>("zhtml2pdf_render_policy_init");
+                var create = Load<CreateDelegate>("zhtml2pdf_task_create");
+                cancel = Load<TaskDelegate>("zhtml2pdf_task_cancel");
+                freeTask = Load<TaskDelegate>("zhtml2pdf_task_free");
+                render = Load<RenderDelegate>("zhtml2pdf_render");
+                pdf = Load<PointerDelegate>("zhtml2pdf_result_pdf");
+                size = Load<SizeDelegate>("zhtml2pdf_result_pdf_size");
+                message = Load<PointerDelegate>("zhtml2pdf_result_message");
+                free = Load<FreeDelegate>("zhtml2pdf_result_free");
+                Check(init(ref policy, (nuint)Marshal.SizeOf<Policy>()), "incompatible render policy ABI");
+                worker = workerPath == null ? nint.Zero : Marshal.StringToCoTaskMemUTF8(workerPath);
+                policy.WorkerPath = worker;
+                task = create();
+                if (task == nint.Zero) throw new InvalidOperationException("Could not allocate render task");
+            }
+            catch
+            {
+                if (worker != nint.Zero) Marshal.FreeCoTaskMem(worker);
+                NativeLibrary.Free(handle);
+                throw;
+            }
+        }
 
         private T Load<T>(string name) where T : Delegate =>
             Marshal.GetDelegateForFunctionPointer<T>(NativeLibrary.GetExport(handle, name));
 
-        public void Init() => Load<Action>("init_zhtml2pdf")();
-        public void Deinit()
+        private static void Check(int status, string message)
         {
-            Load<Action>("deinit_zhtml2pdf")();
+            if (status != 0) throw new RenderException(status, message);
+        }
+
+        public byte[] Render(byte[] html)
+        {
+            nint result = nint.Zero;
+            try
+            {
+                var status = render(task, html, (nuint)html.Length, nint.Zero, nint.Zero, ref policy, out result);
+                if (status != 0)
+                {
+                    var diagnostic = result == nint.Zero ? null : Marshal.PtrToStringUTF8(message(result));
+                    throw new RenderException(status, diagnostic ?? "no diagnostic result");
+                }
+                if (result == nint.Zero) throw new InvalidOperationException("HTML to PDF conversion returned no result");
+                var length = size(result);
+                var pointer = pdf(result);
+                if (pointer == nint.Zero || length == 0 || length > int.MaxValue)
+                    throw new InvalidOperationException("HTML to PDF conversion returned invalid PDF data");
+                var data = new byte[(int)length];
+                Marshal.Copy(pointer, data, 0, data.Length);
+                return data;
+            }
+            finally
+            {
+                if (result != nint.Zero) free(result);
+            }
+        }
+
+        public void Close()
+        {
+            Check(freeTask(task), "could not free render task");
+            if (worker != nint.Zero) Marshal.FreeCoTaskMem(worker);
             NativeLibrary.Free(handle);
         }
-        public int Convert(string input, string? settings, string? css)
-        {
-            Load<ConvertDelegate>("zhtml2pdf")(input, settings, css);
-            return Load<SizeDelegate>("zhtml2pdf_base64_content_size")();
-        }
-        public unsafe byte[] Content(int size)
-        {
-            var pointer = Load<ContentDelegate>("zhtml2pdf_base64_content")();
-            if (pointer == nint.Zero)
-                throw new InvalidOperationException("HTML to PDF conversion returned no data");
-            return new ReadOnlySpan<byte>(pointer.ToPointer(), size).ToArray();
-        }
-        public void Free() => Load<Action>("zhtml2pdf_base64_content_free")();
-        public void Cancel() => Load<Action>("zhtml2pdf_cancel")();
-        public void SetTimeout(uint milliseconds) =>
-            Load<TimeoutDelegate>("zhtml2pdf_set_timeout_ms")(milliseconds);
 
-        private delegate void ConvertDelegate(
-            [MarshalAs(UnmanagedType.LPUTF8Str)] string input,
-            [MarshalAs(UnmanagedType.LPUTF8Str)] string? settings,
-            [MarshalAs(UnmanagedType.LPUTF8Str)] string? css);
-        private delegate int SizeDelegate();
-        private delegate nint ContentDelegate();
-        private delegate void TimeoutDelegate(uint milliseconds);
+        public void Cancel() => Check(cancel(task), "could not cancel render task");
+        public void SetTimeout(uint milliseconds) => policy.TimeoutMs = milliseconds;
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate int PolicyDelegate(ref Policy policy, nuint size);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate nint CreateDelegate();
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate int TaskDelegate(nint task);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate int RenderDelegate(nint task, [In] byte[] html, nuint size, nint options,
+            nint features, ref Policy policy, out nint result);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate nint PointerDelegate(nint result);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate nuint SizeDelegate(nint result);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate void FreeDelegate(nint result);
     }
 }

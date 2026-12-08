@@ -1,0 +1,64 @@
+--- a/pango/pangofc-fontmap.c
++++ b/pango/pangofc-fontmap.c
+@@ -171,6 +171,7 @@
+   FcFontSet *fonts;
+ 
+   GAsyncQueue *queue;
++  GThread *thread;
+ };
+ 
+ struct _PangoFcFontFaceData
+@@ -844,2 +845,1 @@
+-  /* We don't want the fontmap dying on us */
+-  g_object_ref (patterns->fontmap);
++  /* The fontmap joins its queue before destroying the caches used by these jobs. */
+@@ -859,1 +859,0 @@
+-  PangoFcFontMap *fontmap = td->patterns ? td->patterns->fontmap : NULL;
+@@ -869,4 +868,2 @@
+   g_free (td);
+-
+-  g_clear_object (&fontmap);
+ }
+@@ -1458,12 +1455,10 @@
+ static void
+ start_fontconfig_thread (PangoFcFontMap *fcfontmap)
+ {
+-  GThread *thread;
+-
+   g_mutex_lock (&fc_init_mutex);
+ 
+-  thread = g_thread_new ("[pango] fontconfig", fc_thread_func, g_async_queue_ref (fcfontmap->priv->queue));
+-  g_thread_unref (thread);
++  fcfontmap->priv->thread = g_thread_new ("[pango] fontconfig", fc_thread_func,
++                                         g_async_queue_ref (fcfontmap->priv->queue));
+ 
+   if (fc_initialized == DEFAULT_CONFIG_NOT_INITIALIZED)
+     {
+@@ -1537,6 +1532,16 @@
+   PangoFcFontMapPrivate *priv = fcfontmap->priv;
+   int i;
+ 
++  g_async_queue_push (priv->queue, thread_data_new (FC_END, NULL));
++  if (priv->thread == g_thread_self ())
++    g_thread_unref (priv->thread);
++  else
++    g_thread_join (priv->thread);
++  priv->thread = NULL;
++
++  g_async_queue_unref (priv->queue);
++  priv->queue = NULL;
++
+   g_clear_pointer (&priv->fonts, FcFontSetDestroy);
+ 
+   g_queue_free (priv->fontset_cache);
+@@ -1563,10 +1568,6 @@
+   priv->n_families = -1;
+   priv->families = NULL;
+ 
+-  g_async_queue_push (fcfontmap->priv->queue, thread_data_new (FC_END, NULL));
+-
+-  g_async_queue_unref (priv->queue);
+-  priv->queue = NULL;
+ }
+ 
+ static void

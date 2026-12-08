@@ -1,45 +1,68 @@
 ZIG ?= zig
+ZIG_TEST_FLAGS ?=
+TEST_REPORT = python3 tests/reporting.py
 
 all:
 	$(ZIG) build -Doptimize=ReleaseSafe
 
 test:
-	$(ZIG) build test
+	@$(TEST_REPORT) unit -- $(ZIG) build test $(ZIG_TEST_FLAGS)
+	@python3 tests/test_production_quality.py
 
 binding-test-python:
-	python3 -m unittest discover -s bindings/python/tests -v
+	@$(TEST_REPORT) bindings/python -- python3 -m unittest discover -s bindings/python/tests -v
 
 binding-test-node:
-	node --test bindings/nodejs/zhtml2pdf.test.js
+	@$(TEST_REPORT) bindings/node -- node --test bindings/nodejs/zhtml2pdf.test.js
 
 binding-test-php:
-	php bindings/php/tests/zhtml2pdf.php
+	@$(TEST_REPORT) bindings/php -- php bindings/php/tests/zhtml2pdf.php
 
 binding-test-ruby:
-	ruby bindings/ruby/spec/converter_spec.rb
+	@$(TEST_REPORT) bindings/ruby -- ruby bindings/ruby/spec/converter_spec.rb
 
 binding-test-go:
-	cd bindings/go && go test ./...
+	@cd bindings/go && python3 ../../tests/reporting.py bindings/go -- go test ./...
 
 binding-test-rust:
-	cd bindings/rust && cargo test
+	@cd bindings/rust && python3 ../../tests/reporting.py bindings/rust -- cargo test
 
 binding-test-java:
-	cd bindings/java && mvn test
+	@cd bindings/java && python3 ../../tests/reporting.py bindings/java -- mvn test
 
 binding-test-dotnet:
-	dotnet run --project bindings/dotnet/ZHtml2Pdf.Tests
+	@$(TEST_REPORT) bindings/dotnet -- dotnet run --project bindings/dotnet/ZHtml2Pdf.Tests
+
+binding-test-native:
+	@$(ZIG) build -Dcpu=baseline $(ZIG_TEST_FLAGS)
+	@$(TEST_REPORT) bindings/native -- python3 bindings/tests/test_native.py
 
 integration-test:
-	$(ZIG) build integration-test
+	@$(TEST_REPORT) integration -- $(ZIG) build integration-test $(ZIG_TEST_FLAGS)
 
 integration-valgrind:
-	$(ZIG) build integration-valgrind
+	@$(TEST_REPORT) integration/valgrind -- $(ZIG) build integration-valgrind -Dcpu=baseline $(ZIG_TEST_FLAGS)
 
 integration-tsan:
-	$(ZIG) build integration-test -Dsanitize-thread=true
+	@$(TEST_REPORT) integration/tsan -- $(ZIG) build integration-test -Dsanitize-thread=true $(ZIG_TEST_FLAGS)
 
-.PHONY: all test integration-test integration-valgrind integration-tsan binding-test-python binding-test-node binding-test-php binding-test-ruby binding-test-go binding-test-rust binding-test-java binding-test-dotnet clean
+production-test:
+	@$(TEST_REPORT) production -- $(ZIG) build integration-test -Dintegration-test-filter="production worker" $(ZIG_TEST_FLAGS)
+
+production-fuzz:
+	@$(TEST_REPORT) fuzz -- python3 tests/production_quality.py fuzz --samples 1000
+
+production-soak:
+	@$(TEST_REPORT) soak -- python3 tests/production_quality.py soak --samples 10000
+
+production-visual:
+	@$(TEST_REPORT) visual -- python3 tests/production_quality.py visual
+
+production-memory:
+	@$(TEST_REPORT) memory/supervisor -- $(ZIG) build production-valgrind prism -Dcpu=baseline $(ZIG_TEST_FLAGS)
+	@$(TEST_REPORT) memory/native -- python3 tests/production_quality.py memory
+
+.PHONY: all test integration-test integration-valgrind integration-tsan production-test production-fuzz production-soak production-visual production-memory binding-test-python binding-test-node binding-test-php binding-test-ruby binding-test-go binding-test-rust binding-test-java binding-test-dotnet binding-test-native clean
 
 clean:
 	rm -rf zig-out .zig-cache

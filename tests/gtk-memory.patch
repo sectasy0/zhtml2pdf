@@ -1,0 +1,19 @@
+--- a/gtk/gtkpagesetup.c
++++ b/gtk/gtkpagesetup.c
+@@ -1,2 +1,6 @@
+   for (i = 0; i < g_variant_n_children (variant); i++)
+-    g_variant_builder_add_value (&builder, g_variant_get_child_value (variant, i));
++    {
++      GVariant *child = g_variant_get_child_value (variant, i);
++      g_variant_builder_add_value (&builder, child);
++      g_variant_unref (child);
++    }
+--- a/modules/printbackends/file/gtkprintbackendfile.c
++++ b/modules/printbackends/file/gtkprintbackendfile.c
+@@ -1,2 +1,5 @@
+   if (ps->target_io_stream != NULL)
+-    (void)g_output_stream_close (G_OUTPUT_STREAM (ps->target_io_stream), NULL, NULL);
++    {
++      (void)g_output_stream_close (G_OUTPUT_STREAM (ps->target_io_stream), NULL, NULL);
++      g_clear_object (&ps->target_io_stream);
++    }

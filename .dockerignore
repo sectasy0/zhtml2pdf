@@ -1,6 +1,7 @@
 .git
 .zig-cache
 zig-out
+tests/previews
 **/target
 **/node_modules
 **/vendor

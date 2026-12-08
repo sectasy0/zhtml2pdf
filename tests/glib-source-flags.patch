@@ -1,0 +1,162 @@
+--- a/glib/gmain.c
++++ b/glib/gmain.c
+@@ -299,8 +299,8 @@
+ #define UNLOCK_CONTEXT(context) g_mutex_unlock (&context->mutex)
+ #define G_THREAD_SELF g_thread_self ()
+ 
+-#define SOURCE_DESTROYED(source) (((source)->flags & G_HOOK_FLAG_ACTIVE) == 0)
+-#define SOURCE_BLOCKED(source) (((source)->flags & G_SOURCE_BLOCKED) != 0)
++#define SOURCE_DESTROYED(source) ((g_atomic_int_get (&(source)->flags) & G_HOOK_FLAG_ACTIVE) == 0)
++#define SOURCE_BLOCKED(source) ((g_atomic_int_get (&(source)->flags) & G_SOURCE_BLOCKED) != 0)
+ 
+ /* Forward declarations */
+ 
+@@ -923,7 +923,7 @@
+   
+   source->priority = G_PRIORITY_DEFAULT;
+ 
+-  source->flags = G_HOOK_FLAG_ACTIVE;
++  g_atomic_int_set (&source->flags, G_HOOK_FLAG_ACTIVE);
+ 
+   source->priv->ready_time = -1;
+ 
+@@ -1273,7 +1273,7 @@
+       gpointer old_cb_data;
+       GSourceCallbackFuncs *old_cb_funcs;
+       
+-      source->flags &= ~G_HOOK_FLAG_ACTIVE;
++      g_atomic_int_and (&source->flags, ~G_HOOK_FLAG_ACTIVE);
+ 
+       old_cb_data = source->callback_data;
+       old_cb_funcs = source->callback_funcs;
+@@ -1346,7 +1346,7 @@
+   if (context)
+     g_source_destroy_internal (source, context, FALSE);
+   else
+-    source->flags &= ~G_HOOK_FLAG_ACTIVE;
++    g_atomic_int_and (&source->flags, ~G_HOOK_FLAG_ACTIVE);
+ }
+ 
+ /**
+@@ -1991,9 +1991,9 @@
+     LOCK_CONTEXT (context);
+   
+   if (can_recurse)
+-    source->flags |= G_SOURCE_CAN_RECURSE;
++    g_atomic_int_or (&source->flags, G_SOURCE_CAN_RECURSE);
+   else
+-    source->flags &= ~G_SOURCE_CAN_RECURSE;
++    g_atomic_int_and (&source->flags, ~G_SOURCE_CAN_RECURSE);
+ 
+   if (context)
+     UNLOCK_CONTEXT (context);
+@@ -2014,7 +2014,7 @@
+   g_return_val_if_fail (source != NULL, FALSE);
+   g_return_val_if_fail (g_atomic_int_get (&source->ref_count) > 0, FALSE);
+   
+-  return (source->flags & G_SOURCE_CAN_RECURSE) != 0;
++  return (g_atomic_int_get (&source->flags) & G_SOURCE_CAN_RECURSE) != 0;
+ }
+ 
+ static void
+@@ -3223,7 +3223,7 @@
+ 
+   g_return_if_fail (!SOURCE_BLOCKED (source));
+ 
+-  source->flags |= G_SOURCE_BLOCKED;
++  g_atomic_int_or (&source->flags, G_SOURCE_BLOCKED);
+ 
+   if (source->context)
+     {
+@@ -3258,7 +3258,7 @@
+   g_return_if_fail (SOURCE_BLOCKED (source)); /* Source already unblocked */
+   g_return_if_fail (!SOURCE_DESTROYED (source));
+   
+-  source->flags &= ~G_SOURCE_BLOCKED;
++  g_atomic_int_and (&source->flags, ~G_SOURCE_BLOCKED);
+ 
+   tmp_list = source->poll_fds;
+   while (tmp_list)
+@@ -3295,7 +3295,7 @@
+       context->pending_dispatches->pdata[i] = NULL;
+       g_assert (source);
+ 
+-      source->flags &= ~G_SOURCE_READY;
++      g_atomic_int_and (&source->flags, ~G_SOURCE_READY);
+ 
+       if (!SOURCE_DESTROYED (source))
+ 	{
+@@ -3319,11 +3319,11 @@
+ 	  if (cb_funcs)
+ 	    cb_funcs->ref (cb_data);
+ 	  
+-	  if ((source->flags & G_SOURCE_CAN_RECURSE) == 0)
++	  if ((g_atomic_int_get (&source->flags) & G_SOURCE_CAN_RECURSE) == 0)
+ 	    block_source (source);
+ 	  
+-	  was_in_call = source->flags & G_HOOK_FLAG_IN_CALL;
+-	  source->flags |= G_HOOK_FLAG_IN_CALL;
++	  was_in_call = g_atomic_int_get (&source->flags) & G_HOOK_FLAG_IN_CALL;
++	  g_atomic_int_or (&source->flags, G_HOOK_FLAG_IN_CALL);
+ 
+ 	  if (cb_funcs)
+ 	    cb_funcs->get (cb_data, source, &callback, &user_data);
+@@ -3360,7 +3360,7 @@
+  	  LOCK_CONTEXT (context);
+ 	  
+ 	  if (!was_in_call)
+-	    source->flags &= ~G_HOOK_FLAG_IN_CALL;
++	    g_atomic_int_and (&source->flags, ~G_HOOK_FLAG_IN_CALL);
+ 
+ 	  if (SOURCE_BLOCKED (source) && !SOURCE_DESTROYED (source))
+ 	    unblock_source (source);
+@@ -3688,7 +3688,7 @@
+       if ((n_ready > 0) && (source->priority > current_priority))
+ 	break;
+ 
+-      if (!(source->flags & G_SOURCE_READY))
++      if (!(g_atomic_int_get (&source->flags) & G_SOURCE_READY))
+ 	{
+ 	  gboolean result;
+ 	  gboolean (* prepare) (GSource  *source,
+@@ -3751,13 +3751,13 @@
+ 
+ 	      while (ready_source)
+ 		{
+-		  ready_source->flags |= G_SOURCE_READY;
++		  g_atomic_int_or (&ready_source->flags, G_SOURCE_READY);
+ 		  ready_source = ready_source->priv->parent_source;
+ 		}
+ 	    }
+ 	}
+ 
+-      if (source->flags & G_SOURCE_READY)
++      if (g_atomic_int_get (&source->flags) & G_SOURCE_READY)
+ 	{
+ 	  n_ready++;
+ 	  current_priority = source->priority;
+@@ -4019,7 +4019,7 @@
+       if ((n_ready > 0) && (source->priority > max_priority))
+ 	break;
+ 
+-      if (!(source->flags & G_SOURCE_READY))
++      if (!(g_atomic_int_get (&source->flags) & G_SOURCE_READY))
+ 	{
+           gboolean result;
+           gboolean (* check) (GSource *source);
+@@ -4090,13 +4090,13 @@
+ 
+ 	      while (ready_source)
+ 		{
+-		  ready_source->flags |= G_SOURCE_READY;
++		  g_atomic_int_or (&ready_source->flags, G_SOURCE_READY);
+ 		  ready_source = ready_source->priv->parent_source;
+ 		}
+ 	    }
+ 	}
+ 
+-      if (source->flags & G_SOURCE_READY)
++      if (g_atomic_int_get (&source->flags) & G_SOURCE_READY)
+ 	{
+           g_source_ref (source);
+ 	  g_ptr_array_add (context->pending_dispatches, source);

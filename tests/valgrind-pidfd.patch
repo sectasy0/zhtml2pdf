@@ -1,0 +1,37 @@
+--- a/include/vki/vki-scnums-shared-linux.h
++++ b/include/vki/vki-scnums-shared-linux.h
+@@ -32,1 +32,2 @@
++#define __NR_pidfd_send_signal 424
+ #define __NR_io_uring_setup	425
+--- a/coregrind/m_syswrap/priv_syswrap-linux.h
++++ b/coregrind/m_syswrap/priv_syswrap-linux.h
+@@ -345,1 +345,2 @@
++DECL_TEMPLATE(linux, sys_pidfd_send_signal);
+ DECL_TEMPLATE(linux, sys_pidfd_open);
+--- a/coregrind/m_syswrap/syswrap-linux.c
++++ b/coregrind/m_syswrap/syswrap-linux.c
+@@ -14696,1 +14696,14 @@
++PRE(sys_pidfd_send_signal)
++{
++   PRINT("sys_pidfd_send_signal ( %ld, %ld, %#lx, %lu )",
++         SARG1, SARG2, ARG3, ARG4);
++   PRE_REG_READ4(long, "pidfd_send_signal",
++                 int, pidfd, int, sig, vki_siginfo_t *, info, unsigned int, flags);
++   if (ARG3)
++      PRE_MEM_READ("pidfd_send_signal(info)", ARG3, sizeof(vki_siginfo_t));
++   if (!ML_(fd_allowed)(ARG1, "pidfd_send_signal", tid, False))
++      SET_STATUS_Failure(VKI_EBADF);
++   *flags |= SfMayBlock;
++}
++
+ PRE(sys_pidfd_open)
+--- a/coregrind/m_syswrap/syswrap-arm64-linux.c
++++ b/coregrind/m_syswrap/syswrap-arm64-linux.c
+@@ -832,1 +832,2 @@
++   LINX_(__NR_pidfd_send_signal, sys_pidfd_send_signal), // 424
+    LINXY(__NR_io_uring_setup,    sys_io_uring_setup),    // 425
+--- a/coregrind/m_syswrap/syswrap-amd64-linux.c
++++ b/coregrind/m_syswrap/syswrap-amd64-linux.c
+@@ -880,1 +880,2 @@
++   LINX_(__NR_pidfd_send_signal, sys_pidfd_send_signal), // 424
+     LINXY(__NR_io_uring_setup,    sys_io_uring_setup),    // 425

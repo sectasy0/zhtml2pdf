@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="{{LANG}}" dir="{{DIRECTION}}">
+<head><meta charset="utf-8"><title>{{LABEL}} — language comparison</title>
+<style>
+@page { size:A4; margin:18mm; }
+body { margin:0; font-family:"{{FONT}}"; font-size:14pt; line-height:1.6; color:#243449; direction:{{DIRECTION}}; text-align:start; }
+h1 { font-size:24pt; color:#153b63; margin:0 0 12pt; }
+h2 { font-size:18pt; color:#0f766e; }
+.latin { font-family:"Noto Sans"; font-size:10pt; direction:ltr; text-align:left; }
+.sample { border:1pt solid #a9bdc8; background:#edf2f5; padding:12pt; }
+table { width:100%; border-collapse:collapse; }
+th, td { padding:7pt; border:1pt solid #a9bdc8; }
+.probe { width:220pt; font-family:"Noto Sans"; margin-left:0; margin-right:0; }
+.page { break-before:page; }
+</style></head>
+<body>
+<p class="latin" dir="ltr">LANG-{{SLUG}}-START</p>
+<h1>{{HEADING}}</h1>
+<p>{{PARAGRAPH}}</p>
+<p class="sample">{{SAMPLE}}</p>
+<table>
+  <thead><tr><th>{{SAMPLE}}</th><th class="latin" dir="ltr">Reference</th></tr></thead>
+  <tbody>
+    <tr><td>{{SAMPLE}}</td><td class="latin" dir="ltr">DOC-2026</td></tr>
+    <tr><td>{{HEADING}}</td><td class="latin" dir="ltr">12345</td></tr>
+  </tbody>
+</table>
+{{PROBES}}
+<p class="latin" dir="ltr">LANG-{{SLUG}}-PAGE1</p>
+<section class="page">
+  <h2>{{HEADING}}</h2>
+  <p>{{PARAGRAPH}} {{PARAGRAPH}}</p>
+  <p class="sample">{{SAMPLE}} — {{SAMPLE}}</p>
+  <p>{{PARAGRAPH}}</p>
+  <p class="latin" dir="ltr">LANG-{{SLUG}}-END</p>
+</section>
+</body></html>
