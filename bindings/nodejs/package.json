@@ -1,6 +1,7 @@
 {
   "name": "zhtml2pdf",
   "version": "0.1.0",
+  "license": "AGPL-3.0-only",
   "main": "zhtml2pdf.js",
   "scripts": { "test": "node --test zhtml2pdf.test.js" },
   "dependencies": {

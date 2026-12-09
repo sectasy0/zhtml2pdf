@@ -3,6 +3,13 @@
   <groupId>io.github.gnudles</groupId>
   <artifactId>zhtml2pdf</artifactId>
   <version>0.1.0</version>
+  <licenses>
+    <license>
+      <name>AGPL-3.0-only</name>
+      <url>https://www.gnu.org/licenses/agpl-3.0.html</url>
+      <distribution>repo</distribution>
+    </license>
+  </licenses>
   <properties>
     <maven.compiler.release>17</maven.compiler.release>
   </properties>

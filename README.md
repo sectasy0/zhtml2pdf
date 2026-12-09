@@ -10,6 +10,17 @@ tables, images and pagination without starting a browser or a GUI.
 It implements a document-oriented HTML/CSS profile, not the entire web platform.
 JavaScript is not executed.
 
+## Licensing
+
+zhtml2pdf is available under the GNU Affero General Public License v3.0 only
+(AGPL-3.0-only); see [LICENSE](LICENSE). A separate commercial license is
+available for users who need terms that do not meet the AGPL requirements.
+Contact [pmarkiewicz0@icloud.com](mailto:pmarkiewicz0@icloud.com) to discuss it.
+
+The AGPL permits commercial use subject to its terms, so a separate commercial
+license is not required solely because you charge for software or services
+that use this project.
+
 ## Requirements
 
 - **Linux (x86_64 or aarch64)** for building and running the renderer. On macOS or Windows, use a

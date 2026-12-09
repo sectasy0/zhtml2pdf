@@ -1,6 +1,13 @@
 require 'minitest/autorun'
 require 'ffi'
 require_relative '../lib/zhtml2pdf'
+require_relative '../lib/zhtml2pdf/rails'
+
+module Rails
+  class << self
+    attr_accessor :application
+  end
+end
 
 class FakeRubyLibrary
   PDF = "%PDF-\0\xff".b
@@ -112,5 +119,69 @@ class ConverterTest < Minitest::Test
     ensure
       converter.close
     end
+  end
+end
+
+class RailsIntegrationTest < Minitest::Test
+  def setup
+    @library = FakeRubyLibrary.new
+    options = Struct.new(:library_path, :worker_path, :timeout_ms).new(
+      '/opt/zhtml2pdf/lib/libzhtml2pdf.so',
+      '/opt/zhtml2pdf/bin/zhtml2pdf',
+      1200
+    )
+    Rails.application = Struct.new(:config).new(
+      Struct.new(:x).new(Struct.new(:zhtml2pdf).new(options))
+    )
+  end
+
+  def test_render_pdf_renders_template_and_sends_pdf_response
+    controller = Class.new do
+      include ZHtml2Pdf::Rails::Controller
+
+      attr_reader :render_options
+
+      def render_to_string(**options)
+        @render_options = options
+        '<h1>Report</h1>'
+      end
+
+      def send_data(data, **options)
+        [data, options]
+      end
+    end.new
+
+    response = ZHtml2Pdf.stub(:native, lambda { |path|
+      assert_equal '/opt/zhtml2pdf/lib/libzhtml2pdf.so', path
+      @library
+    }) do
+      controller.render_pdf(
+        template: 'reports/show',
+        filename: 'report.pdf',
+        disposition: 'attachment',
+        status: :created,
+        locals: { report: 'annual' },
+        layout: false
+      )
+    end
+
+    assert_equal(
+      {
+        template: 'reports/show',
+        formats: [:html],
+        locals: { report: 'annual' },
+        layout: false
+      },
+      controller.render_options
+    )
+    assert_equal FakeRubyLibrary::PDF, response[0]
+    assert_equal 'application/pdf', response[1][:type]
+    assert_equal 'report.pdf', response[1][:filename]
+    assert_equal 'attachment', response[1][:disposition]
+    assert_equal :created, response[1][:status]
+    assert_equal 1200, @library.policy[:timeout_ms]
+    assert_equal '/opt/zhtml2pdf/bin/zhtml2pdf',
+                 @library.policy[:worker_path].read_string
+    assert_equal 1, @library.close_calls
   end
 end

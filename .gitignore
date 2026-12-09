@@ -68,6 +68,8 @@ zig-out/
 
 # Binding build output
 bindings/nodejs/node_modules/
+bindings/ruby/ext/zhtml2pdf/native-source/
+bindings/ruby/*.gem
 bindings/rust/target/
 bindings/java/target/
 bindings/dotnet/**/bin/

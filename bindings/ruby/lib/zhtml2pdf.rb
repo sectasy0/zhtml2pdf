@@ -19,7 +19,25 @@ module ZHtml2Pdf
     end
   end
 
-  def self.native(path = 'libzhtml2pdf.so')
+  def self.native_library_path
+    spec = Gem.loaded_specs['zhtml2pdf'] if defined?(Gem)
+    if spec && !spec.extensions.empty?
+      return File.join(spec.extension_dir, 'zhtml2pdf', 'native', 'libzhtml2pdf.so')
+    end
+
+    File.expand_path('../../../zig-out/lib/libzhtml2pdf.so', __dir__)
+  end
+
+  def self.native_worker_path
+    spec = Gem.loaded_specs['zhtml2pdf'] if defined?(Gem)
+    if spec && !spec.extensions.empty?
+      return File.join(spec.extension_dir, 'zhtml2pdf', 'native', 'zhtml2pdf')
+    end
+
+    File.expand_path('../../../zig-out/bin/zhtml2pdf', __dir__)
+  end
+
+  def self.native(path = native_library_path)
     Class.new do
       extend FFI::Library
       ffi_lib path
@@ -38,7 +56,7 @@ module ZHtml2Pdf
   end
 
   class Converter
-    def initialize(library = ZHtml2Pdf.native, worker_path: nil)
+    def initialize(library = ZHtml2Pdf.native, worker_path: ZHtml2Pdf.native_worker_path)
       @library = library
       @lock = Mutex.new
       @task_lock = Mutex.new
@@ -46,10 +64,12 @@ module ZHtml2Pdf
       status = @library.zhtml2pdf_render_policy_init(@policy.pointer, RenderPolicy.size)
       raise RenderError.new(status, 'incompatible render policy ABI') unless status.zero?
       raise ArgumentError, 'worker_path contains a NUL byte' if worker_path&.include?("\0")
+
       @worker_path = worker_path && FFI::MemoryPointer.from_string(worker_path)
       @policy[:worker_path] = @worker_path || FFI::Pointer::NULL
       @task = @library.zhtml2pdf_task_create
       raise 'Could not allocate render task' if @task.null?
+
       @closed = false
       ObjectSpace.define_finalizer(self, self.class.finalizer(@library, @task))
     end
@@ -76,9 +96,11 @@ module ZHtml2Pdf
             raise RenderError.new(status, message || 'no diagnostic result')
           end
           raise 'HTML to PDF conversion returned no result' if pointer.null?
+
           size = @library.zhtml2pdf_result_pdf_size(pointer)
           pdf = @library.zhtml2pdf_result_pdf(pointer)
           raise 'HTML to PDF conversion returned no PDF data' if size.zero? || pdf.null?
+
           pdf.read_bytes(size)
         ensure
           pointer = result.read_pointer
@@ -93,6 +115,7 @@ module ZHtml2Pdf
           return if @closed
           status = @library.zhtml2pdf_task_free(@task)
           raise RenderError.new(status, 'could not free render task') unless status.zero?
+          
           @closed = true
           ObjectSpace.undefine_finalizer(self)
         end
@@ -124,3 +147,5 @@ module ZHtml2Pdf
     end
   end
 end
+
+require_relative 'zhtml2pdf/railtie' if defined?(::Rails::Railtie)

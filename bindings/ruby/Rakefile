@@ -1,0 +1,36 @@
+require 'fileutils'
+require 'rake'
+
+RUBY_ROOT = __dir__
+PROJECT_ROOT = File.expand_path('../..', RUBY_ROOT)
+NATIVE_SOURCE = File.join(RUBY_ROOT, 'ext/zhtml2pdf/native-source')
+
+desc 'Build the platform-independent Ruby gem with bundled Zig sources'
+task :package do
+  raise "#{NATIVE_SOURCE} already exists; refusing to overwrite it" if File.exist?(NATIVE_SOURCE)
+  license_path = File.join(RUBY_ROOT, 'LICENSE')
+  raise "#{license_path} already exists; refusing to overwrite it" if File.exist?(license_path)
+
+  begin
+    FileUtils.mkdir_p(NATIVE_SOURCE)
+    FileUtils.cp(File.join(PROJECT_ROOT, 'LICENSE'), license_path)
+    %w[build.zig build.zig.zon zhtml2pdf.h README.md LICENSE].each do |file|
+      FileUtils.cp(File.join(PROJECT_ROOT, file), NATIVE_SOURCE)
+    end
+    %w[src docs].each do |directory|
+      FileUtils.cp_r(File.join(PROJECT_ROOT, directory), NATIVE_SOURCE)
+    end
+    FileUtils.mkdir_p(File.join(NATIVE_SOURCE, 'tests'))
+    %w[integration.zig options.c security_probe.zig].each do |file|
+      FileUtils.cp(
+        File.join(PROJECT_ROOT, 'tests', file),
+        File.join(NATIVE_SOURCE, 'tests', file)
+      )
+    end
+
+    Dir.chdir(RUBY_ROOT) { sh 'gem', 'build', 'zhtml2pdf.gemspec' }
+  ensure
+    FileUtils.rm_rf(NATIVE_SOURCE)
+    FileUtils.rm_f(license_path)
+  end
+end
