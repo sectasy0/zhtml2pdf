@@ -1,8 +1,9 @@
 const std = @import("std");
+const build_options = @import("build_options");
 const base64 = @import("base64.zig");
 pub const file_io = @import("file_io.zig");
 const temporary = @import("temporary.zig");
-const loom = @import("loom.zig");
+const loom = @import("loom/loom.zig");
 const webkit = @import("webkit.zig");
 const metadata = @import("metadata.zig");
 pub const fast_options = @import("stencil.zig");
@@ -13,6 +14,17 @@ pub const production = maestro;
 pub const RenderPolicy = maestro.Policy;
 pub const RenderStatus = maestro.Status;
 pub const RenderResult = maestro.Result;
+pub const LocalStylesheet = extern struct {
+    name: ?[*:0]const u8,
+    css: ?[*]const u8,
+    css_size: usize,
+};
+pub const Resource = extern struct {
+    name: ?[*:0]const u8,
+    media_type: ?[*:0]const u8,
+    bytes: ?[*]const u8,
+    byte_size: usize,
+};
 pub const RenderTask = struct {
     cancelled: std.atomic.Value(bool) = .init(false),
     in_use: std.atomic.Value(bool) = .init(false),
@@ -55,6 +67,107 @@ pub export fn zhtml2pdf_render(
     policy: ?*const RenderPolicy,
     output: ?*?*RenderResult,
 ) callconv(.c) RenderStatus {
+    return renderWithResources(task, html, html_size, &.{}, &.{}, options, features, policy, output);
+}
+
+pub export fn zhtml2pdf_render_with_stylesheets(
+    task: ?*RenderTask,
+    html: ?[*]const u8,
+    html_size: usize,
+    sheets: ?[*]const LocalStylesheet,
+    sheet_count: usize,
+    options: ?*const FastRendererOptions,
+    features: ?*const PdfFeatures,
+    policy: ?*const RenderPolicy,
+    output: ?*?*RenderResult,
+) callconv(.c) RenderStatus {
+    if (sheet_count > 256 or (sheet_count != 0 and sheets == null)) {
+        if (output) |destination| destination.* = null;
+        return .invalid_request;
+    }
+    var resources: [256]maestro.Stylesheet = undefined;
+    for (0..sheet_count) |i| {
+        const sheet = sheets.?[i];
+        const name = sheet.name orelse {
+            if (output) |destination| destination.* = null;
+            return .invalid_request;
+        };
+        if (sheet.css_size > 16 * 1024 * 1024 or (sheet.css == null and sheet.css_size != 0)) {
+            if (output) |destination| destination.* = null;
+            return .invalid_request;
+        }
+        resources[i] = .{ .name = std.mem.span(name), .css = if (sheet.css) |css| css[0..sheet.css_size] else "" };
+    }
+    return renderWithResources(task, html, html_size, resources[0..sheet_count], &.{}, options, features, policy, output);
+}
+
+pub export fn zhtml2pdf_render_with_resources(
+    task: ?*RenderTask,
+    html: ?[*]const u8,
+    html_size: usize,
+    sheets: ?[*]const LocalStylesheet,
+    sheet_count: usize,
+    resources: ?[*]const Resource,
+    resource_count: usize,
+    options: ?*const FastRendererOptions,
+    features: ?*const PdfFeatures,
+    policy: ?*const RenderPolicy,
+    output: ?*?*RenderResult,
+) callconv(.c) RenderStatus {
+    if (sheet_count > 256 or resource_count > 256 or
+        (sheet_count != 0 and sheets == null) or (resource_count != 0 and resources == null))
+    {
+        if (output) |destination| destination.* = null;
+        return .invalid_request;
+    }
+    var native_sheets: [256]maestro.Stylesheet = undefined;
+    for (0..sheet_count) |i| {
+        const sheet = sheets.?[i];
+        const name = sheet.name orelse {
+            if (output) |destination| destination.* = null;
+            return .invalid_request;
+        };
+        if (sheet.css_size > 16 * 1024 * 1024 or (sheet.css == null and sheet.css_size != 0)) {
+            if (output) |destination| destination.* = null;
+            return .invalid_request;
+        }
+        native_sheets[i] = .{ .name = std.mem.span(name), .css = if (sheet.css) |css| css[0..sheet.css_size] else "" };
+    }
+    var native_resources: [256]maestro.Resource = undefined;
+    for (0..resource_count) |i| {
+        const resource = resources.?[i];
+        const name = resource.name orelse {
+            if (output) |destination| destination.* = null;
+            return .invalid_request;
+        };
+        const media_type = resource.media_type orelse {
+            if (output) |destination| destination.* = null;
+            return .invalid_request;
+        };
+        if (resource.bytes == null and resource.byte_size != 0) {
+            if (output) |destination| destination.* = null;
+            return .invalid_request;
+        }
+        native_resources[i] = .{
+            .name = std.mem.span(name),
+            .media_type = std.mem.span(media_type),
+            .bytes = if (resource.bytes) |bytes| bytes[0..resource.byte_size] else "",
+        };
+    }
+    return renderWithResources(task, html, html_size, native_sheets[0..sheet_count], native_resources[0..resource_count], options, features, policy, output);
+}
+
+fn renderWithResources(
+    task: ?*RenderTask,
+    html: ?[*]const u8,
+    html_size: usize,
+    stylesheets: []const maestro.Stylesheet,
+    resources: []const maestro.Resource,
+    options: ?*const FastRendererOptions,
+    features: ?*const PdfFeatures,
+    policy: ?*const RenderPolicy,
+    output: ?*?*RenderResult,
+) RenderStatus {
     const destination = output orelse return .invalid_request;
     destination.* = null;
     if (html == null or html_size == 0 or html_size >= 32 * 1024 * 1024) return .invalid_request;
@@ -73,6 +186,8 @@ pub export fn zhtml2pdf_render(
     defer if (task) |value| value.in_use.store(false, .release);
     const result = maestro.render(
         html.?[0..html_size],
+        stylesheets,
+        resources,
         if (options) |value| value.* else .{},
         if (features) |value| value.* else .{},
         if (policy) |value| value.* else .{},
@@ -81,6 +196,7 @@ pub export fn zhtml2pdf_render(
         std.log.warn("zhtml2pdf: supervised rendering failed: {s}", .{@errorName(err)});
         return switch (err) {
             error.InvalidRendererOptions => .invalid_request,
+            error.ResourceLimit => .resource_limit,
             else => .internal_error,
         };
     };
@@ -126,33 +242,33 @@ var cancellation_epoch: std.atomic.Value(u64) = .init(0);
 var active_conversion: std.atomic.Value(bool) = .init(false);
 var conversion_timeout_ms: std.atomic.Value(u32) = .init(60_000);
 
-pub export fn init_zhtml2pdf() callconv(.c) void {
+pub fn init_zhtml2pdf() callconv(.c) void {
     lockConversion();
     defer unlockConversion();
     webkit.init();
 }
 
-pub export fn deinit_zhtml2pdf() callconv(.c) void {
+pub fn deinit_zhtml2pdf() callconv(.c) void {
     zhtml2pdf_base64_content_free();
     lockConversion();
     defer unlockConversion();
     webkit.deinit();
 }
 
-pub export fn init_loop_zhtml2pdf() callconv(.c) void {
+pub fn init_loop_zhtml2pdf() callconv(.c) void {
     lockConversion();
     defer unlockConversion();
     webkit.initLoop();
 }
 
-pub export fn deinit_loop_zhtml2pdf() callconv(.c) void {
+pub fn deinit_loop_zhtml2pdf() callconv(.c) void {
     zhtml2pdf_base64_content_free();
     lockConversion();
     defer unlockConversion();
     webkit.deinitLoop();
 }
 
-pub export fn zhtml2pdf(
+pub fn zhtml2pdf(
     input: ?[*:0]const u8,
     settings_ini: ?[*:0]const u8,
     css_override: ?[*:0]const u8,
@@ -310,25 +426,25 @@ pub fn renderTrustedWithPdfFeaturesForTesting(
     keep_lock = readPdf(output.path, write_options);
 }
 
-pub export fn zhtml2pdf_cancel() callconv(.c) void {
+pub fn zhtml2pdf_cancel() callconv(.c) void {
     _ = cancellation_epoch.fetchAdd(1, .acq_rel);
     webkit.wakeup();
 }
 
-pub export fn zhtml2pdf_is_converting() callconv(.c) c_int {
+pub fn zhtml2pdf_is_converting() callconv(.c) c_int {
     return if (active_conversion.load(.acquire)) 1 else 0;
 }
 
-pub export fn zhtml2pdf_set_timeout_ms(timeout_ms: u32) callconv(.c) void {
+pub fn zhtml2pdf_set_timeout_ms(timeout_ms: u32) callconv(.c) void {
     conversion_timeout_ms.store(@max(1, @min(timeout_ms, 3_600_000)), .release);
 }
 
-pub export fn zhtml2pdf_base64_content() callconv(.c) ?[*]u8 {
+pub fn zhtml2pdf_base64_content() callconv(.c) ?[*]u8 {
     if (!result_reserved.load(.acquire)) return null;
     return if (pdf_content) |content| content.ptr else null;
 }
 
-pub export fn zhtml2pdf_base64_content_size() callconv(.c) c_int {
+pub fn zhtml2pdf_base64_content_size() callconv(.c) c_int {
     if (!result_reserved.load(.acquire)) return 0;
     if (pdf_content) |content| {
         if (content.len > std.math.maxInt(c_int)) return 0;
@@ -337,7 +453,7 @@ pub export fn zhtml2pdf_base64_content_size() callconv(.c) c_int {
     return 0;
 }
 
-pub export fn zhtml2pdf_base64_content_free() callconv(.c) void {
+pub fn zhtml2pdf_base64_content_free() callconv(.c) void {
     if (result_reserved.swap(false, .acq_rel)) {
         clearPdfContent();
         unlockConversion();
@@ -385,4 +501,20 @@ fn isCancelled(expected_epoch: u64) bool {
 
 fn unlockConversion() void {
     conversion_lock.store(false, .release);
+}
+
+comptime {
+    if (build_options.webkit) {
+        @export(&init_zhtml2pdf, .{ .name = "init_zhtml2pdf" });
+        @export(&deinit_zhtml2pdf, .{ .name = "deinit_zhtml2pdf" });
+        @export(&init_loop_zhtml2pdf, .{ .name = "init_loop_zhtml2pdf" });
+        @export(&deinit_loop_zhtml2pdf, .{ .name = "deinit_loop_zhtml2pdf" });
+        @export(&zhtml2pdf, .{ .name = "zhtml2pdf" });
+        @export(&zhtml2pdf_cancel, .{ .name = "zhtml2pdf_cancel" });
+        @export(&zhtml2pdf_is_converting, .{ .name = "zhtml2pdf_is_converting" });
+        @export(&zhtml2pdf_set_timeout_ms, .{ .name = "zhtml2pdf_set_timeout_ms" });
+        @export(&zhtml2pdf_base64_content, .{ .name = "zhtml2pdf_base64_content" });
+        @export(&zhtml2pdf_base64_content_size, .{ .name = "zhtml2pdf_base64_content_size" });
+        @export(&zhtml2pdf_base64_content_free, .{ .name = "zhtml2pdf_base64_content_free" });
+    }
 }

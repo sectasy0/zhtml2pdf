@@ -2,6 +2,8 @@ const std = @import("std");
 const c = @import("c");
 const file_io = @import("file_io.zig");
 const ImageLimits = @import("stencil.zig").ImageLimits;
+const local_stylesheets = @import("loom/local_stylesheets.zig");
+const maestro = @import("maestro.zig");
 
 pub const Fit = enum { fill, contain, cover, none, scale_down };
 
@@ -55,13 +57,19 @@ pub const Images = struct {
     bytes: usize = 0,
     pixels: usize = 0,
     limits: ImageLimits,
+    resources: []const maestro.Resource,
 
-    pub fn init(allocator: std.mem.Allocator, input_uri: [*:0]const u8, input_path: []const u8, limits: ImageLimits) !Images {
+    pub fn init(allocator: std.mem.Allocator, input_uri: [*:0]const u8, input_path: []const u8, limits: ImageLimits, resources: []const maestro.Resource) !Images {
         const directory = std.fs.path.dirname(input_path) orelse return error.InvalidImageRoot;
         const path = try std.fmt.allocPrintSentinel(allocator, "{s}", .{directory}, 0);
         const canonical = c.realpath(path, null) orelse return error.InvalidImageRoot;
         defer c.free(canonical);
-        return .{ .allocator = allocator, .input_uri = input_uri, .root = try allocator.dupe(u8, std.mem.span(canonical)), .limits = limits };
+        var bytes: usize = 0;
+        for (resources) |resource| {
+            if (maestro.isImageMediaType(resource.media_type))
+                bytes = std.math.add(usize, bytes, resource.bytes.len) catch return error.ImageTooLarge;
+        }
+        return .{ .allocator = allocator, .input_uri = input_uri, .root = try allocator.dupe(u8, std.mem.span(canonical)), .limits = limits, .resources = resources, .bytes = bytes };
     }
 
     pub fn deinit(self: *Images) void {
@@ -84,10 +92,22 @@ pub const Images = struct {
             const payload = source[comma + 1 ..];
             var bytes: []const u8 = undefined;
             if (std.mem.endsWith(u8, header, ";base64")) {
-                const size = std.base64.standard.Decoder.calcSizeForSlice(payload) catch return error.InvalidImageSource;
+                if (payload.len > self.limits.bytes * 4 + 8) return error.ImageTooLarge;
+                var unescaped: ?*c.GBytes = null;
+                defer if (unescaped) |value| c.g_bytes_unref(value);
+                var encoded = payload;
+                if (std.mem.indexOfScalar(u8, payload, '%') != null) {
+                    var err: ?*c.GError = null;
+                    defer reportError(err);
+                    unescaped = c.g_uri_unescape_bytes(payload.ptr, @intCast(payload.len), null, &err) orelse return error.InvalidImageSource;
+                    var length: c.gsize = 0;
+                    const ptr = c.g_bytes_get_data(unescaped, &length) orelse return error.InvalidImageSource;
+                    encoded = @as([*]const u8, @ptrCast(ptr))[0..length];
+                }
+                const size = std.base64.standard.Decoder.calcSizeForSlice(encoded) catch return error.InvalidImageSource;
                 if (size >= self.limits.bytes) return error.ImageTooLarge;
                 const decoded = try self.allocator.alloc(u8, size);
-                std.base64.standard.Decoder.decode(decoded, payload) catch return error.InvalidImageSource;
+                std.base64.standard.Decoder.decode(decoded, encoded) catch return error.InvalidImageSource;
                 bytes = decoded;
             } else {
                 if (payload.len >= self.limits.bytes * 3) return error.ImageTooLarge;
@@ -101,7 +121,15 @@ pub const Images = struct {
             }
             return self.loadBytes(source, bytes);
         }
-        if (!self.limits.allow_local) return error.InvalidImageSource;
+        if (try local_stylesheets.resolve(self.allocator, "", source)) |name| {
+            defer self.allocator.free(name);
+            for (self.resources) |resource| {
+                if (!std.mem.eql(u8, resource.name, name)) continue;
+                if (!maestro.isImageMediaType(resource.media_type)) return error.InvalidImageSource;
+                return self.loadBytesWithAccounting(source, resource.bytes, false);
+            }
+        }
+        if (!self.limits.allow_local) return error.FileNotFound;
         const relative = try std.fmt.allocPrintSentinel(self.allocator, "{s}", .{source}, 0);
         var err: ?*c.GError = null;
         defer reportError(err);
@@ -125,9 +153,15 @@ pub const Images = struct {
     }
 
     pub fn loadBytes(self: *Images, key: []const u8, data: []const u8) !*Image {
+        return self.loadBytesWithAccounting(key, data, true);
+    }
+
+    fn loadBytesWithAccounting(self: *Images, key: []const u8, data: []const u8, account_bytes: bool) !*Image {
         if (self.cache.get(key)) |image| return image;
         if (data.len == 0) return error.InvalidImageSource;
-        if (data.len >= self.limits.bytes or data.len > self.limits.total_bytes - self.bytes) return error.ImageTooLarge;
+        if (data.len >= self.limits.bytes or
+            (account_bytes and data.len > self.limits.total_bytes - self.bytes))
+            return error.ImageTooLarge;
         const image = try self.allocator.create(Image);
         const start = std.mem.trimStart(u8, data, " \t\r\n");
         if (std.mem.startsWith(u8, start, "<svg") or std.mem.startsWith(u8, start, "<?xml")) {
@@ -171,7 +205,7 @@ pub const Images = struct {
             try self.cache.put(self.allocator, try self.allocator.dupe(u8, key), image);
             self.pixels += guard.pixels;
         }
-        self.bytes += data.len;
+        if (account_bytes) self.bytes += data.len;
         return image;
     }
 };

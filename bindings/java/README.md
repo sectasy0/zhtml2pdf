@@ -12,7 +12,16 @@ try (var converter = new ZHtml2Pdf(
         "/opt/zhtml2pdf/lib/libzhtml2pdf.so", "/opt/zhtml2pdf/bin/zhtml2pdf")) {
     converter.setTimeoutMs(5000);
     String html = Files.readString(Path.of("report.html"));
-    byte[] pdf = converter.convert(html);
+    var options = new ZHtml2Pdf.PdfOptions();
+    options.paper = ZHtml2Pdf.Paper.A4;
+    options.title = "Report";
+    options.withTextColor(0, 0, 0, 1);
+    var features = new ZHtml2Pdf.PdfFeatures();
+    features.objectStreams = ZHtml2Pdf.ObjectStreams.GENERATE;
+    byte[] pdf = converter.convert(html,
+        List.of(new ZHtml2Pdf.Stylesheet("print.css", "body { font-family: sans-serif; }")),
+        List.of(new ZHtml2Pdf.Resource("assets/logo.png", "image/png", logoPng)),
+        options, features, null);
     Files.write(Path.of("report.pdf"), pdf);
 }
 ```
@@ -21,4 +30,18 @@ try (var converter = new ZHtml2Pdf(
 `cancel()` can interrupt a render from another thread; recreate after
 cancellation. `RenderException.status` exposes the C status.
 JNA accepts an absolute library path or resolves its platform-specific name.
+`PdfOptions`, `PdfFeatures`, and `RenderPolicy` expose every non-ABI option;
+unset values retain defaults supplied by the native initializers.
+`Stylesheet` is an immutable name/content snapshot. CSS bytes and UTF-8 names
+are kept alive for the duration of the native call; embedded NULs are rejected
+in C strings. `Resource` similarly carries immutable binary bytes and a MIME
+type. Snapshot names must be canonical relative URL paths.
+At most 256 resources/stylesheets, 96 MiB of resource data, and the native
+image/font budgets are accepted.
 See [migration and page-counter templates](../README.md).
+
+Run fake-backend and configured-native tests with:
+
+```sh
+mvn -q test
+```

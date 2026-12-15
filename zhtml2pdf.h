@@ -8,11 +8,14 @@
 extern "C" {
 #endif
 
+#ifdef ZHTML2PDF_ENABLE_WEBKIT
+/* Only available in libraries built with -Dwebkit=true. */
 void init_zhtml2pdf(void);
 void deinit_zhtml2pdf(void);
 
 /* Transitional WebKit comparison renderer. Native applications use zhtml2pdf_render(). */
 void zhtml2pdf(const char* input, const char* settings_ini, const char* css_override);
+#endif
 
 typedef enum {
     ZHTML2PDF_PAPER_AUTO = 0,
@@ -85,7 +88,8 @@ typedef struct {
     size_t max_image_pixels;
     size_t max_total_image_pixels;
     unsigned int max_image_dimension;
-    unsigned int allow_local_images; /* Retained for ABI; native worker always disables local images. */
+    /* Retained for ABI; native worker always disables local images. */
+    unsigned int allow_local_images;
     unsigned int allow_data_images;
 } zhtml2pdf_pdf_options;
 
@@ -152,7 +156,8 @@ typedef struct {
     size_t max_pages;
     unsigned int strict_css;
     unsigned int strict_fonts;
-    unsigned int require_sandbox; /* Must be 1; disabling isolation is rejected. */
+    /* Must be 1; disabling isolation is rejected. */
+    unsigned int require_sandbox;
     const char* worker_path;
 } zhtml2pdf_render_policy;
 
@@ -181,6 +186,46 @@ zhtml2pdf_status zhtml2pdf_render(
     const zhtml2pdf_render_policy* policy, 
     zhtml2pdf_render_result** output
 );
+/* Explicit in-memory local stylesheet snapshots. No caller filesystem or
+ * network access is granted to the worker. Names are relative URL paths.
+ * The strings and bytes are borrowed until the call returns. */
+typedef struct {
+    const char* name;
+    const unsigned char* css;
+    size_t css_size;
+} zhtml2pdf_local_stylesheet;
+/* Explicit in-memory binary resource snapshot. Names are canonical relative URL
+ * paths and media types use token/token MIME syntax. Bytes are binary-safe. */
+typedef struct {
+    const char* name;
+    const char* media_type;
+    const unsigned char* bytes;
+    size_t byte_size;
+} zhtml2pdf_resource;
+zhtml2pdf_status zhtml2pdf_render_with_stylesheets(
+    zhtml2pdf_render_task* task,
+    const unsigned char* html,
+    size_t html_size,
+    const zhtml2pdf_local_stylesheet* stylesheets,
+    size_t stylesheet_count,
+    const zhtml2pdf_pdf_options* options,
+    const zhtml2pdf_pdf_features* features,
+    const zhtml2pdf_render_policy* policy,
+    zhtml2pdf_render_result** output
+);
+zhtml2pdf_status zhtml2pdf_render_with_resources(
+    zhtml2pdf_render_task* task,
+    const unsigned char* html,
+    size_t html_size,
+    const zhtml2pdf_local_stylesheet* stylesheets,
+    size_t stylesheet_count,
+    const zhtml2pdf_resource* resources,
+    size_t resource_count,
+    const zhtml2pdf_pdf_options* options,
+    const zhtml2pdf_pdf_features* features,
+    const zhtml2pdf_render_policy* policy,
+    zhtml2pdf_render_result** output
+);
 const unsigned char* zhtml2pdf_result_pdf(const zhtml2pdf_render_result* result);
 size_t zhtml2pdf_result_pdf_size(const zhtml2pdf_render_result* result);
 const char* zhtml2pdf_result_message(const zhtml2pdf_render_result* result);
@@ -196,8 +241,11 @@ typedef struct {
     uint64_t timeouts;
     uint64_t rejected_busy;
 } zhtml2pdf_worker_metrics;
+
 /* Concurrent approximate snapshot; counters cover validated supervised calls. */
 zhtml2pdf_status zhtml2pdf_worker_stats(zhtml2pdf_worker_metrics* output, size_t size);
+
+#ifdef ZHTML2PDF_ENABLE_WEBKIT
 void zhtml2pdf_cancel(void);
 int zhtml2pdf_is_converting(void);
 void zhtml2pdf_set_timeout_ms(unsigned int timeout_ms);
@@ -210,6 +258,7 @@ int zhtml2pdf_base64_content_size(void);
 
 void init_loop_zhtml2pdf(void);
 void deinit_loop_zhtml2pdf(void);
+#endif
 
 #ifdef __cplusplus
 }

@@ -16,15 +16,17 @@
     h3 { margin: 0 0 2mm; font-size: 11px; color: #0f766e; }
     p { margin: 0 0 4mm; }
     .lead { font-size: 13px; color: #526a76; }
-    .callout { margin: 6mm 0; padding: 5mm; background: #eaf5f2; border-left: 3px solid #0f766e; }
+    .callout { margin: 5mm 0; padding: 5mm; color: white; background: linear-gradient(105deg, #153f43, #0f766e); border-radius: 2mm; }
+    .callout h3 { color: #d8f0eb; }
     .metrics { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4mm; margin: 6mm 0; }
-    .metric { padding: 4mm; border: 1px solid #d6e5e2; }
+    .metric { padding: 4mm; border: 1px solid #d6e5e2; border-top: 3px solid #0f766e; }
     .metric strong { font-size: 18px; color: #0f766e; }
     .metric p { margin: 1mm 0 0; font-size: 9px; color: #617681; }
     table { width: 100%; border-collapse: collapse; font-size: 10px; }
     th { padding: 3mm; background: #0f766e; color: white; text-align: left; }
     td { padding: 3mm; border-bottom: 1px solid #d6e5e2; }
     .note { margin-top: 6mm; color: #617681; font-size: 9px; }
+    .priority { display: flex; justify-content: space-between; margin-top: 4mm; padding: 3mm; background: #f4f9f8; }
   </style>
 </head>
 <body>
@@ -55,6 +57,7 @@
       <tr><td>Decyzja</td><td>Akceptacja planu dalszego rozwoju</td><td>22 grudnia</td></tr>
     </tbody>
   </table>
+  <div class="priority"><span><strong>Decyzja rekomendowana:</strong> zatwierdzić przekazanie 18 grudnia</span><span>POZIOM 1</span></div>
   <p class="note">Dane i nazwy wykorzystane w przykładzie są fikcyjne.</p>
   <footer class="footer-last-page">POUFNE · Materiał demonstracyjny · Northstar Project Office</footer>
 </body>

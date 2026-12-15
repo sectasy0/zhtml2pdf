@@ -6,6 +6,11 @@ module ZHtml2Pdf
         filename: 'document.pdf',
         disposition: 'inline',
         status: :ok,
+        stylesheets: {},
+        resources: {},
+        pdf_options: nil,
+        pdf_features: nil,
+        render_policy: nil,
         **render_options
       )
         render_options[:template] = template unless template.nil?
@@ -20,7 +25,14 @@ module ZHtml2Pdf
         converter.timeout_ms = settings.timeout_ms if settings.timeout_ms
 
         send_data(
-          converter.convert(html),
+          converter.convert(
+            html,
+            stylesheets: stylesheets,
+            resources: resources,
+            options: pdf_options,
+            features: pdf_features,
+            policy: render_policy
+          ),
           type: 'application/pdf',
           filename: filename,
           disposition: disposition,

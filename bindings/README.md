@@ -10,10 +10,14 @@ buffer.
   application values before calling `convert`.
 - `convert(html)` accepts one document and returns **raw PDF bytes**. Remove
   Base64 decoding and write the result in binary mode.
-- The old positional INI/settings/CSS arguments are removed. Put supported
-  document CSS in the HTML's `<style>` elements.
-- PDF options/features currently use native defaults; configure them through
-  the [C API](../docs/c-api.md#native-options-and-pdf-features) when needed.
+- The old positional INI/settings/CSS arguments are replaced by language-native
+  options, PDF features and render-policy objects. Each wrapper starts with the
+  C ABI's initialized defaults before applying selected overrides.
+- Stylesheets can be placed in the HTML or supplied as named in-memory
+  snapshots. Binary images and fonts can be supplied as named resource snapshots.
+  `<link>`, `@import`, `<img src>`, CSS `url(...)` and local `@font-face`
+  references resolve from these snapshots without granting the worker filesystem
+  access.
 - Explicitly close/dispose the converter. Python context managers, Java
   try-with-resources, .NET `using`, and Rust `Drop` also release resources.
 - Cancellation is per converter, not global. **Cancellation is sticky**:
@@ -34,9 +38,13 @@ See [build requirements](../README.md#requirements) and
 
 Configure the worker's absolute path using trusted application configuration,
 not document/user-controlled input. Library and worker paths are separate.
-Timeout setters accept **1..3,600,000 milliseconds**; other policy limits use
-native defaults, including mandatory isolation. The library admits at most four
-workers; an exhausted admission budget reports status 2 (`BUSY`).
+All wrappers expose PDF options, PDF features, local stylesheet snapshots,
+binary resource snapshots and every render-policy field; see each language's
+README for its idiomatic request type. Resources carry a canonical relative
+name, MIME type and binary byte buffer. Timeout setters accept
+**1..3,600,000 milliseconds**; omitted policy
+limits use native defaults, including mandatory isolation. The library admits
+at most four workers; an exhausted admission budget reports status 2 (`BUSY`).
 
 Each converter serializes renders. Python, Ruby, Go, Rust, Java and .NET allow
 another thread to cancel a running render; closing waits for the render to
@@ -75,6 +83,25 @@ sufficient page margins for them. All counter occurrences are populated. These s
 classes work **only inside `<header>` or `<footer>`**, not in body content.
 See the [rendering guide](../docs/rendering.md) for the supported HTML/CSS
 profile, embedded images, tables and pagination.
+
+## Resource bundle example
+
+The caller reads trusted assets and passes their bytes explicitly. The binding
+never opens a document URL in the worker:
+
+```text
+stylesheets:
+  assets/report.css
+
+resources:
+  assets/logo.png        image/png
+  assets/fonts/report.ttf font/ttf
+```
+
+CSS may then use `url(./logo.png)` or `url(./fonts/report.ttf)` while remaining
+inside the in-memory snapshot namespace. Missing, duplicate, traversal, invalid
+MIME and over-budget entries fail before or during rendering according to
+language-native error handling. Remote URLs are not fetched.
 
 ## Installation and examples
 

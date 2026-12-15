@@ -13,16 +13,6 @@ end
 source_dir = File.join(__dir__, 'native-source')
 abort 'Packaged zhtml2pdf Zig sources are missing' unless File.file?(File.join(source_dir, 'build.zig'))
 
-webkit_package = ENV['ZHTML2PDF_WEBKIT_PACKAGE']
-unless webkit_package
-  webkit_package = if system('pkg-config', '--exists', 'webkit2gtk-4.1', out: File::NULL, err: File::NULL)
-                    'webkit2gtk-4.1'
-                  elsif system('pkg-config', '--exists', 'webkit2gtk-4.0', out: File::NULL, err: File::NULL)
-                    'webkit2gtk-4.0'
-                  end
-end
-abort 'Install pkg-config and WebKitGTK development files before installing zhtml2pdf' unless webkit_package
-
 Dir.mktmpdir('zhtml2pdf-build') do |build_dir|
   prefix = File.join(build_dir, 'install')
   command = [
@@ -30,7 +20,7 @@ Dir.mktmpdir('zhtml2pdf-build') do |build_dir|
     'build',
     '-Doptimize=ReleaseSafe',
     '-Dcpu=baseline',
-    "-Dwebkit-package=#{webkit_package}",
+    '-Dwebkit=false',
     '--prefix',
     prefix
   ]

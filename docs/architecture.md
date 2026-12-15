@@ -9,7 +9,8 @@ zhtml2pdf separates document layout, PDF finalization and process supervision.
 libxml2, shapes text with Pango, and paints PDF pages with Cairo. GdkPixbuf and
 librsvg provide image decoding; QPDF finalizes the generated document.
 
-The public C API has two rendering routes:
+The default public C API exposes supervised rendering. A comparison build
+(`-Dwebkit=true`) additionally exposes the legacy route:
 
 ```text
 Supervised HTML byte span
@@ -30,8 +31,15 @@ test builds, are not exported to C, and cannot be used by production callers.
 
 | Module | Responsibility |
 | --- | --- |
-| [main.zig](../src/main.zig) | Two public C rendering exports and ABI guards. Owns WebKit's shared result/lock/cancellation state; exposes independent native task/result handles. Direct native regression helpers are test-only. |
-| [loom.zig](../src/loom.zig) | HTML parsing, the supported CSS cascade, document layout, text shaping, tables, images, pagination and repeated page furniture. Paints pages and records policy diagnostics. |
+| [main.zig](../src/main.zig) | Native C exports and ABI guards. WebKit's legacy exports and shared result/lock/cancellation state are compiled only in comparison builds; native task/result handles remain independent. Direct native regression helpers are test-only. |
+| [loom/loom.zig](../src/loom/loom.zig) | Render orchestration, stylesheet collection and cascade order, document layout, text shaping, pagination and painting. Owns per-render state and policy diagnostics. |
+| [loom/style.zig](../src/loom/style.zig) | Internal computed style, page, geometry and decoration value types, including inheritance and length resolution. |
+| [loom/css.zig](../src/loom/css.zig) | CSS declaration iteration, validation and application, including page settings and supported value parsers. |
+| [loom/css_syntax.zig](../src/loom/css_syntax.zig) | Shared bounded CSS delimiter scanning, splitting and comment removal; independent of the renderer and native libraries. |
+| [loom/local_stylesheets.zig](../src/loom/local_stylesheets.zig) | Resolves local stylesheet snapshot names and relative imports without accessing the filesystem. |
+| [loom/media.zig](../src/loom/media.zig) | Print media-type and page-geometry query matching and unsupported-query detection. |
+| [loom/selectors.zig](../src/loom/selectors.zig) | Selector validation, specificity and DOM matching, including pseudo-elements. Does not own the DOM or apply declarations. |
+| [loom/dom.zig](../src/loom/dom.zig) | Shared libxml node, attribute and memory helpers used by Loom and the selector engine. |
 | [stencil.zig](../src/stencil.zig) | Default render options, page/typography/image settings, PDF feature structs and validation. Keeps optional PDF features separate to preserve the existing options ABI. |
 | [images.zig](../src/images.zig) | Image-source resolution, embedded data decoding, confined local paths, image budgets, raster decoding and SVG handles. Owns loaded image resources. |
 | [metadata.zig](../src/metadata.zig) | QPDF finalization: sets `Producer` to `zhtml2pdf`, handles date removal, PDF versions, compression, object streams, linearization and AES-256/R6. |
@@ -44,7 +52,7 @@ test builds, are not exported to C, and cannot be used by production callers.
 | [base64.zig](../src/base64.zig) | Base64 sizing and encoding for the shared-result API. |
 | [test_runner.zig](../src/test_runner.zig) | Shared Zig test output and per-test allocator/I/O lifecycle. Reports passes, skips, failures, logged errors and leaks; not part of the rendering API. |
 | [native.h](../src/native.h) | System declarations translated for the native worker, Prism, Sentinel and sandbox probe, without WebKit headers. |
-| [c.h](../src/c.h) | System declarations for the current combined shared library, including the temporary comparison backend. |
+| [c.h](../src/c.h) | System declarations for opt-in WebKit comparison builds and integration tests. Default builds use native.h instead. |
 | [webkit.zig](../src/webkit.zig) | Transitional WebKitGTK comparison renderer and its GTK/GLib lifecycle. Not the recommended application renderer; planned for removal. |
 
 The source of the public interface is [zhtml2pdf.h](../zhtml2pdf.h).
@@ -68,11 +76,79 @@ The native engine does not initialize GTK or execute JavaScript.
 Font fallback and shaping depend on the installed native libraries and fonts.
 See [the supported profile](rendering.md) rather than assuming browser behavior.
 
+### Loom's internal boundaries
+
+The render operation owns the document; Loom orchestrates the pipeline and owns
+the arena, images, font configuration and Cairo/Pango resources. The CSS module
+parses and applies declarations to the shared style model; Loom controls cascade
+ordering and diagnostics. The selector module only inspects libxml nodes and
+returns match results and specificity. Shared DOM helpers release libxml-owned attributes.
+CSS and style strings can reference stylesheet or arena memory and must not
+outlive the render operation. These modules are internal Zig implementation
+details, not new public C or binding APIs.
+
+An initial stylesheet pass collects page geometry independent of viewport media
+conditions; page size declarations within viewport-dependent
+queries cannot change that geometry. Explicit paper options still take priority.
+CSS scanning shares quote, escape and nesting handling across stylesheet rules,
+selector lists, declarations, gradients and background layers. It bounds nesting
+to 128 levels. Invalid scanned syntax fails explicitly, while unsupported CSS
+features continue to follow the rendering policy's diagnostics.
+
+Layout, fragmentation and painting still share Loom's renderer state; the
+split does not claim that those stages are independent or change their order.
+The current stacking pass is limited to single-page contexts and selected
+positioned descendants, plus buffered multi-page replay for positive and
+zero-level positioned stacking items in eligible documents. Negative-level
+root items and negative descendants of replayed stacking items or transparent
+normal-flow owners are replayed behind in-flow content. Backgrounds and
+borders on decorated normal-flow owners replay with their page fragments,
+including negative stacking owners and root backgrounds. Transformed stacking
+items are replayed across pages, including when taller than a printable page;
+eligible positioned opacity/isolation contexts can span pages and are
+composited per page. Root-element opacity is composited as one group for
+single-page documents; paginated root-opacity documents remain unsupported.
+Eligible fixed `z-index` items are replayed at the same viewport position on
+each buffered page and clipped at page edges, even when taller than a page.
+Fixed opacity/isolation contexts without an explicit `z-index` join the root
+stacking order at the auto level.
+Fixed descendants of direct transformed blocks use that block as their
+containing block in single-page documents; buffered multi-page cases remain
+unsupported.
+Fixed page-counter furniture, including z-indexed fixed stacking items, is
+refreshed for each buffered page.
+`page-break-before` and `page-break-after` are honored on positive and negative
+stacking items in normal flow. `page-break-inside: avoid` keeps positive and
+negative normal-flow stacking items together when they fit on a page. Text
+layouts in positive and negative normal-flow items are fragmented across
+buffered pages with their widow/orphan constraints. Oversized avoid items
+remain unsupported.
+Break controls on absolutely positioned and fixed boxes are ignored.
+Tall absolute-positioned text boxes are replayed and clipped across buffered
+pages. Normal-flow break controls inside replayed stacking boxes are scheduled
+before replay.
+Fixed page furniture without `z-index` repeats on buffered
+pages when it fits in the page margins. Z-indexed fixed boxes replay at the
+same viewport position on every buffered page, clipped at page edges, when
+root stacking is enabled. This includes nested fixed descendants whose
+intervening ancestors do not create stacking contexts.
+Other supported cases include transformed and opacity/isolation boxes,
+grid/flex items, single-line isolated inline items, and simple multi-line
+relative inline text with explicit `z-index` and start/left alignment; inline
+opacity/isolation is allowed when the fragments have no nested inline stacking.
+Unsupported item-stacking cases are rejected rather than silently painted in
+DOM order. General positioned-element fragmentation and nested or isolated
+fragmented inline stacking contexts remain unsupported.
+The supervised worker and its resource and isolation boundaries remain intact.
+
 ## Worker lifecycle and IPC
 
 Maestro creates a private `0700` directory for each admitted job. Its request
-contains HTML, options, PDF features and policy as JSON. This is an **internal
-protocol**, not a stable public integration API.
+contains HTML, explicit local stylesheet snapshots, binary resource snapshots,
+options, PDF features and policy as JSON. Resource bytes are Base64-encoded only
+for this private IPC representation and decoded in the worker. Snapshots are
+supplied by the caller and do not grant the worker access to caller files.
+This is an **internal protocol**, not a stable public integration API.
 
 The worker starts with a minimal environment and no inherited non-stdio file
 descriptors. It removes `request.json` before document processing, since PDF
@@ -99,9 +175,10 @@ renderer by default. The `zhtml2pdf` target builds only the standalone native re
 The [Zig sandbox probe](../tests/security_probe.zig) imports Sentinel directly
 and verifies descriptor closure and denied filesystem/network/process operations.
 
-The combined library still links WebKitGTK because the transitional comparison
-C exports remain present. This does **not** mean native calls initialize or use
-WebKit. Removing that dependency is a future migration, not a completed change.
+The default library and worker do not link WebKitGTK or JavaScriptCore.
+`-Dwebkit=true` restores transitional comparison C exports and their dependency.
+Integration tests use a separate comparison-enabled module, leaving the installed
+library native-only. Removing the comparison backend entirely is a later step.
 
 The single [Dockerfile](../Dockerfile) shares its pinned native runtime base and
 Zig toolchain across targets. `test` is the default target with WebKit comparison

@@ -10,17 +10,282 @@ consistent between development and deployment.
 
 | Area | Supported behavior |
 | --- | --- |
-| HTML | Headings, paragraphs, mixed inline/block text, line breaks, figures/captions, lists, nested lists, ordered `start`/`value`, preformatted/code content, subscript/superscript |
-| Typography | Pango shaping, family/size/weight/style, line height, letter spacing, text alignment, preserved whitespace, `pre-wrap`, underline/strikethrough, Unicode uppercase |
+| HTML | Headings, paragraphs, mixed inline/block text, line breaks, figures/captions, lists, nested lists, ordered `start`/`value`, preformatted/code content, small text, subscript/superscript, libxml2-supported named and numeric character references |
+| Typography | Pango shaping, font-family fallback lists, size/weight/style, line height, letter spacing, alignment including justification, preserved whitespace, `pre-wrap`, underline/strikethrough, Unicode uppercase, embedded `@font-face` assets |
 | Direction | HTML `dir`, CSS `direction`, RTL/LTR paragraphs and `text-align: start/end`; font fallback and missing-glyph diagnostics |
-| Selectors | Element/class/id, compound selectors, descendant/child combinators, presence/equality attributes, `first-child`, `last-child`, `nth-child(an+b)`, specificity, inline styles and `!important` |
-| Print CSS | Exact `@media print`/`all` blocks, `@page` size/margins, explicit page breaks |
-| Boxes | Margins, padding, borders, box sizing, widths/heights and minimum sizes, maximum width, simple horizontal flex layouts and equal-column grids |
-| Decorations | Named/hex/RGB/RGBA colors, alpha, simple linear gradients with evenly spaced stops, uniform corner radii and clipping |
-| Tables | Wrapping cells, captions, collapsed borders, RTL column order, `colspan`/`rowspan`, vertical alignment, repeated leading `thead` rows and pagination of connected rowspan groups |
-| Images | PNG/JPEG, data-image URIs, SVG through librsvg, dimensions/aspect ratio and `object-fit` |
+| Selectors | Element/class/id, compound selectors, descendant/child/sibling combinators, presence/equality attributes, child/type positional selectors, `:not()`, specificity, inline styles and `!important`; `::before`/`::after` text, `attr()` and decimal `counter()` |
+| Print CSS | Media-type lists, `not`/`only` modifiers and page width/height/orientation conditions, `@page` size/margins, explicit page breaks, `break-inside: avoid`, `page-break-inside: avoid`, `widows` and `orphans` |
+| Boxes | Margins, padding, borders, box sizing, widths/heights and minimum sizes, maximum width, shrink-to-fit inline blocks, floats/clear, relative offsets, absolutely positioned descendants of positioned containers, flex rows/columns/wrapping and bounded explicit grid placement |
+| Decorations | Named/hex/RGB/RGBA colors, alpha, single-page block opacity and isolation contexts, simple linear gradients with evenly spaced stops, uniform corner radii and clipping, 2D transforms and flat 3D rotations/translations/scaling without perspective, positioned-child `z-index` ordering |
+| Tables | Wrapping cells, captions, collapsed/separate borders, `border-spacing`, percentage column preferences, RTL column order, `colspan`/`rowspan`, vertical alignment, repeated leading `thead` rows and pagination of connected rowspan groups |
+| Images | PNG/JPEG, data-image URIs, SVG through librsvg, dimensions/aspect ratio, `object-fit`, sized/repeated/layered CSS background images |
 | Pages | A4/A5/Letter/Legal/custom sizes, orientation, text/table pagination |
 | Furniture | Direct-body fixed headers/footers with `top`/`bottom` and optional `left`, repeated on each page or limited to the first/last page; logos can be included |
+| Navigation | Active external and internal links, hierarchical PDF bookmarks from `h1`-`h6`, and generated tables of contents |
+
+In the native profile, `<small>` renders at 83% of its inherited font size;
+an explicit CSS `font-size` takes precedence.
+`list-style-position: inside` puts list markers in the text flow; outside
+markers retain the existing hanging layout.
+
+Separate-border tables default to 2px border spacing, and cells default to 1px
+padding. Use `border-spacing: 0` and `td, th { padding: 0; }` for a reset.
+Percentage cell widths are preferences rather than minimum content widths;
+overcommitted percentages must not force an otherwise fitting table off-page.
+
+Background images use the same image policy and resource budgets as `<img>`.
+Use `background-image`, `background-position`, `background-size` and
+`background-repeat` for independent layers; the first image is painted on top.
+Supported repeat modes are `repeat`, `repeat-x`, `repeat-y` and `no-repeat`.
+Sizes accept lengths, percentages, `auto`, `contain` and `cover`.
+Layers are clipped to the box; excessive tile counts fail within the resource
+budget. The existing single-image `background: url(...) ... no-repeat` shorthand
+remains supported. Absolute legends do not consume normal-flow height.
+
+### Links, bookmarks and tables of contents
+
+Links with `http:`, `https:`, `mailto:` and `tel:` destinations become active PDF
+URI annotations. Fragment links such as `href="#details"` target elements with a
+matching `id`. Unsafe or unsupported URI schemes are not fetched or emitted as
+PDF actions.
+
+Every `h1` through `h6` in a static, untransformed heading context with rendered
+text becomes a hierarchical PDF bookmark. Bookmark nesting follows heading
+levels. Headings inside positioned, transformed, opacity or isolation contexts
+remain visible but do not receive Cairo destination tags, avoiding invalid PDF
+tag nesting. Headings retain an existing `id` or receive an internal destination
+name. Text from links and bookmarks remains ordinary selectable PDF text.
+
+To generate a table of contents, place an empty element with
+`class="table-of-contents"` or `data-toc` before the document's headings:
+
+```html
+<div class="table-of-contents"></div>
+
+<h1 id="overview">Overview</h1>
+<h2>Results</h2>
+```
+
+The placeholder's existing children are replaced with an ordered list. Entries
+are links to the headings and include the final page number. Headings without
+an `id` receive a collision-free `zhtml2pdf-toc-*` identifier. Generated nodes
+use `toc-list`, `toc-entry`, `toc-level-N` and `toc-page-number` classes so
+stylesheets can control numbering, indentation and separators.
+Add `data-toc-exclude` to headings that should remain in the PDF outline but not
+appear in the generated table of contents, such as a cover title or card labels.
+
+Table-of-contents pagination is resolved iteratively. If the page numbers or
+the number of pages do not stabilize within the renderer's bounded passes, the
+render fails explicitly instead of producing an inconsistent table.
+
+### Layout and stylesheet compatibility
+
+Floated sibling elements exclude text on their left or right, including
+individual lines that return to full width below a float. `clear: left`,
+`right` and `both` start following blocks below the matching floats.
+
+Flex supports row/column direction and reversal, wrapping and wrap reversal,
+grow/shrink/basis, `order`, main-axis distribution, cross-axis alignment and
+row/column gaps. The browser default is content-sized items (`flex: 0 1 auto`),
+not equal-width columns. Set `flex: 1; min-width: 0` explicitly for equal shares.
+
+Grid supports up to 32 total columns with lengths, percentages, weighted
+`fr`, `auto`, numeric `repeat()` and length- or percentage-minimum `minmax()` tracks.
+Column tracks also support `min-content` and `max-content`, including items
+spanning matching intrinsic tracks and fixed-size tracks. Mixed intrinsic types
+and intrinsic and flexible tracks in one span are not yet supported.
+`minmax(auto, <flex>)` is also supported.
+Flexible columns, and flexible rows in a definite-height grid, honor their minima and
+leave unused space when their `fr` factors sum to less than one.
+In definite-height grids, `align-content` distributes row tracks and stretches
+`auto` rows, including implicit rows.
+`justify-content` distributes column tracks and stretches `auto` columns for
+`normal` or `stretch`.
+Zero-factor tracks and automatic minimum contributions of non-spanning
+fractional-grid items are supported.
+Fixed-maximum `minmax()` tracks grow from their minimum up to the maximum
+when space is available.
+Positive and negative `grid-column`/`grid-row` line numbers, their `-start` and
+`-end` longhands, numeric `grid-area` shorthand, and numeric or named `span` place items
+across tracks; negative lines count from the end of the explicit grid. Placement
+requiring lines before the explicit grid is rejected.
+Implicit columns and rows support `grid-auto-columns` and `grid-auto-rows`
+track lists that repeat across implicit tracks, using the same supported track
+sizes as explicit tracks.
+Explicit rows, row/column auto-flow, dense placement
+and item alignment are supported, with at most 4096 implicit rows.
+Named rectangular areas in `grid-template-areas` (up to 32 names), their implicit
+start/end lines and explicit named lines (up to 256 names per axis) are supported
+with simple ASCII identifiers. Subgrid, intrinsic row tracks and intrinsic
+`minmax()`/`fit-content()` sizing are not supported.
+
+Flat 3D transforms support `rotateX`, `rotateY`, `rotateZ`, `rotate3d`,
+`translateZ`, `translate3d`, `scaleZ`, `scale3d` and affine `matrix3d`,
+including compositions with supported 2D transforms and a length-valued 3D
+transform origin. Perspective matrices and preserved 3D scenes remain unsupported.
+Single-page stacking contexts order relatively positioned `z-index` descendants
+through intervening static, untransformed blocks alongside positioned siblings.
+Single-page block borders are painted before their positioned descendants,
+including descendants with a negative `z-index`.
+Within supported single-page contexts, transformed boxes create a stacking
+context and a containing block for absolute descendants. Positioned
+`z-index: auto` blocks can promote supported descendants to an accessible
+ancestor context.
+Supported single-page block `opacity` contexts composite their descendants as
+a group and isolate their stacking order. `isolation: isolate` creates an
+isolated stacking context without changing opacity. Neither establishes an
+absolute-position containing block. Root-element opacity is composited as a
+single group on single-page documents; documents that need pagination or
+fragmentation controls are rejected. Unsupported nested arrangements are also
+rejected. In eligible multi-page documents, positive
+and zero-level positioned stacking items are replayed on each page so they can
+paint above earlier in-flow content. Transformed and opacity/isolation stacking
+items are replayed across page recordings, including transformed boxes taller
+than a printable page, which are clipped at page edges. Eligible positioned
+opacity/isolation contexts can span pages and are composited per page.
+Page-number and page-count furniture is refreshed for each page alongside
+buffered stacking, including in z-indexed fixed boxes. `page-break-before` and
+`page-break-after` are honored on
+positive and negative stacking items in normal flow; `page-break-inside: avoid`
+on oversized items remains unsupported. Page-break controls on absolutely
+positioned and fixed boxes are ignored, as required for out-of-flow boxes.
+In buffered documents, tall absolute-positioned text boxes are replayed and
+clipped across page recordings. Normal-flow break controls inside replayed
+stacking boxes are scheduled before replay. `page-break-inside: avoid` keeps
+positive and negative normal-flow
+stacking items together when they fit on a page. Text layouts in positive and
+negative normal-flow stacking items are fragmented across buffered pages with
+their `widows` and `orphans` constraints. Eligible multi-page documents replay
+root-level negative items behind in-flow content;
+negative items nested in replayed stacking items and transparent normal-flow
+owners are replayed on later pages as well. Backgrounds and border edges on
+decorated normal-flow owners replay with their page fragments, including
+negative stacking owners; root-level negative items also replay over the root
+background.
+Positioned relative inline elements with explicit `z-index` can fragment simple
+text across lines when text alignment is `start` or `left`. This path requires
+zero margin, padding and border and does not support nested inline stacking,
+or transforms. Opacity and isolation are supported for these fragments when
+there are no nested inline stacking contexts. Single-line inline opacity and
+isolation contexts remain supported.
+static grid and flex items with `z-index` are ordered in an accessible
+single-page stacking context, including items whose `order` changes their
+layout. Static grid/flex item stacking also replays across buffered pages when
+the item and its stacking owner fit within one printable page. Equal-`z-index`
+layers follow DOM order, matching the tested WebKitGTK print backend. Relatively and
+absolutely positioned descendants with `z-index` remain inside their item's
+context; absolute positioning still uses the appropriate containing block.
+Supported transformed and relatively positioned `z-index: auto` descendants
+can contain positioned layers inside the item context.
+Absolute descendants with `z-index: auto` can promote supported positioned
+descendants into an accessible positioned context or grid/flex item context.
+Transformed absolute boxes remain isolated. Unsupported nested arrangements
+are rejected.
+For documents with an untransformed static body, direct body children with
+`position: fixed` and an explicitly declared `z-index` participate in the root
+stacking order. This opt-in includes `z-index: auto`. Fixed elements with
+`opacity` or `isolation` also join the root order at the auto level when no
+`z-index` is declared, since they establish their own stacking contexts.
+Direct fixed page furniture without `z-index`, `opacity` or `isolation` retains
+its existing behavior unless a nested fixed element activates root stacking.
+Fixed descendants beneath unpositioned block ancestors also join the root
+stacking order and remain viewport-relative. A fixed element directly inside a
+transformed block is positioned relative to that block in single-page
+documents; this transformed-containing-block case is not supported in buffered
+multi-page documents. Indirect transformed ancestors, fixed ancestors,
+opacity/isolation ancestors and positioned ancestors with a `z-index` remain
+unsupported. In eligible buffered multi-page documents, fixed
+`z-index` boxes replay at the same viewport position on every page and are
+clipped at page edges, including when taller than the printable page. Page
+counters in z-indexed fixed boxes are refreshed for each buffered page.
+Intervening inline ancestors are rejected. Width stretching is supported when
+the fixed element declares `z-index` or creates an opacity/isolation context;
+over-constrained RTL offsets are rejected.
+Fixed page furniture without a `z-index` is repeated on buffered pages when it
+fits in the page margins; overlap with content or paper edges remains invalid.
+This does not implement complete CSS stacking or general positioned-element
+fragmentation; unsupported cross-page arrangements are rejected.
+
+Stylesheet links and imports can use `data:text/css` URLs or explicitly
+supplied local stylesheet snapshots via the supervised C API. Embedded
+`@font-face` uses data-font URLs, a private document Fontconfig configuration
+and memory-backed font files. `zhtml2pdf_render_with_resources()` additionally
+supplies named binary image and font snapshots. HTML `<img src>`, CSS
+background `url(...)`, and `@font-face` local URLs resolve those snapshots
+against the document or importing stylesheet name; bytes are never copied from
+the caller into a worker-visible caller path.
+
+Network stylesheet and font URLs are ignored and reported in CSS diagnostics
+(or rejected in strict mode); the legacy renderer logs a warning. Missing local
+resources and filesystem stylesheet/font references without a supplied snapshot
+fail explicitly; they do not widen the worker sandbox. `allow_local_images`
+remains forced to zero in the production worker even when a resource bundle is
+present.
+
+Embedded and snapshot fonts are limited to 16 MiB per font, 64 MiB total and
+32 faces per document. Snapshot image bytes obey the configured per-image,
+pixel and aggregate limits. Resource names must be canonical unique relative
+URL paths, media types use `token/token` MIME syntax, at most 256 resources are
+accepted, and total binary snapshot input is capped at 96 MiB. Font loading
+never changes the process-global Fontconfig configuration.
+Media queries apply to `@media`, `<style media>`, `<link media>` and `@import`.
+The supported features are `width`, `height`, `aspect-ratio`, their
+`min-`/`max-` forms, `orientation`, `color`, `monochrome`, `color-index`,
+`resolution`, `grid` (the PDF output is a non-grid device), and `hover` and
+`any-hover` (the print profile has no hover capability), combined with nested `and`, `or`, and
+`not` conditions. Numeric features also support range comparisons and typed
+`calc()`, `min()`, `max()` and `clamp()` arithmetic with supported absolute and font-relative units. Dimensions refer to the output page box
+after page sizing independent of viewport features and explicit options. Page
+sizes declared inside viewport-dependent queries do not affect the page. Other media features
+and query syntax are reported through CSS diagnostics (or rejected in strict mode).
+The PDF output profile reports eight color bits per component, zero monochrome
+and palette bits, and a 300 dpi print resolution.
+Keep linked image URLs embedded as well. Generated content supports quoted
+strings, `attr()`, decimal `counter()`, `counter-reset` and `counter-increment`;
+it does not implement arbitrary browser-generated content or `counters()`.
+
+CSS delimiter scanning respects quoted text, escapes, comments and nested
+blocks/functions. Malformed strings or mismatched delimiters encountered by
+the scanner fail explicitly; nesting is limited to 128 levels. This is not a
+complete CSS Syntax tokenizer: the supported selector and value subsets above
+still apply, and CSS escapes are not universally decoded.
+
+### Legacy wkhtmltopdf print profile
+
+For templates migrated from patched-Qt wkhtmltopdf 0.12.6, opt in explicitly:
+
+```html
+<style>
+  @page {
+    size: A4;
+    margin: 10mm;
+    -loom-print-profile: wkhtmltopdf;
+  }
+</style>
+```
+
+This remains native Loom rendering; it does not invoke or require wkhtmltopdf.
+The profile reproduces Qt's 96-dpi paper/margin rounding, initial 1.25x print
+viewport and overflow-dependent shrinking (limited to 2x), integer CSS font
+sizes, normal line metrics, word measurements, table-column rounding and
+parent/child margin collapse. It also uses Qt's 5/6 default `<small>` size and
+primary-font line metrics when a fallback font supplies a glyph. Negative
+image margins contribute their actual ink overflow to the shrink calculation.
+CSS points are still points before the final print transform; no document-specific
+scale or row-height multiplier is applied.
+
+The default is `-loom-print-profile: native`, retaining the unscaled native
+profile. The property also works through Ruby/Rails because it is part of the
+input stylesheet; no binding option or ABI change is required. Install the same
+fonts as the original deployment: the Linux image includes URW Base35 for
+Arial/Times aliases and Droid Sans Fallback for legacy CJK fallback.
+
+This is a compatibility profile for the supported document subset, not a
+complete Qt/WebKit implementation. Compare the entire PDF, including wrapping,
+checkbox images and footers, with the original output. Identical geometry does
+not imply byte-identical PDFs or identical font rasterization.
+
+### Page counters and furniture
 
 Inside HTML `<header>` and `<footer>` elements, use `page-number` for the
 current page number (starting at 1) and `page-count` for the total number of
@@ -66,6 +331,8 @@ SVG styles must be self-contained; the surrounding HTML stylesheet is not
 injected into SVG shapes. Vectors remain vectors where possible; filters may
 rasterize. Other raster formats depend on installed GdkPixbuf loaders, while
 the regression suite explicitly covers PNG/JPEG/SVG.
+Base64 data-image payloads may contain percent-encoded characters, as produced
+by Rails' Wicked PDF asset helper.
 
 Missing, corrupt, disallowed and oversized images fail rather than disappearing.
 In the native C API, use embedded images only; local sources are disabled.
@@ -74,11 +341,74 @@ but is not an application-facing native rendering route.
 
 ## Limits of the profile
 
-General positioning, transforms, flex wrapping, arbitrary grid placement,
-background images, external stylesheets/web fonts, arbitrary media queries,
-browser scripting and complete HTML5/SVG integration are not implemented.
-Libxml2 recovery is not HTML5 parsing. Gradients do not implement arbitrary stop
-positions; corner radii are uniform and mixed-side borders remain straight.
+Loom is a print-focused renderer, not a complete CSS engine or browser.
+The following are unsupported or only partially supported:
+
+- **Stacking and fragmentation:** arbitrary nested stacking contexts and
+  general fragmentation of positioned elements. Multiline inline stacking
+  supports only simple relative text with explicit `z-index`, start/left
+  alignment, and no margin, padding, border, transform, or nested inline
+  stacking contexts. Root-element opacity is limited to single-page documents;
+  root opacity that requires pagination or fragmentation controls is rejected.
+  Fixed descendants inside transformed blocks are supported only for direct
+  children in single-page documents. Buffered multi-page transformed fixed
+  descendants, indirect transformed ancestors, fixed or opacity/isolation
+  ancestors, positioned `z-index` ancestors, and intervening inline ancestors
+  remain unsupported. `page-break-inside: avoid` cannot keep an oversized
+  stacking item on one page.
+- **3D transforms:** perspective, perspective matrices, and preserved 3D scenes.
+  Only the documented flat 3D transforms are supported.
+- **Grid sizing and placement:** `subgrid`, intrinsic row tracks, intrinsic
+  `minmax()`/`fit-content()` sizing, unsupported mixtures of intrinsic and
+  flexible tracks, and placement that needs grid lines before the explicit
+  grid. See the grid profile above for supported track sizes and limits.
+- **Media queries:** arbitrary media features. The supported print queries are
+  media types/modifiers and page width, height, and orientation conditions.
+- **External resources:** network stylesheets and fonts are not fetched. Use
+  inline/data CSS or explicitly supplied local stylesheet snapshots; filesystem
+  font references fail explicitly.
+- **Intentional scope and document features:** JavaScript is not executed and
+  is not part of the project scope; rendering uses static HTML. Full HTML5
+  parsing and complete SVG/CSS integration are also not implemented. Libxml2
+  recovery is not an HTML5 parser.
+- **Other partial CSS behavior:** floats, flex, and grid do not cover every
+  browser formatting-context or intrinsic-sizing interaction. Gradients do not
+  support arbitrary stop positions; corner radii are uniform; mixed-side
+  borders remain straight.
+
+Outside eligible buffered stacking replay, transformed blocks must fit on one
+page. Break avoidance cannot keep an oversized block on a single page;
+constraints must yield when they cannot fit. This list describes known profile
+limits, not an exhaustive CSS specification validator: unsupported declarations
+are reported only when detected, and `strict_css=1` rejects the first detected
+omission.
+
+### Bounded implementation subsets
+
+These are possible, independently testable increments—not currently supported
+features or a commitment to implement the full CSS specifications:
+
+- **Grid:** `fit-content()` sizing for explicit tracks, with its supported
+  argument forms and interactions with existing track types documented and
+  tested. `subgrid`, intrinsic row sizing, and unbounded combinations would
+  remain separate work.
+- **Media queries:** a finite, named set of additional print media features,
+  each with defined viewport inputs and matching/non-matching tests. This
+  would extend the current print-query profile, not add arbitrary browser
+  media behavior.
+- **Stacking:** one precisely defined nested fixed/transform containing-block
+  case, tested in both single-page and buffered multi-page output. General
+  nested stacking contexts and arbitrary positioned-element fragmentation
+  would remain unsupported.
+
+Each increment should list its exact accepted syntax and combinations, reject
+unsupported combinations explicitly, and add rendering regressions before the
+profile documentation is updated.
+
+Matching paper size and font names alone does not establish pixel parity with
+a wkhtmltopdf PDF. Use the opt-in legacy print profile where appropriate.
+Migration comparisons need equivalent rendered HTML, assets and print settings;
+WebKitGTK previews are not a substitute for the original Qt reference.
 
 The renderer does not certify PDF/A or PDF/UA, produce tagged PDFs, implement
 signatures, bookmarks or every interactive PDF feature.
@@ -156,8 +486,8 @@ All `zhtml2pdf_orientation` values:
 
 | Field | Default | Meaning and accepted values |
 | --- | --- | --- |
-| `font_family` | `NULL` | Inherited base font; `NULL` selects `serif`. A supplied family must not be empty/whitespace-only. The first comma-separated family is selected; installed-font fallback is handled by Pango. |
-| `font_size_pt` | `12` | Inherited base font size in points; must be `>= 0.1` and fit native layout coordinates. |
+| `font_family` | `NULL` | Inherited base font; `NULL` selects `serif`. A supplied family must not be empty/whitespace-only. Comma-separated fallback families are passed to Pango in order. |
+| `font_size_pt` | `10` | Inherited base font size in points; must be `>= 0.1` and fit native layout coordinates. |
 | `line_height` | `0` | `0` uses automatic font spacing. A positive value is a multiplier of the font size, e.g. `1.4`; negative values are invalid. The resulting height must fit native layout coordinates. |
 | `text_color` | `{0, 0, 0, 1}` | Inherited text RGBA: red, green, blue, alpha, each in `[0,1]`. |
 | `page_background` | `{1, 1, 1, 0}` | Independent full-page RGBA fill, including margins; alpha `0` means no fill. Each component must be in `[0,1]`. |
@@ -321,53 +651,57 @@ zhtml2pdf_pdf_options report_options(void)
 }
 
 int main(int argc, char** argv) {
-    if (argc != 2) {
-      fprintf(stderr, "Usage: %s /absolute/path/zhtml2pdf\n", argv[0]);
-      return 1;
-    }
-    zhtml2pdf_pdf_options options = report_options();
-    zhtml2pdf_pdf_features features;
-    zhtml2pdf_pdf_features_init(&features, sizeof(features));
-    features.object_streams = ZHTML2PDF_OBJECT_STREAMS_GENERATE;
+  if (argc != 2) {
+    fprintf(stderr, "Usage: %s /absolute/path/zhtml2pdf\n", argv[0]);
+    return 1;
+  }
 
-    zhtml2pdf_render_policy policy;
-    if (zhtml2pdf_render_policy_init(&policy, sizeof(policy)) != ZHTML2PDF_OK) {
-      fprintf(stderr, "Incompatible render policy ABI\n");
-      return 1;
-    }
-    policy.worker_path = argv[1];
-    policy.timeout_ms = 5000;
-    policy.max_memory_bytes = 512 * 1024 * 1024;
-    policy.max_output_bytes = 4 * 1024 * 1024;
-    policy.max_nodes = 2000;
-    policy.max_depth = 32;
-    policy.max_pages = 10;
-    policy.strict_css = 1;
-    policy.strict_fonts = 1;
+  zhtml2pdf_pdf_options options = report_options();
+  zhtml2pdf_pdf_features features;
+  zhtml2pdf_pdf_features_init(&features, sizeof(features));
+  features.object_streams = ZHTML2PDF_OBJECT_STREAMS_GENERATE;
 
-    const unsigned char html[] =
-      "<html><head><title>Source title</title></head><body>"
-      "<h1>Quarterly report</h1><p>Custom layout and typography.</p>"
-      "<table><tr><th>Item</th><th>Total</th></tr>"
-      "<tr><td>Consulting</td><td class='amount'>1200.00</td></tr>"
-      "</table></body></html>";
-    zhtml2pdf_render_result* result = NULL;
-    zhtml2pdf_status status = zhtml2pdf_render(NULL, html, sizeof(html) - 1, &options, &features, &policy, &result);
-    if (status != ZHTML2PDF_OK || result == NULL) {
-      const char* message = zhtml2pdf_result_message(result);
-      fprintf(stderr, "Render status %d: %s\n", (int)status, message != NULL ? message : "No diagnostic result");
-      zhtml2pdf_result_free(result);
-      return 1;
-    }
-    const unsigned char* pdf = zhtml2pdf_result_pdf(result);
-    size_t size = zhtml2pdf_result_pdf_size(result);
-    int ok = pdf != NULL && size > 0 && fwrite(pdf, 1, size, stdout) == size && fflush(stdout) == 0;
+  zhtml2pdf_render_policy policy;
+  if (zhtml2pdf_render_policy_init(&policy, sizeof(policy)) != ZHTML2PDF_OK) {
+    fprintf(stderr, "Incompatible render policy ABI\n");
+    return 1;
+  }
+
+  policy.worker_path = argv[1];
+  policy.timeout_ms = 5000;
+  policy.max_memory_bytes = 512 * 1024 * 1024;
+  policy.max_output_bytes = 4 * 1024 * 1024;
+  policy.max_nodes = 2000;
+  policy.max_depth = 32;
+  policy.max_pages = 10;
+  policy.strict_css = 1;
+  policy.strict_fonts = 1;
+
+  const unsigned char html[] =
+    "<html><head><title>Source title</title></head><body>"
+    "<h1>Quarterly report</h1><p>Custom layout and typography.</p>"
+    "<table><tr><th>Item</th><th>Total</th></tr>"
+    "<tr><td>Consulting</td><td class='amount'>1200.00</td></tr>"
+    "</table></body></html>";
+  zhtml2pdf_render_result* result = NULL;
+  zhtml2pdf_status status = zhtml2pdf_render(NULL, html, sizeof(html) - 1, &options, &features, &policy, &result);
+  if (status != ZHTML2PDF_OK || result == NULL) {
+    const char* message = zhtml2pdf_result_message(result);
+    fprintf(stderr, "Render status %d: %s\n", (int)status, message != NULL ? message : "No diagnostic result");
     zhtml2pdf_result_free(result);
-    if (!ok) {
-      fprintf(stderr, "Cannot write PDF\n");
-      return 1;
-    }
-    return 0;
+    return 1;
+  }
+
+  const unsigned char* pdf = zhtml2pdf_result_pdf(result);
+  size_t size = zhtml2pdf_result_pdf_size(result);
+  int ok = pdf != NULL && size > 0 && fwrite(pdf, 1, size, stdout) == size && fflush(stdout) == 0;
+  zhtml2pdf_result_free(result);
+  if (!ok) {
+    fprintf(stderr, "Cannot write PDF\n");
+    return 1;
+  }
+
+  return 0;
 }
 ```
 

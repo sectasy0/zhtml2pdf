@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>One document. Many layout systems.</title>
+  <style>
+    @page { size: A4; margin: 14mm 15mm 15mm; }
+    * { box-sizing: border-box; }
+    body { margin: 0; color: #183149; font: 8.7pt Arial, sans-serif; line-height: 1.38; }
+    h1, h2, h3, p { margin-top: 0; }
+    h1 { margin-bottom: 7pt; font-size: 26pt; line-height: 1.03; letter-spacing: -.5pt; }
+    h2 { margin: 0 0 7pt; font-size: 13pt; color: #13354a; }
+    h3 { margin: 0 0 4pt; font-size: 9.5pt; }
+    p { margin-bottom: 5pt; }
+    header { display: flex; justify-content: space-between; align-items: flex-start; padding: 0 0 10pt; border-bottom: 1px solid #cbdde2; }
+    .brand { color: #087f8c; font-weight: 700; letter-spacing: 1.2pt; }
+    .meta { color: #667d89; font-size: 7pt; text-align: right; }
+    .hero { display: grid; grid-template-columns: 1.35fr .65fr; gap: 18pt; margin: 15pt 0 12pt; padding: 21pt; border-radius: 10pt; color: #fff; background: linear-gradient(105deg, #102f45, #087f8c); }
+    .eyebrow { margin-bottom: 7pt; color: #9ce2dc; font-size: 7pt; font-weight: 700; letter-spacing: 1.25pt; text-transform: uppercase; }
+    .hero p { max-width: 360pt; margin: 0; color: #dcefee; font-size: 9pt; }
+    .hero-index { align-self: end; padding: 10pt 12pt; border: 1px solid rgba(255,255,255,.35); border-radius: 7pt; }
+    .hero-index strong { display: block; font-size: 22pt; }
+    .hero-index span { color: #c7e9e6; font-size: 7pt; letter-spacing: .7pt; text-transform: uppercase; }
+    .metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8pt; margin-bottom: 13pt; }
+    .metric { min-height: 54pt; padding: 9pt 10pt; border: 1px solid #d7e5e9; border-top: 3pt solid #087f8c; border-radius: 5pt; background: #f6fafb; }
+    .metric strong { display: block; margin-bottom: 2pt; color: #087f8c; font-size: 16pt; line-height: 1; }
+    .metric span { color: #627986; font-size: 7pt; }
+    .layout-band { display: grid; grid-template-columns: 1.25fr .75fr; gap: 13pt; margin-bottom: 14pt; }
+    .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8pt; }
+    .card { padding: 9pt; border: 1px solid #d7e5e9; border-radius: 6pt; background: #fff; }
+    .card .number { color: #e48b35; font-size: 7pt; font-weight: 700; letter-spacing: 1pt; }
+    .card h3 { margin-top: 5pt; }
+    .risk-panel { padding: 11pt; border-radius: 7pt; background: #102f45; color: #e8f3f3; }
+    .risk-panel h2 { color: #fff; }
+    .risk { margin-top: 7pt; padding-top: 7pt; border-top: 1px solid #416073; }
+    .risk strong { color: #9ce2dc; }
+    .story { margin: 0 0 13pt; padding-bottom: 13pt; border-bottom: 1px solid #d7e5e9; min-height: 87pt; }
+    .callout { float: left; width: 138pt; margin: 0 13pt 5pt 0; padding: 11pt; border-left: 4pt solid #e48b35; border-radius: 3pt; background: #fff6e9; }
+    .callout strong { color: #9a5a14; }
+    .story p { color: #536b78; }
+    .analysis { display: grid; grid-template-columns: 1fr 1fr; gap: 13pt; margin-top: 12pt; }
+    .analysis-panel { padding: 11pt; border: 1px solid #d7e5e9; border-radius: 7pt; }
+    .bar-row { display: grid; grid-template-columns: 74pt 1fr 25pt; gap: 7pt; align-items: center; margin: 6pt 0; font-size: 7.5pt; }
+    .bar { height: 7pt; border-radius: 4pt; background: #e8f0f3; }
+    .bar span { display: block; height: 7pt; border-radius: 4pt; background: #087f8c; }
+    .decision { display: grid; grid-template-columns: 26pt 1fr; gap: 8pt; margin: 7pt 0; }
+    .decision b { color: #e48b35; font-size: 13pt; }
+    .page-two { page-break-before: always; padding-top: 4pt; }
+    .outlook { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10pt; margin: 15pt 0; }
+    .outlook-card { padding: 11pt; border: 1px solid #d7e5e9; border-radius: 7pt; background: #f7fafb; }
+    .outlook-card strong { display: block; margin-bottom: 3pt; color: #087f8c; font-size: 15pt; }
+    .management-grid { display: grid; grid-template-columns: 1.1fr .9fr; gap: 13pt; margin-top: 16pt; }
+    .management-panel { padding: 12pt; border-radius: 7pt; border: 1px solid #d7e5e9; }
+    .management-panel h3 { padding-bottom: 5pt; border-bottom: 1px solid #d7e5e9; }
+    table { width: 100%; margin-top: 8pt; border-collapse: collapse; }
+    th { padding: 6pt 7pt; background: #17324d; color: #fff; text-align: left; font-size: 7pt; text-transform: uppercase; letter-spacing: .4pt; }
+    td { padding: 6pt 7pt; border-bottom: 1px solid #dce7eb; }
+    tbody tr:nth-child(even) { background: #f3f8f9; }
+    .status { color: #087f8c; font-weight: 700; }
+    .amount { text-align: right; white-space: nowrap; }
+    footer { margin-top: 11pt; padding-top: 7pt; border-top: 1px solid #cbdde2; color: #718591; font-size: 6.8pt; letter-spacing: .4pt; }
+  </style>
+</head>
+<body>
+  <header>
+    <span class="brand">NORTHSTAR / OPERATIONS INTELLIGENCE</span>
+    <span class="meta">LAYOUT FIELD REPORT<br>FY 2026 · EDITION 04</span>
+  </header>
+  <section class="hero">
+    <div>
+      <div class="eyebrow">Extended layout document · print profile 01</div>
+      <h1>One document.<br>Many layout systems.</h1>
+      <p>A production-style operating brief combining flex metrics, grid cards, float exclusion, analytical panels and a structured data ledger in one coherent print system.</p>
+    </div>
+    <div class="hero-index">
+      <strong>96.4%</strong>
+      <span>service level</span>
+    </div>
+  </section>
+  <section class="metrics">
+    <div class="metric"><strong>24%</strong><span>processing time reduced</span></div>
+    <div class="metric"><strong>18</strong><span>active workstreams</span></div>
+    <div class="metric"><strong>1.7×</strong><span>review throughput</span></div>
+    <div class="metric"><strong>$144k</strong><span>controlled run-rate</span></div>
+  </section>
+  <section class="layout-band">
+    <div>
+      <h2>Delivery priorities</h2>
+      <div class="cards">
+        <article class="card"><span class="number">01 / PLAN</span><h3>Clear hierarchy</h3><p>Typography, labels and spacing establish a dependable reading order for long operational reports.</p></article>
+        <article class="card"><span class="number">02 / BUILD</span><h3>Balanced columns</h3><p>Grid and flex layouts preserve alignment across varied editorial and quantitative content.</p></article>
+        <article class="card"><span class="number">03 / REVIEW</span><h3>Print-ready data</h3><p>Tables retain headers, currency alignment and enough contrast for distribution.</p></article>
+      </div>
+    </div>
+    <aside class="risk-panel">
+      <h2>Portfolio signals</h2>
+      <div class="risk"><strong>On schedule</strong><p>All critical milestones remain inside the approved delivery window.</p></div>
+      <div class="risk"><strong>One review point</strong><p>Analytics validation is the only dependency currently requiring executive attention.</p></div>
+    </aside>
+  </section>
+  <section class="story">
+    <h2>Field note · layout in motion</h2>
+    <aside class="callout"><strong>Decision checkpoint</strong><p>Keep the regional operating model unchanged through the next release gate.</p></aside>
+    <p>Regional teams consolidated weekly status reporting into a shared operating view. The narrative wraps around the highlighted field note, then returns to the full line measure once the floated element ends. This creates a useful editorial pattern without sacrificing the legibility of a formal report.</p>
+    <p>The surrounding components demonstrate why layout primitives matter in real documents: the summary uses grid, KPI tiles use flexible tracks, the note uses float exclusion and the ledger below relies on table geometry. No browser scripting or manual screenshot composition is involved.</p>
+  </section>
+  <section class="analysis">
+    <div class="analysis-panel">
+      <h2>Capacity by region</h2>
+      <div class="bar-row"><span>North</span><div class="bar"><span style="width:94%"></span></div><strong>94%</strong></div>
+      <div class="bar-row"><span>Central</span><div class="bar"><span style="width:87%"></span></div><strong>87%</strong></div>
+      <div class="bar-row"><span>South</span><div class="bar"><span style="width:76%"></span></div><strong>76%</strong></div>
+      <div class="bar-row"><span>West</span><div class="bar"><span style="width:89%"></span></div><strong>89%</strong></div>
+    </div>
+    <div class="analysis-panel">
+      <h2>Review decisions</h2>
+      <div class="decision"><b>1</b><p><strong>Protect quality capacity.</strong> Reserve the validation slot for the top three migration templates.</p></div>
+      <div class="decision"><b>2</b><p><strong>Standardize reporting.</strong> Reuse the metric taxonomy across regional reviews.</p></div>
+    </div>
+  </section>
+  <section class="page-two">
+    <div class="eyebrow">Portfolio ledger · controlled view</div>
+    <h2>Quarterly service summary</h2>
+    <p>Owned workstreams, regional coverage and approved run-rate are presented as one auditable ledger. Currency, status and owner columns retain consistent alignment across the full measure.</p>
+    <table>
+      <thead><tr><th>Workstream</th><th>Owner</th><th>Coverage</th><th>Status</th><th class="amount">Budget</th></tr></thead>
+      <tbody>
+        <tr><td>Customer onboarding</td><td>Service design</td><td>North / Central</td><td class="status">On track</td><td class="amount">$42,600</td></tr>
+        <tr><td>Regional coverage</td><td>Operations</td><td>All regions</td><td class="status">On track</td><td class="amount">$31,250</td></tr>
+        <tr><td>Data quality</td><td>Analytics</td><td>Central / West</td><td class="status">Review</td><td class="amount">$18,900</td></tr>
+        <tr><td>Staff enablement</td><td>People team</td><td>All regions</td><td class="status">Complete</td><td class="amount">$12,480</td></tr>
+      </tbody>
+    </table>
+    <div class="outlook">
+      <div class="outlook-card"><strong>+8.2%</strong><span>forecast service capacity</span><p>Additional review coverage is funded from the existing enablement envelope.</p></div>
+      <div class="outlook-card"><strong>3</strong><span>dependencies to monitor</span><p>Analytics validation, regional staffing and one supplier handover remain active.</p></div>
+      <div class="outlook-card"><strong>18 days</strong><span>to the release gate</span><p>The current schedule retains a controlled five-day contingency window.</p></div>
+    </div>
+    <section class="management-grid">
+      <div class="management-panel">
+        <h3>Management recommendation</h3>
+        <p>Proceed with the release gate under the current scope. Keep analytics validation and supplier handover as explicit review points, with named owners confirmed at the next steering meeting.</p>
+      </div>
+      <div class="management-panel">
+        <h3>Next control points</h3>
+        <p><strong>12 Jan</strong> · regional capacity review</p>
+        <p><strong>19 Jan</strong> · quality sample approval</p>
+        <p><strong>26 Jan</strong> · release-gate decision</p>
+      </div>
+    </section>
+    <footer>LAYOUT PREVIEW · FLEX / GRID / FLOAT / ANALYTICAL PANELS / STRUCTURED TABLES · SYNTHETIC OPERATING DATA</footer>
+  </section>
+</body>
+</html>

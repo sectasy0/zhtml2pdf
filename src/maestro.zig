@@ -2,6 +2,8 @@ const std = @import("std");
 const c = @import("c");
 const stencil = @import("stencil.zig");
 const file_io = @import("file_io.zig");
+const local_stylesheets = @import("loom/local_stylesheets.zig");
+const base64 = @import("base64.zig");
 
 pub const Status = enum(c_int) {
     ok = 0,
@@ -66,10 +68,91 @@ pub const Result = struct {
 
 pub const Wire = struct {
     html: []const u8,
+    stylesheets: []const Stylesheet = &.{},
+    resources: []const WireResource = &.{},
     options: std.json.Value,
     features: std.json.Value,
     policy: std.json.Value,
 };
+
+pub const Stylesheet = struct {
+    name: []const u8,
+    css: []const u8,
+};
+
+pub const Resource = struct {
+    name: []const u8,
+    media_type: []const u8,
+    bytes: []const u8,
+};
+
+pub const WireResource = struct {
+    name: []const u8,
+    media_type: []const u8,
+    base64: []const u8,
+};
+
+fn validMimeToken(value: []const u8) bool {
+    if (value.len == 0) return false;
+    for (value) |byte| {
+        if (!(std.ascii.isAlphanumeric(byte) or std.mem.indexOfScalar(u8, "!#$%&'*+-.^_`|~", byte) != null))
+            return false;
+    }
+    return true;
+}
+
+pub fn validMediaType(media_type: []const u8) bool {
+    if (media_type.len == 0 or media_type.len > 1024 or std.mem.indexOfScalar(u8, media_type, 0) != null) return false;
+    const slash = std.mem.indexOfScalar(u8, media_type, '/') orelse return false;
+    return slash != 0 and slash + 1 < media_type.len and
+        std.mem.indexOfScalarPos(u8, media_type, slash + 1, '/') == null and
+        validMimeToken(media_type[0..slash]) and validMimeToken(media_type[slash + 1 ..]);
+}
+
+pub fn isImageMediaType(media_type: []const u8) bool {
+    return std.ascii.startsWithIgnoreCase(media_type, "image/");
+}
+
+pub fn isFontMediaType(media_type: []const u8) bool {
+    return std.ascii.startsWithIgnoreCase(media_type, "font/") or
+        std.ascii.startsWithIgnoreCase(media_type, "application/font-") or
+        std.ascii.eqlIgnoreCase(media_type, "application/vnd.ms-fontobject");
+}
+
+pub fn validateResources(allocator: std.mem.Allocator, resources: []const Resource, options: stencil.Options) !void {
+    if (resources.len > 256) return error.InvalidRendererOptions;
+    var image_bytes: usize = 0;
+    var font_bytes: usize = 0;
+    var font_count: usize = 0;
+    var total_bytes: usize = 0;
+    for (resources, 0..) |resource, index| {
+        if (resource.name.len == 0 or resource.name.len > 4096 or
+            !std.unicode.utf8ValidateSlice(resource.name) or
+            std.mem.indexOfScalar(u8, resource.name, 0) != null or
+            !validMediaType(resource.media_type))
+            return error.InvalidRendererOptions;
+        const canonical = (try local_stylesheets.resolve(allocator, "", resource.name)) orelse return error.InvalidRendererOptions;
+        defer allocator.free(canonical);
+        if (!std.mem.eql(u8, canonical, resource.name)) return error.InvalidRendererOptions;
+        for (resources[0..index]) |earlier| {
+            if (std.mem.eql(u8, earlier.name, resource.name)) return error.InvalidRendererOptions;
+        }
+        total_bytes = std.math.add(usize, total_bytes, resource.bytes.len) catch return error.ResourceLimit;
+        if (total_bytes > 96 * 1024 * 1024) return error.ResourceLimit;
+        if (isImageMediaType(resource.media_type)) {
+            if (resource.bytes.len == 0 or resource.bytes.len >= options.max_image_bytes)
+                return error.ResourceLimit;
+            image_bytes = std.math.add(usize, image_bytes, resource.bytes.len) catch return error.ResourceLimit;
+            if (image_bytes > options.max_total_image_bytes) return error.ResourceLimit;
+        } else if (isFontMediaType(resource.media_type)) {
+            if (resource.bytes.len == 0 or resource.bytes.len > 16 * 1024 * 1024)
+                return error.ResourceLimit;
+            font_bytes = std.math.add(usize, font_bytes, resource.bytes.len) catch return error.ResourceLimit;
+            font_count += 1;
+            if (font_bytes > 64 * 1024 * 1024 or font_count > 32) return error.ResourceLimit;
+        }
+    }
+}
 
 pub fn decode(comptime T: type, allocator: std.mem.Allocator, value: std.json.Value) !T {
     if (value != .object) return error.InvalidRendererOptions;
@@ -108,18 +191,10 @@ pub const Job = struct {
     }
 
     pub fn deinit(self: Job) void {
-        for ([_][]const u8{ "request.json", "input.html", "raw.pdf", "output.pdf", "report.json" }) |name| {
-            const filename = self.path(name) catch {
-                std.log.err("zhtml2pdf: unable to allocate cleanup path", .{});
-                continue;
-            };
-            defer self.allocator.free(filename);
-            file_io.deleteFileAbsolute(filename) catch |err| switch (err) {
-                error.FileNotFound => {},
-                else => std.log.err("zhtml2pdf: job cleanup failed: {s}", .{@errorName(err)}),
-            };
-        }
-        if (c.rmdir(self.directory.ptr) != 0) std.log.err("zhtml2pdf: unable to remove job directory", .{});
+        var threaded = std.Io.Threaded.init(std.mem.Allocator.failing, .{});
+        defer threaded.deinit();
+        std.Io.Dir.cwd().deleteTree(threaded.io(), self.directory) catch |err|
+            std.log.err("zhtml2pdf: job cleanup failed: {s}", .{@errorName(err)});
         self.allocator.free(self.directory);
     }
 };
@@ -160,12 +235,27 @@ fn terminateWorker(pidfd: c_long) !void {
         return error.WorkerTerminationFailed;
 }
 
-pub fn render(html: []const u8, options: stencil.Options, features: stencil.PdfFeatures, policy: Policy, cancel: ?*const std.atomic.Value(bool)) !*Result {
+pub fn render(html: []const u8, stylesheets: []const Stylesheet, resources: []const Resource, options: stencil.Options, features: stencil.PdfFeatures, policy: Policy, cancel: ?*const std.atomic.Value(bool)) !*Result {
     const allocator = std.heap.page_allocator;
     try options.validate();
     try features.validate(options.pdf_version);
     try policy.validate();
     if (html.len == 0 or html.len >= options.max_input_bytes or !std.unicode.utf8ValidateSlice(html)) return error.InvalidRendererOptions;
+    if (stylesheets.len > 256) return error.InvalidRendererOptions;
+    var css_bytes: usize = 0;
+    for (stylesheets, 0..) |sheet, i| {
+        if (sheet.name.len == 0 or sheet.name.len > 4096 or sheet.css.len > 16 * 1024 * 1024 or
+            !std.unicode.utf8ValidateSlice(sheet.name) or !std.unicode.utf8ValidateSlice(sheet.css) or
+            std.mem.indexOfScalar(u8, sheet.name, 0) != null or std.mem.indexOfScalar(u8, sheet.css, 0) != null)
+            return error.InvalidRendererOptions;
+        css_bytes = std.math.add(usize, css_bytes, sheet.css.len) catch return error.InvalidRendererOptions;
+        if (css_bytes > 16 * 1024 * 1024) return error.InvalidRendererOptions;
+        const canonical = (try local_stylesheets.resolve(allocator, "", sheet.name)) orelse return error.InvalidRendererOptions;
+        defer allocator.free(canonical);
+        if (!std.mem.eql(u8, canonical, sheet.name)) return error.InvalidRendererOptions;
+        for (stylesheets[0..i]) |earlier| if (std.mem.eql(u8, earlier.name, sheet.name)) return error.InvalidRendererOptions;
+    }
+    try validateResources(allocator, resources, options);
     inline for (@typeInfo(stencil.Options).@"struct".field_names, @typeInfo(stencil.Options).@"struct".field_types) |name, Field| {
         if (Field == ?[*:0]const u8) {
             if (@field(options, name)) |text| {
@@ -202,8 +292,22 @@ pub fn render(html: []const u8, options: stencil.Options, features: stencil.PdfF
     defer job.deinit();
     const request_path = try job.path("request.json");
     defer allocator.free(request_path);
-    const request = try std.json.Stringify.valueAlloc(allocator, .{ .html = html, .options = options, .features = features, .policy = policy }, .{});
+    const wire_resources = try allocator.alloc(WireResource, resources.len);
+    defer allocator.free(wire_resources);
+    var encoded_resources: usize = 0;
+    defer for (wire_resources[0..encoded_resources]) |resource| allocator.free(resource.base64);
+    for (resources, 0..) |resource, index| {
+        const encoded = try allocator.alloc(u8, base64.encodedLen(resource.bytes.len));
+        wire_resources[index] = .{
+            .name = resource.name,
+            .media_type = resource.media_type,
+            .base64 = base64.encode(resource.bytes, encoded),
+        };
+        encoded_resources += 1;
+    }
+    const request = try std.json.Stringify.valueAlloc(allocator, .{ .html = html, .stylesheets = stylesheets, .resources = wire_resources, .options = options, .features = features, .policy = policy }, .{});
     defer allocator.free(request);
+    if (request.len > 192 * 1024 * 1024) return error.ResourceLimit;
     try file_io.writeFileAbsolute(request_path, request);
     var threaded = std.Io.Threaded.init(allocator, .{});
     defer threaded.deinit();

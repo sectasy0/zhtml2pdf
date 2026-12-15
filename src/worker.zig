@@ -2,7 +2,7 @@ const std = @import("std");
 const c = @import("c");
 const maestro = @import("maestro.zig");
 const stencil = @import("stencil.zig");
-const loom = @import("loom.zig");
+const loom = @import("loom/loom.zig");
 const metadata = @import("metadata.zig");
 const file_io = @import("file_io.zig");
 const sentinel = @import("sentinel.zig");
@@ -37,8 +37,8 @@ pub fn main(init: std.process.Init) !void {
     const report = run(allocator, directory, true) catch |err| maestro.Report{
         .status = switch (err) {
             error.SandboxUnavailable => .sandbox_unavailable,
-            error.ResourceLimit, error.StreamTooLong, error.OutOfMemory => .resource_limit,
-            error.UnsupportedCss, error.MissingGlyphs => .unsupported,
+            error.ResourceLimit, error.ImageTooLarge, error.StreamTooLong, error.OutOfMemory => .resource_limit,
+            error.UnsupportedCss, error.InvalidCssSyntax, error.MissingGlyphs => .unsupported,
             error.InvalidRendererOptions => .invalid_request,
             else => .render_failed,
         },
@@ -52,7 +52,7 @@ pub fn run(allocator: std.mem.Allocator, directory: [:0]const u8, enforce_isolat
     if (enforce_isolation and sentinel.zhtml2pdf_worker_close_inherited_fds() != 0) return error.SandboxUnavailable;
     if (enforce_isolation and sentinel.zhtml2pdf_worker_limits(8 * 1024 * 1024 * 1024, 256 * 1024 * 1024, 3600) != 0) return error.ResourceLimit;
     const request_path = try std.fmt.allocPrintSentinel(allocator, "{s}/request.json", .{directory}, 0);
-    const bytes = try file_io.readFileAlloc(allocator, request_path, 96 * 1024 * 1024);
+    const bytes = try file_io.readFileAlloc(allocator, request_path, 192 * 1024 * 1024);
     try file_io.deleteFileAbsolute(request_path);
     const parsed = try std.json.parseFromSlice(maestro.Wire, allocator, bytes, .{ .allocate = .alloc_always });
     const request = parsed.value;
@@ -63,6 +63,16 @@ pub fn run(allocator: std.mem.Allocator, directory: [:0]const u8, enforce_isolat
     try features.validate(options.pdf_version);
     try policy.validate();
     if (request.html.len == 0 or request.html.len >= options.max_input_bytes) return error.InvalidRendererOptions;
+    if (request.resources.len > 256) return error.InvalidRendererOptions;
+    const resources = try allocator.alloc(maestro.Resource, request.resources.len);
+    for (request.resources, 0..) |resource, index| {
+        if (resource.base64.len > 128 * 1024 * 1024) return error.InvalidRendererOptions;
+        const decoded_size = std.base64.standard.Decoder.calcSizeForSlice(resource.base64) catch return error.InvalidRendererOptions;
+        const decoded = try allocator.alloc(u8, decoded_size);
+        std.base64.standard.Decoder.decode(decoded, resource.base64) catch return error.InvalidRendererOptions;
+        resources[index] = .{ .name = resource.name, .media_type = resource.media_type, .bytes = decoded };
+    }
+    try maestro.validateResources(allocator, resources, options);
     if (enforce_isolation and sentinel.zhtml2pdf_worker_limits(policy.max_memory_bytes, policy.max_output_bytes, (policy.timeout_ms + 999) / 1000 + 1) != 0)
         return error.ResourceLimit;
     if (enforce_isolation and (c.geteuid() == 0 or sentinel.zhtml2pdf_worker_isolate(directory.ptr) != 0))
@@ -74,7 +84,7 @@ pub fn run(allocator: std.mem.Allocator, directory: [:0]const u8, enforce_isolat
     const uri = c.g_filename_to_uri(input_path.ptr, null, null) orelse return error.InvalidFileUri;
     defer c.g_free(uri);
     const raw_path = try std.fmt.allocPrintSentinel(allocator, "{s}/raw.pdf", .{directory}, 0);
-    const diagnostics = try loom.renderFileToPdfWithPolicy(uri, options, raw_path, policy);
+    const diagnostics = try loom.renderFileToPdfWithPolicy(uri, options, raw_path, policy, request.stylesheets, resources);
     const raw = try file_io.readFileAlloc(allocator, raw_path, policy.max_output_bytes + 1);
     var write_options = options.pdfWriteOptions();
     write_options.features = features;

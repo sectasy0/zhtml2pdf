@@ -11,6 +11,35 @@ var converter = new Converter(backend);
 var html = "<p>Żółć\0after NUL</p>";
 Check(converter.Convert(html).SequenceEqual(FakeBackend.Pdf), "unexpected binary PDF output");
 Check(backend.Html.SequenceEqual(Encoding.UTF8.GetBytes(html)), "HTML byte span differs");
+var options = new PdfOptions
+{
+    Paper = Paper.A5,
+    FontSizePt = 15,
+    TextColor = [.1, .2, .3, .4],
+    MaxImageDimension = 1024
+};
+var features = new PdfFeatures { Encryption = Encryption.Aes256, OwnerPassword = "owner" };
+var policy = new RenderPolicy { StrictCss = true, MaxNodes = 1234 };
+var stylesheet = new Stylesheet("print.css", "body{}"u8.ToArray());
+converter.Convert(html, [stylesheet], options, features, policy);
+Check(backend.Request!.Options == options && backend.Request.Features == features, "render options were not forwarded");
+Check(backend.Request.Policy == policy && backend.Request.Stylesheets[0] == stylesheet, "render policy/stylesheets were not forwarded");
+var resource = new Resource("assets/logo.png", "image/png", [0, 1, 255]);
+converter.Convert(html, [stylesheet], [resource], options, features, policy);
+Check(backend.Request!.Resources[0] == resource &&
+      backend.Request.Resources[0].Data.Span.SequenceEqual([0, 1, 255]u8), "resources were not forwarded");
+foreach (var makeInvalid in new Action[]
+{
+    () => new Resource("../escape.png", "image/png", [1]),
+    () => new Resource("asset.png", "image", [1]),
+    () => new Resource("bad\0name", "image/png", [1]),
+    () => new RenderRequest([1], resources: [resource, resource]),
+    () => new RenderRequest([1], resources: [new Resource("empty.png", "image/png", [])])
+})
+{
+    try { makeInvalid(); throw new Exception("invalid resource accepted"); }
+    catch (ArgumentException) { }
+}
 converter.SetTimeout(250);
 Check(backend.Timeout == 250, "timeout was not forwarded");
 foreach (var timeout in new uint[] { 0, 3600001 })
@@ -51,6 +80,7 @@ sealed class FakeBackend : IBackend
 {
     public static readonly byte[] Pdf = [37, 80, 68, 70, 45, 0, 255];
     public byte[] Html { get; private set; } = [];
+    public RenderRequest? Request { get; private set; }
     public int CloseCalls { get; private set; }
     public uint Timeout { get; private set; }
     public bool Blocking { get; init; }
@@ -68,6 +98,11 @@ sealed class FakeBackend : IBackend
             throw new RenderException(4, "cancelled");
         }
         return Pdf.ToArray();
+    }
+    public byte[] Render(RenderRequest request)
+    {
+        Request = request;
+        return Render(request.Html);
     }
     public void Close() => CloseCalls++;
     public void Cancel() => cancelled.Set();

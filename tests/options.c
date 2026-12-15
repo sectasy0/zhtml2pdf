@@ -63,6 +63,35 @@ int zhtml2pdf_test_production_from_c(void) {
         memcmp(zhtml2pdf_result_pdf(result), "%PDF-", 5) == 0 &&
         zhtml2pdf_result_message(result) != NULL;
     zhtml2pdf_result_free(result);
+    if (!ok) return 0;
+
+    const unsigned char linked_html[] = "<link rel=\"stylesheet\" href=\"report.css\"><p>CStylesheetABI</p>";
+    const unsigned char css[] = "p { color: red }";
+    const zhtml2pdf_local_stylesheet sheet = { "report.css", css, sizeof(css) - 1 };
+    result = NULL;
+    status = zhtml2pdf_render_with_stylesheets(
+        NULL, linked_html, sizeof(linked_html) - 1, &sheet, 1, NULL, NULL, &policy, &result);
+    ok = status == ZHTML2PDF_OK && result &&
+        zhtml2pdf_result_pdf_size(result) > 5 &&
+        memcmp(zhtml2pdf_result_pdf(result), "%PDF-", 5) == 0;
+    zhtml2pdf_result_free(result);
+    if (!ok) return 0;
+
+    const unsigned char resource_html[] = "<img src=\"tiny.svg\">";
+    const unsigned char svg[] =
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"4\" height=\"4\">"
+        "<rect width=\"4\" height=\"4\" fill=\"red\"/></svg>";
+    const zhtml2pdf_resource resource = {
+        "tiny.svg", "image/svg+xml", svg, sizeof(svg) - 1
+    };
+    result = NULL;
+    status = zhtml2pdf_render_with_resources(
+        NULL, resource_html, sizeof(resource_html) - 1, NULL, 0,
+        &resource, 1, NULL, NULL, &policy, &result);
+    ok = status == ZHTML2PDF_OK && result &&
+        zhtml2pdf_result_pdf_size(result) > 5 &&
+        memcmp(zhtml2pdf_result_pdf(result), "%PDF-", 5) == 0;
+    zhtml2pdf_result_free(result);
     return ok;
 }
 

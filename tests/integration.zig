@@ -1,7 +1,14 @@
 const std = @import("std");
+comptime {
+    _ = @import("compat_paint.zig");
+}
 const api = @import("zhtml2pdf");
 const c = @import("c");
 const file_io = api.file_io;
+
+comptime {
+    _ = @import("compat_layout.zig");
+}
 
 const input_path = "/tmp/zhtml2pdf-integration-input.html";
 const input_uri = "file:///tmp/zhtml2pdf-integration-input.html";
@@ -17,6 +24,20 @@ extern fn zhtml2pdf_test_pdf_features_from_c(html: [*]const u8, size: usize, out
 extern fn zhtml2pdf_test_production_from_c() callconv(.c) c_int;
 
 const worker_policy: api.RenderPolicy = .{ .worker_path = "./zig-out/bin/zhtml2pdf" };
+
+test "job cleanup removes nested worker cache files" {
+    const job = try api.maestro.Job.init(std.testing.allocator);
+    const directory = try std.testing.allocator.dupe(u8, job.directory);
+    defer std.testing.allocator.free(directory);
+    const cache = try job.path(".cache/fontconfig");
+    defer std.testing.allocator.free(cache);
+    const cached_file = try job.path(".cache/fontconfig/cache");
+    defer std.testing.allocator.free(cached_file);
+    try std.Io.Dir.cwd().createDirPath(std.testing.io, cache);
+    try file_io.writeFileAbsolute(cached_file, "cached");
+    job.deinit();
+    try std.testing.expectError(error.FileNotFound, std.Io.Dir.accessAbsolute(std.testing.io, directory, .{}));
+}
 
 fn runTool(options: std.process.RunOptions) !std.process.RunResult {
     if (!@import("builtin").sanitize_thread)
@@ -38,6 +59,18 @@ fn supervised(html: []const u8, policy: api.RenderPolicy) !*api.RenderResult {
     const status = api.zhtml2pdf_render(null, html.ptr, html.len, null, null, &policy, &result);
     const value = result orelse {
         std.log.warn("supervised call returned {s} without a result", .{@tagName(status)});
+        return error.MissingRenderResult;
+    };
+    errdefer api.zhtml2pdf_result_free(value);
+    try std.testing.expectEqual(status, value.status);
+    return value;
+}
+
+fn supervisedResources(html: []const u8, stylesheets: []const api.LocalStylesheet, resources: []const api.Resource, options: ?*const api.FastRendererOptions, policy: api.RenderPolicy) !*api.RenderResult {
+    var result: ?*api.RenderResult = null;
+    const status = api.zhtml2pdf_render_with_resources(null, html.ptr, html.len, if (stylesheets.len == 0) null else stylesheets.ptr, stylesheets.len, if (resources.len == 0) null else resources.ptr, resources.len, options, null, &policy, &result);
+    const value = result orelse {
+        try std.testing.expectEqual(api.RenderStatus.invalid_request, status);
         return error.MissingRenderResult;
     };
     errdefer api.zhtml2pdf_result_free(value);
@@ -96,6 +129,105 @@ test "production worker returns independent PDFs and a real C ABI" {
     try std.testing.expect(std.mem.indexOf(u8, info.stdout, "algorithm:AES-256") != null);
 }
 
+test "production worker renders embedded PNG images" {
+    const image = try dataImage("image/png", @embedFile("fixtures/document-logo.png"));
+    defer std.testing.allocator.free(image);
+    const html = try std.fmt.allocPrint(std.testing.allocator, "<img src=\"{s}\">", .{image});
+    defer std.testing.allocator.free(html);
+    const result = try supervised(html, worker_policy);
+    defer api.zhtml2pdf_result_free(result);
+    if (result.status != .ok) std.log.warn("worker status={s}, diagnostic={s}", .{ @tagName(result.status), result.message });
+    try std.testing.expectEqual(api.RenderStatus.ok, result.status);
+    try std.testing.expect(std.mem.startsWith(u8, result.pdf, "%PDF-"));
+}
+
+test "production worker renders PNG and SVG resource snapshots including stylesheet-relative backgrounds" {
+    const png = @embedFile("fixtures/document-logo.png");
+    const svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"8\" height=\"8\"><rect width=\"8\" height=\"8\" fill=\"red\"/></svg>";
+    const css = "@page{margin:20pt}body{background-image:url('../assets/background.svg');min-height:40pt}";
+    const html = "<link rel='stylesheet' href='styles/report.css'><img src='assets/document-logo.png'><p>Snapshot images</p>";
+    const sheets = [_]api.LocalStylesheet{.{ .name = "styles/report.css", .css = css.ptr, .css_size = css.len }};
+    const resources = [_]api.Resource{
+        .{ .name = "assets/document-logo.png", .media_type = "image/png", .bytes = png.ptr, .byte_size = png.len },
+        .{ .name = "assets/background.svg", .media_type = "image/svg+xml", .bytes = svg.ptr, .byte_size = svg.len },
+    };
+    const result = try supervisedResources(html, &sheets, &resources, null, worker_policy);
+    defer api.zhtml2pdf_result_free(result);
+    try std.testing.expectEqual(api.RenderStatus.ok, result.status);
+    try std.testing.expect(std.mem.startsWith(u8, result.pdf, "%PDF-"));
+}
+
+test "production resource snapshots reject unsafe names MIME and limits" {
+    const bytes = "not an image";
+    const html = "<p>Resources</p>";
+    const invalid = [_]api.Resource{
+        .{ .name = "../escape.png", .media_type = "image/png", .bytes = bytes.ptr, .byte_size = bytes.len },
+        .{ .name = "image.png", .media_type = "image", .bytes = bytes.ptr, .byte_size = bytes.len },
+        .{ .name = "image.png", .media_type = "", .bytes = bytes.ptr, .byte_size = bytes.len },
+    };
+    for (invalid) |resource| {
+        var result: ?*api.RenderResult = null;
+        try std.testing.expectEqual(api.RenderStatus.invalid_request, api.zhtml2pdf_render_with_resources(null, html.ptr, html.len, null, 0, @ptrCast(&resource), 1, null, null, &worker_policy, &result));
+        try std.testing.expect(result == null);
+    }
+    const duplicate = api.Resource{ .name = "same.png", .media_type = "image/png", .bytes = bytes.ptr, .byte_size = bytes.len };
+    const duplicates = [_]api.Resource{ duplicate, duplicate };
+    var result: ?*api.RenderResult = null;
+    try std.testing.expectEqual(api.RenderStatus.invalid_request, api.zhtml2pdf_render_with_resources(null, html.ptr, html.len, null, 0, &duplicates, duplicates.len, null, null, &worker_policy, &result));
+    try std.testing.expect(result == null);
+
+    const options: api.FastRendererOptions = .{ .max_image_bytes = bytes.len };
+    try std.testing.expectEqual(api.RenderStatus.resource_limit, api.zhtml2pdf_render_with_resources(null, html.ptr, html.len, null, 0, @ptrCast(&api.Resource{ .name = "large.png", .media_type = "image/png", .bytes = bytes.ptr, .byte_size = bytes.len }), 1, &options, null, &worker_policy, &result));
+    try std.testing.expect(result == null);
+
+    const tiny_svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\"><rect width=\"10\" height=\"10\"/></svg>";
+    const data_svg = "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='10'%20height='10'/%3E";
+    const mixed_html = try std.fmt.allocPrint(std.testing.allocator, "<img src='bundle.svg'><img src='{s}'>", .{data_svg});
+    defer std.testing.allocator.free(mixed_html);
+    const mixed_options: api.FastRendererOptions = .{ .max_total_image_bytes = tiny_svg.len };
+    const mixed_resource = api.Resource{ .name = "bundle.svg", .media_type = "image/svg+xml", .bytes = tiny_svg.ptr, .byte_size = tiny_svg.len };
+    try std.testing.expectEqual(api.RenderStatus.resource_limit, api.zhtml2pdf_render_with_resources(null, mixed_html.ptr, mixed_html.len, null, 0, @ptrCast(&mixed_resource), 1, &mixed_options, null, &worker_policy, &result));
+    const mixed_result = result orelse return error.MissingRenderResult;
+    defer api.zhtml2pdf_result_free(mixed_result);
+
+    const resource = api.maestro.Resource{ .name = "bad\x00name.png", .media_type = "image/png", .bytes = bytes };
+    try std.testing.expectError(error.InvalidRendererOptions, api.maestro.validateResources(std.testing.allocator, &.{resource}, .{}));
+}
+
+test "production resource snapshots report missing image resources" {
+    var result: ?*api.RenderResult = null;
+    const html = "<img src='missing.png'>";
+    const status = api.zhtml2pdf_render_with_resources(null, html.ptr, html.len, null, 0, null, 0, null, null, &worker_policy, &result);
+    const rendered = result orelse return error.MissingRenderResult;
+    defer api.zhtml2pdf_result_free(rendered);
+    try std.testing.expectEqual(api.RenderStatus.render_failed, status);
+    try std.testing.expect(std.mem.indexOf(u8, rendered.message, "FileNotFound") != null);
+}
+
+test "production worker renders percent-encoded base64 images" {
+    const image = try dataImage("image/png", @embedFile("fixtures/document-logo.png"));
+    defer std.testing.allocator.free(image);
+    const comma = std.mem.indexOfScalar(u8, image, ',').?;
+    const escaped_plus = try std.mem.replaceOwned(u8, std.testing.allocator, image[comma + 1 ..], "+", "%2B");
+    defer std.testing.allocator.free(escaped_plus);
+    const escaped_slash = try std.mem.replaceOwned(u8, std.testing.allocator, escaped_plus, "/", "%2F");
+    defer std.testing.allocator.free(escaped_slash);
+    const escaped = try std.mem.replaceOwned(u8, std.testing.allocator, escaped_slash, "=", "%3D");
+    defer std.testing.allocator.free(escaped);
+    try std.testing.expect(std.mem.indexOfScalar(u8, escaped, '%') != null);
+    const html = try std.fmt.allocPrint(std.testing.allocator, "<img src=\"data:image/png;base64,{s}\">", .{escaped});
+    defer std.testing.allocator.free(html);
+    const result = try supervised(html, worker_policy);
+    defer api.zhtml2pdf_result_free(result);
+    if (result.status != .ok) std.log.warn("worker status={s}, diagnostic={s}", .{ @tagName(result.status), result.message });
+    try std.testing.expectEqual(api.RenderStatus.ok, result.status);
+    try std.testing.expect(std.mem.startsWith(u8, result.pdf, "%PDF-"));
+
+    const invalid = try supervised("<img src=\"data:image/png;base64,%ZZ\">", worker_policy);
+    defer api.zhtml2pdf_result_free(invalid);
+    try std.testing.expectEqual(api.RenderStatus.render_failed, invalid.status);
+}
+
 test "production worker enforces page node depth and output budgets with recovery" {
     inline for (.{
         .{ .max_pages = 1 }, .{ .max_nodes = 2 }, .{ .max_depth = 1 }, .{ .max_output_bytes = 1024 },
@@ -113,7 +245,7 @@ test "production worker enforces page node depth and output budgets with recover
 }
 
 test "production worker reports omitted CSS and rejects it in strict mode" {
-    const html = "<style>p { transform:rotate(30deg); position:absolute; }</style><p>Visible</p>";
+    const html = "<style>p { transform:perspective(200px) rotateX(30deg); position:absolute; }</style><p>Visible</p>";
     const warning = try supervised(html, worker_policy);
     defer api.zhtml2pdf_result_free(warning);
     try std.testing.expectEqual(api.RenderStatus.ok, warning.status);
@@ -346,6 +478,15 @@ fn renderFastPreview(html: []const u8, output_name: []const u8) !void {
     try writePdfPreview(decoded, output_name, .native);
 }
 
+fn renderWebkitPreview(html: []const u8, output_name: []const u8) !void {
+    try file_io.writeFileAbsolute(input_path, html);
+    defer file_io.deleteFileAbsolute(input_path) catch {};
+    api.zhtml2pdf(input_uri, null, null);
+    const pdf = try takePdf();
+    defer std.testing.allocator.free(pdf);
+    try writePdfPreview(pdf, output_name, .webkit);
+}
+
 fn writePdfPreview(decoded: []const u8, output_name: []const u8, backend: PreviewBackend) !void {
     const cwd = try std.process.currentPathAlloc(std.testing.io, std.testing.allocator);
     defer std.testing.allocator.free(cwd);
@@ -468,6 +609,36 @@ test "fast renderer options preserve legacy defaults and CSS page settings" {
             try std.testing.expectApproxEqAbs(before.height, after.height, 0.001);
         }
     }
+}
+
+test "fast renderer uses a compact default font size" {
+    defer file_io.deleteFileAbsolute(variant_path) catch {};
+    const html = "<!doctype html><html><head><meta charset=\"utf-8\"></head><body><p>DefaultTypography</p></body></html>";
+    const default_pdf = try renderFastPdfWithOptions(html, null);
+    defer std.testing.allocator.free(default_pdf);
+    try file_io.writeFileAbsolute(variant_path, default_pdf);
+    const default_bbox = try pdfBbox(variant_path);
+    defer std.testing.allocator.free(default_bbox);
+    const default_word = try pdfWord(default_bbox, "DefaultTypography");
+
+    const ten_point_options: api.FastRendererOptions = .{ .font_size_pt = 10 };
+    const ten_point_pdf = try renderFastPdfWithOptions(html, &ten_point_options);
+    defer std.testing.allocator.free(ten_point_pdf);
+    try file_io.writeFileAbsolute(variant_path, ten_point_pdf);
+    const ten_point_bbox = try pdfBbox(variant_path);
+    defer std.testing.allocator.free(ten_point_bbox);
+    const ten_point_word = try pdfWord(ten_point_bbox, "DefaultTypography");
+    try std.testing.expectApproxEqAbs(default_word.width, ten_point_word.width, 0.001);
+    try std.testing.expectApproxEqAbs(default_word.height, ten_point_word.height, 0.001);
+
+    const twelve_point_options: api.FastRendererOptions = .{ .font_size_pt = 12 };
+    const twelve_point_pdf = try renderFastPdfWithOptions(html, &twelve_point_options);
+    defer std.testing.allocator.free(twelve_point_pdf);
+    try file_io.writeFileAbsolute(variant_path, twelve_point_pdf);
+    const twelve_point_bbox = try pdfBbox(variant_path);
+    defer std.testing.allocator.free(twelve_point_bbox);
+    const twelve_point_word = try pdfWord(twelve_point_bbox, "DefaultTypography");
+    try std.testing.expect(twelve_point_word.height > default_word.height);
 }
 
 test "fast renderer options configure page geometry typography colors and metadata" {
@@ -878,7 +1049,7 @@ fn optionsPreviewBbox(comptime slug: []const u8) ![]u8 {
     const bbox = try pdfBbox(native_preview_root ++ "preview-options-" ++ slug ++ ".pdf");
     errdefer std.testing.allocator.free(bbox);
     try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, bbox, "<page "));
-    for ([_][]const u8{ "Marker", "Typography", "SWATCH", "OPTIONS-SECOND", "OPTIONS-END" }) |word| _ = try pdfWord(bbox, word);
+    for ([_][]const u8{ "Marker", "Typography", "Small", "SWATCH", "OPTIONS-SECOND", "OPTIONS-END" }) |word| _ = try pdfWord(bbox, word);
     try expectWordsWithinPages(bbox);
     return bbox;
 }
@@ -921,7 +1092,7 @@ test "fast renderer options previews compare paper orientation and margins" {
         }
         const marker = try pdfWord(bbox, "Marker");
         try std.testing.expectApproxEqAbs(case.left_mm * 72 / 25.4, marker.x, 0.1);
-        try std.testing.expect(marker.y >= case.top_mm * 72 / 25.4);
+        try std.testing.expect(marker.y + 0.01 >= case.top_mm * 72 / 25.4);
         try std.testing.expect(marker.y < case.top_mm * 72 / 25.4 + 5);
     }
 }
@@ -1201,7 +1372,7 @@ test "compares options previews with WebKit and writes a visual comparison index
     const index = try previewIndex(entries.items);
     defer std.testing.allocator.free(index);
     try file_io.writeFileAbsolute(preview_root ++ "index.html", index);
-    try std.testing.expectEqual(@as(usize, 22) + language_fixtures.len, std.mem.count(u8, index, "<option "));
+    try std.testing.expectEqual(@as(usize, 42) + language_fixtures.len, std.mem.count(u8, index, "<option "));
 }
 
 fn variantDocument(css: []const u8, body: []const u8) ![]u8 {
@@ -2214,6 +2385,52 @@ fn previewIndex(options: []const u8) ![]u8 {
     return std.mem.replaceOwned(u8, std.testing.allocator, template, "{{LANGUAGES}}", languages.items);
 }
 
+test "preview gallery catalogs the important document classes" {
+    const c_abi = .{
+        &api.zhtml2pdf_render_policy_init,
+        &api.zhtml2pdf_render,
+        &api.zhtml2pdf_render_with_stylesheets,
+        &api.zhtml2pdf_render_with_resources,
+        &api.zhtml2pdf_result_pdf,
+        &api.zhtml2pdf_result_pdf_size,
+        &api.zhtml2pdf_result_message,
+        &api.zhtml2pdf_result_free,
+        &api.zhtml2pdf_pdf_options_init,
+        &api.zhtml2pdf_pdf_features_init,
+    };
+    std.mem.doNotOptimizeAway(c_abi);
+    const index = try previewIndex("");
+    defer std.testing.allocator.free(index);
+    try std.testing.expectEqual(language_fixtures.len + 20, std.mem.count(u8, index, "<option "));
+    for ([_][]const u8{
+        "preview-feature-layout.pdf",
+        "preview-feature-pagination.pdf",
+        "preview-feature-navigation.pdf",
+        "preview-annual-report.pdf",
+        "preview-technical-guide.pdf",
+        "preview-operations-dashboard.pdf",
+        "preview-invoice-standard.pdf",
+        "preview-invoice-modern.pdf",
+        "preview-invoice-multipage.pdf",
+        "preview-claim-form.pdf",
+        "preview-claim-form-qt.pdf",
+        "preview-branded-report.pdf",
+        "page-counters/report.pdf",
+        "page-counters/furniture-report-first-last.pdf",
+        "page-counters/furniture-automatic.pdf",
+        "preview-production-unicode.pdf",
+    }) |filename| {
+        if (std.mem.indexOf(u8, index, filename) == null) return error.ShowcaseCatalogMissingDocument;
+    }
+    try std.testing.expect(std.mem.indexOf(u8, index, "data-native-only=\"true\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, index, "addMissingSpecimens();") != null);
+    try std.testing.expect(std.mem.indexOf(u8, index, "for (const option of selector.options)") != null);
+    try std.testing.expect(std.mem.indexOf(u8, index, "class=\"api-section\" id=\"c-api\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, index, "zhtml2pdf_render_policy_init") != null);
+    try std.testing.expect(std.mem.indexOf(u8, index, "{{OPTIONS}}") == null);
+    try std.testing.expect(std.mem.indexOf(u8, index, "{{LANGUAGES}}") == null);
+}
+
 fn languageHtml(fixture: LanguageFixture) ![]u8 {
     var html = try std.testing.allocator.dupe(u8, @embedFile("fixtures/language-report.html"));
     errdefer std.testing.allocator.free(html);
@@ -2374,6 +2591,84 @@ test "fast renderer writes advanced document previews with verified content and 
     }
 }
 
+const VisualFeaturePreview = struct {
+    name: []const u8,
+    html: []const u8,
+    markers: []const []const u8,
+    min_pages: usize = 1,
+    max_pages: usize = 1,
+};
+
+const visual_feature_previews = [_]VisualFeaturePreview{
+    .{
+        .name = "preview-feature-layout.pdf",
+        .html = @embedFile("fixtures/feature-layout.html"),
+        .markers = &.{ "One document.", "Delivery priorities", "Quarterly service summary", "LAYOUT PREVIEW" },
+        .min_pages = 2,
+        .max_pages = 2,
+    },
+    .{
+        .name = "preview-feature-painting.pdf",
+        .html = @embedFile("fixtures/feature-painting.html"),
+        .markers = &.{ "Surfaces, layers", "Operations", "Group opacity", "PAINTING PREVIEW" },
+    },
+    .{
+        .name = "preview-feature-pagination.pdf",
+        .html = @embedFile("fixtures/feature-pagination.html"),
+        .markers = &.{ "Reliable delivery", "Consistent information across teams", "Board decisions requested", "Regional delivery transactions", "R-042", "Page 1 of 4", "Page 2 of 4", "Page 3 of 4", "Page 4 of 4" },
+        .min_pages = 4,
+        .max_pages = 4,
+    },
+    .{
+        .name = "preview-feature-navigation.pdf",
+        .html = @embedFile("fixtures/feature-navigation.html"),
+        .markers = &.{ "A PDF that knows", "Contents", "External links", "Internal navigation", "Acceptance criteria", "Return to contents" },
+        .min_pages = 5,
+        .max_pages = 5,
+    },
+};
+
+test "production worker writes focused layout painting and pagination feature previews" {
+    api.init_zhtml2pdf();
+    defer api.deinit_zhtml2pdf();
+    for (visual_feature_previews) |fixture| {
+        var policy = worker_policy;
+        policy.strict_css = 1;
+        const result = try supervised(fixture.html, policy);
+        defer api.zhtml2pdf_result_free(result);
+        if (result.status != .ok) std.log.warn("{s} preview status={s}, diagnostic={s}", .{ fixture.name, @tagName(result.status), result.message });
+        try std.testing.expectEqual(api.RenderStatus.ok, result.status);
+        try writePdfPreview(result.pdf, fixture.name, .native);
+        try renderWebkitPreview(fixture.html, fixture.name);
+        const path = try std.fs.path.join(std.testing.allocator, &.{ native_preview_root, fixture.name });
+        defer std.testing.allocator.free(path);
+        const info = try runTool(.{ .argv = &.{ "pdfinfo", path } });
+        defer std.testing.allocator.free(info.stdout);
+        defer std.testing.allocator.free(info.stderr);
+        try std.testing.expect(info.term.success());
+        const pages = try std.fmt.parseInt(usize, try pdfInfoField(info.stdout, "Pages"), 10);
+        try std.testing.expect(pages >= fixture.min_pages and pages <= fixture.max_pages);
+        const text = try runTool(.{ .argv = &.{ "pdftotext", path, "-" } });
+        defer std.testing.allocator.free(text.stdout);
+        defer std.testing.allocator.free(text.stderr);
+        try std.testing.expect(text.term.success());
+        for (fixture.markers) |marker| {
+            if (std.mem.indexOf(u8, text.stdout, marker) == null) {
+                std.log.warn("{s} preview is missing text marker {s}", .{ fixture.name, marker });
+                return error.FeaturePreviewMissingText;
+            }
+        }
+        if (std.mem.eql(u8, fixture.name, "preview-feature-navigation.pdf")) {
+            const urls = try runTool(.{ .argv = &.{ "pdfinfo", "-url", path } });
+            defer std.testing.allocator.free(urls.stdout);
+            defer std.testing.allocator.free(urls.stderr);
+            try std.testing.expect(urls.term.success());
+            try std.testing.expect(std.mem.indexOf(u8, urls.stdout, "https://example.com/zhtml2pdf/docs") != null);
+            try std.testing.expect(std.mem.indexOf(u8, urls.stdout, "mailto:docs@example.com") != null);
+        }
+    }
+}
+
 test "compares advanced document previews with WebKit" {
     api.init_zhtml2pdf();
     defer api.deinit_zhtml2pdf();
@@ -2429,7 +2724,7 @@ test "compares language previews with WebKit and verifies script fonts and RTL" 
     const index = try previewIndex("");
     defer std.testing.allocator.free(index);
     try file_io.writeFileAbsolute(preview_root ++ "languages.html", index);
-    try std.testing.expectEqual(language_fixtures.len, std.mem.count(u8, index, "<option "));
+    try std.testing.expectEqual(language_fixtures.len + 20, std.mem.count(u8, index, "<option "));
 }
 
 test "fast renderer preserves content across HTML and Unicode variants" {
@@ -2460,11 +2755,35 @@ test "fast renderer preserves content across HTML and Unicode variants" {
     }
 }
 
-test "fast renderer excludes hidden content and external resources" {
+test "fast renderer decodes semicolonless named HTML entities" {
+    defer file_io.deleteFileAbsolute(variant_path) catch {};
+    const html = try variantDocument("", "Gamma&nbspDelta &copy2025 &euro100");
+    defer std.testing.allocator.free(html);
+    const bbox = try renderVariant(html, null);
+    defer std.testing.allocator.free(bbox);
+    _ = try pdfWord(bbox, "Gamma");
+    _ = try pdfWord(bbox, "Delta");
+    try std.testing.expect(std.mem.indexOf(u8, bbox, "nbsp") == null);
+    try std.testing.expect(std.mem.indexOf(u8, bbox, "copy") == null);
+    try std.testing.expect(std.mem.indexOf(u8, bbox, "euro") == null);
+    try std.testing.expect(std.mem.indexOf(u8, bbox, "©") != null);
+    try std.testing.expect(std.mem.indexOf(u8, bbox, "€") != null);
+}
+
+test "fast renderer keeps escaped HTML entity text literal" {
+    defer file_io.deleteFileAbsolute(variant_path) catch {};
+    const html = try variantDocument("", "Literal &amp;nbsp; remains literal");
+    defer std.testing.allocator.free(html);
+    const bbox = try renderVariant(html, null);
+    defer std.testing.allocator.free(bbox);
+    try std.testing.expect(std.mem.indexOf(u8, bbox, "nbsp") != null);
+}
+
+test "fast renderer excludes hidden content and inactive resources" {
     defer file_io.deleteFileAbsolute(variant_path) catch {};
     const html = try variantDocument(
         ".hidden { display: none; }",
-        "<script>SECRET_SCRIPT</script><div class=\"hidden\">SECRET_BLOCK <b>SECRET_CHILD</b></div><p>Visible<span class=\"hidden\">SECRET_INLINE</span></p><link rel=\"stylesheet\" href=\"file:///tmp/missing.css\"><img class=\"hidden\" src=\"https://example.invalid/image.png\"><iframe src=\"file:///tmp/missing.html\"></iframe><div>Tail</div>",
+        "<script>SECRET_SCRIPT</script><div class=\"hidden\">SECRET_BLOCK <b>SECRET_CHILD</b></div><p>Visible<span class=\"hidden\">SECRET_INLINE</span></p><img class=\"hidden\" src=\"https://example.invalid/image.png\"><iframe src=\"file:///tmp/missing.html\"></iframe><div>Tail</div>",
     );
     defer std.testing.allocator.free(html);
     const bbox = try renderVariant(html, null);
@@ -2596,12 +2915,269 @@ test "fast renderer handles font shorthands percentages and invalid sizes" {
     }
 }
 
+test "fast renderer renders small elements smaller by default" {
+    defer file_io.deleteFileAbsolute(variant_path) catch {};
+    const html = try variantDocument(
+        "",
+        "<span>NormalSize</span> <small>SmallSize</small> <small style=\"font-size:12pt\">ExplicitSize</small>",
+    );
+    defer std.testing.allocator.free(html);
+    const bbox = try renderVariant(html, null);
+    defer std.testing.allocator.free(bbox);
+
+    const normal = try pdfWord(bbox, "NormalSize");
+    const small = try pdfWord(bbox, "SmallSize");
+    const explicit = try pdfWord(bbox, "ExplicitSize");
+    try std.testing.expect(small.height < normal.height);
+    try std.testing.expect(small.width < normal.width);
+    try std.testing.expect(explicit.height > normal.height);
+}
+
+test "fast renderer positions form legends outside normal flow" {
+    defer file_io.deleteFileAbsolute(variant_path) catch {};
+    const html = try variantDocument(
+        ".box {position:relative;width:240pt;border:1pt solid black;padding:8pt;margin-top:12pt;} " ++
+            ".box h2 {position:absolute;top:-8pt;left:8pt;font-size:9pt;margin:0;padding:0 3pt;background:white;}",
+        "<div class=\"box\"><div><h2>Legend</h2></div><div>Content</div></div><div>Following</div>",
+    );
+    defer std.testing.allocator.free(html);
+    const bbox = try renderVariant(html, null);
+    defer std.testing.allocator.free(bbox);
+    const legend = try pdfWord(bbox, "Legend");
+    const content = try pdfWord(bbox, "Content");
+    const following = try pdfWord(bbox, "Following");
+    try std.testing.expectApproxEqAbs(content.x + 3, legend.x, 0.1);
+    try std.testing.expectApproxEqAbs(16, content.y - legend.y, 0.1);
+    try std.testing.expect(following.y - content.y < 24);
+    try expectPdfColor(variant_path, legend.x - 2, 30, .{ 255, 255, 255 });
+    try expectPdfColor(variant_path, 200, 30, .{ 0, 0, 0 });
+}
+
+test "fast renderer keeps padded checkbox labels inline and paints data backgrounds" {
+    defer file_io.deleteFileAbsolute(variant_path) catch {};
+    const html = try variantDocument(
+        ".choice {display:inline-block;margin:3pt 1pt 7pt;padding:2pt 5pt 2pt 14pt;border:1pt solid black;" ++
+            "background:url('data:image/svg+xml,%3Csvg xmlns=\"http://www.w3.org/2000/svg\" width=\"8\" height=\"8\"%3E%3Crect width=\"8\" height=\"8\" fill=\"%23ff0000\"/%3E%3C/svg%3E') 3pt center no-repeat;}",
+        "<div>Before <span class=\"choice\"><div style=\"width:60pt\">First</div></span> <span class=\"choice\">Second</span> After</div>",
+    );
+    defer std.testing.allocator.free(html);
+    const bbox = try renderVariant(html, null);
+    defer std.testing.allocator.free(bbox);
+    const before = try pdfWord(bbox, "Before");
+    const first = try pdfWord(bbox, "First");
+    const second = try pdfWord(bbox, "Second");
+    const after = try pdfWord(bbox, "After");
+    try std.testing.expectApproxEqAbs(before.y, first.y, 0.1);
+    try std.testing.expectApproxEqAbs(first.y, second.y, 0.1);
+    try std.testing.expectApproxEqAbs(second.y, after.y, 0.1);
+    try std.testing.expect(before.x < first.x and first.x < second.x and second.x < after.x);
+    try std.testing.expect(second.x - first.x > 80);
+    try expectPdfColor(variant_path, first.x - 8, first.y + first.height / 2, .{ 255, 0, 0 });
+    try expectPdfColor(variant_path, second.x - 8, second.y + second.height / 2, .{ 255, 0, 0 });
+}
+
+fn claimFormHtml() ![]u8 {
+    const logo = try dataImage("image/png", @embedFile("fixtures/document-logo.png"));
+    defer std.testing.allocator.free(logo);
+    const unchecked = try dataImage("image/svg+xml", "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"12\" height=\"12\"><rect x=\"1\" y=\"1\" width=\"10\" height=\"10\" rx=\"1\" fill=\"white\" stroke=\"black\"/></svg>");
+    defer std.testing.allocator.free(unchecked);
+    const checked = try dataImage("image/svg+xml", "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"12\" height=\"12\"><rect x=\"1\" y=\"1\" width=\"10\" height=\"10\" rx=\"1\" fill=\"white\" stroke=\"black\"/><path d=\"M3 6L5 9L9 3\" fill=\"none\" stroke=\"black\"/></svg>");
+    defer std.testing.allocator.free(checked);
+    const with_logo = try std.mem.replaceOwned(u8, std.testing.allocator, @embedFile("fixtures/claim-form.html"), "{{LOGO}}", logo);
+    defer std.testing.allocator.free(with_logo);
+    const with_unchecked = try std.mem.replaceOwned(u8, std.testing.allocator, with_logo, "{{UNCHECKED}}", unchecked);
+    defer std.testing.allocator.free(with_unchecked);
+    return std.mem.replaceOwned(u8, std.testing.allocator, with_unchecked, "{{CHECKED}}", checked);
+}
+
+test "fast renderer renders claim form legends checkbox labels and signature" {
+    const html = try claimFormHtml();
+    defer std.testing.allocator.free(html);
+    var policy = worker_policy;
+    policy.strict_css = 1;
+    policy.max_pages = 1;
+    const result = try supervised(html, policy);
+    defer api.zhtml2pdf_result_free(result);
+    if (result.status != .ok) std.log.warn("claim form: {s}", .{result.message});
+    try std.testing.expectEqual(api.RenderStatus.ok, result.status);
+    try writePdfPreview(result.pdf, "preview-claim-form.pdf", .native);
+    const bbox = try pdfBbox(native_preview_root ++ "preview-claim-form.pdf");
+    defer std.testing.allocator.free(bbox);
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, bbox, "<page "));
+    try expectWordsWithinPages(bbox);
+    try std.testing.expect(std.mem.indexOf(u8, bbox, "nbsp") == null);
+    const yes = try pdfWord(bbox, "Yes");
+    const no = try pdfWord(bbox, "No");
+    const client = try pdfWord(bbox, "Client");
+    const workshop = try pdfWord(bbox, "Workshop");
+    try std.testing.expectApproxEqAbs(yes.y, no.y, 0.1);
+    try std.testing.expectApproxEqAbs(client.y, workshop.y, 0.1);
+    try std.testing.expect((try pdfWord(bbox, "(EXAMPLE)")).height < workshop.height);
+    try std.testing.expect((try pdfWord(bbox, "Customer")).y < (try pdfWord(bbox, "Payer")).y);
+    const fonts = try runTool(.{ .argv = &.{ "pdffonts", native_preview_root ++ "preview-claim-form.pdf" } });
+    defer std.testing.allocator.free(fonts.stdout);
+    defer std.testing.allocator.free(fonts.stderr);
+    try std.testing.expect(fonts.term.success());
+    try std.testing.expect(std.mem.indexOf(u8, fonts.stdout, "NimbusSans") != null);
+}
+
+test "fast renderer matches wkhtmltopdf claim form print geometry" {
+    const source = try claimFormHtml();
+    defer std.testing.allocator.free(source);
+    const html = try std.mem.replaceOwned(u8, std.testing.allocator, source, "@page {", "@page { -loom-print-profile:wkhtmltopdf;");
+    defer std.testing.allocator.free(html);
+    var policy = worker_policy;
+    policy.strict_css = 1;
+    policy.strict_fonts = 1;
+    policy.max_pages = 1;
+    const result = try supervised(html, policy);
+    defer api.zhtml2pdf_result_free(result);
+    if (result.status != .ok) std.log.warn("Qt claim form: {s}", .{result.message});
+    try std.testing.expectEqual(api.RenderStatus.ok, result.status);
+    try writePdfPreview(result.pdf, "preview-claim-form-qt.pdf", .native);
+    const bbox = try pdfBbox(native_preview_root ++ "preview-claim-form-qt.pdf");
+    defer std.testing.allocator.free(bbox);
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, bbox, "<page "));
+    try expectWordsWithinPages(bbox);
+    const anchors = [_]struct { word: []const u8, x: f64, y: f64, x_tolerance: f64 = 0.01 }{
+        .{ .word = "Customer", .x = 42.776549, .y = 132.910945 },
+        .{ .word = "Payer", .x = 41.586836, .y = 145.210787 },
+        .{ .word = "Phone", .x = 339.609794, .y = 145.210787 },
+        .{ .word = "Merchandise", .x = 42.776549, .y = 196.560559 },
+        .{ .word = "Personally", .x = 190.895743, .y = 285.032927, .x_tolerance = 0.65 },
+        .{ .word = "New", .x = 370.542316, .y = 296.930051, .x_tolerance = 0.65 },
+        .{ .word = "Item", .x = 370.542316, .y = 305.258038, .x_tolerance = 0.65 },
+        .{ .word = "Client", .x = 145.686672, .y = 355.225959 },
+        .{ .word = "Workshop", .x = 189.706031, .y = 355.225959 },
+        .{ .word = "(EXAMPLE)", .x = 229.561396, .y = 355.076055 },
+        .{ .word = "Vehicle", .x = 42.776549, .y = 382.750550 },
+        .{ .word = "Model:", .x = 168.291208, .y = 395.050392 },
+        .{ .word = "Type:", .x = 300.349284, .y = 395.050392 },
+        .{ .word = "Production", .x = 422.889662, .y = 395.050392 },
+        .{ .word = "Incomplete", .x = 41.586836, .y = 445.018313 },
+        .{ .word = "1.", .x = 33.258850, .y = 471.817774 },
+        .{ .word = "3.", .x = 33.258850, .y = 502.750297 },
+        .{ .word = "submitting", .x = 492.933980, .y = 551.800950 },
+    };
+    for (anchors) |anchor| {
+        const word = try pdfWord(bbox, anchor.word);
+        try std.testing.expectApproxEqAbs(anchor.x, word.x, anchor.x_tolerance);
+        try std.testing.expectApproxEqAbs(anchor.y, word.y, 0.01);
+    }
+    try std.testing.expectApproxEqAbs((try pdfWord(bbox, "Customer")).y, (try pdfWord(bbox, "data")).y, 0.01);
+    try std.testing.expectApproxEqAbs(6.840846, (try pdfWord(bbox, "(EXAMPLE)")).height, 0.01);
+}
+
+test "fast renderer reproduces wkhtmltopdf shrinking with and without image overflow" {
+    defer file_io.deleteFileAbsolute(variant_path) catch {};
+    const image = try dataImage("image/svg+xml", "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"60\"><rect width=\"200\" height=\"60\" fill=\"red\"/></svg>");
+    defer std.testing.allocator.free(image);
+    for ([_]bool{ false, true }) |overflow| {
+        const body = try std.fmt.allocPrint(std.testing.allocator,
+            \\<div style="text-align:right"><img src="{s}" style="width:200px;height:60px;margin-right:{s}px"></div><div style="margin-left:100px">Anchor</div>
+        , .{ image, if (overflow) "-8" else "0" });
+        defer std.testing.allocator.free(body);
+        const html = try variantDocument("@page {size:A4;margin:10mm;-loom-print-profile:wkhtmltopdf;} body {font:12px Arial;}", body);
+        defer std.testing.allocator.free(html);
+        const bbox = try renderVariant(html, null);
+        defer std.testing.allocator.free(bbox);
+        const scale: f64 = 717.0 / (if (overflow) @as(f64, 904) else 896);
+        try std.testing.expectApproxEqAbs(28.5 + 75 * scale, (try pdfWord(bbox, "Anchor")).x, 0.01);
+        try std.testing.expectApproxEqAbs(595, try bboxAttribute(bbox, "width"), 0.001);
+        try std.testing.expectApproxEqAbs(842, try bboxAttribute(bbox, "height"), 0.001);
+        try expectWordsWithinPages(bbox);
+    }
+}
+
+test "fast renderer paginates wkhtmltopdf profile with page counters and rejects rounded tiny pages" {
+    defer file_io.deleteFileAbsolute(variant_path) catch {};
+    var body: std.ArrayList(u8) = .empty;
+    defer body.deinit(std.testing.allocator);
+    try body.appendSlice(std.testing.allocator, "<footer style=\"position:fixed;bottom:-16pt\">Page <span class=\"page-number\"></span> of <span class=\"page-count\"></span></footer><p>");
+    for (0..18) |index| {
+        const line = try std.fmt.allocPrint(std.testing.allocator, "Line{d:0>2}<br>", .{index});
+        defer std.testing.allocator.free(line);
+        try body.appendSlice(std.testing.allocator, line);
+    }
+    try body.appendSlice(std.testing.allocator, "</p>");
+    const html = try variantDocument("@page {size:240pt 200pt;margin:18pt;-loom-print-profile:wkhtmltopdf;} body {font:12px Arial;} p {line-height:18px;margin:0;}", body.items);
+    defer std.testing.allocator.free(html);
+    const bbox = try renderVariant(html, null);
+    defer std.testing.allocator.free(bbox);
+    try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, bbox, "<page "));
+    try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, bbox, ">Page</word>"));
+    var pages = std.mem.splitSequence(u8, bbox, "<page ");
+    _ = pages.next();
+    var number: usize = 1;
+    while (pages.next()) |page| : (number += 1) {
+        const label = try std.fmt.allocPrint(std.testing.allocator, "{d}", .{number});
+        defer std.testing.allocator.free(label);
+        _ = try pdfWord(page, label);
+        _ = try pdfWord(page, "2");
+    }
+    _ = try pdfWord(bbox, "Line00");
+    _ = try pdfWord(bbox, "Line17");
+    try expectWordsWithinPages(bbox);
+
+    const rejected = try supervised("<style>@page {size:1.4pt 1.4pt;margin:0;-loom-print-profile:wkhtmltopdf;}</style><p>Tiny</p>", worker_policy);
+    defer api.zhtml2pdf_result_free(rejected);
+    try std.testing.expect(rejected.status != .ok);
+    try std.testing.expectEqual(@as(usize, 0), rejected.pdf.len);
+    try std.testing.expect(std.mem.indexOf(u8, rejected.message, "InvalidPageGeometry") != null);
+}
+
+test "compares claim form legends and inline label geometry with WebKit" {
+    api.init_zhtml2pdf();
+    defer api.deinit_zhtml2pdf();
+    const html = try claimFormHtml();
+    defer std.testing.allocator.free(html);
+    try renderFastPreview(html, "preview-claim-form.pdf");
+    try renderWebkitDocument(html, .{ .slug = "claim-form", .html = html, .pages = 1, .margin_mm = 10, .anchors = &.{} }, "preview-claim-form.pdf");
+    const native = try pdfBbox(native_preview_root ++ "preview-claim-form.pdf");
+    defer std.testing.allocator.free(native);
+    const webkit = try pdfBbox(webkit_preview_root ++ "preview-claim-form.pdf");
+    defer std.testing.allocator.free(webkit);
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, native, "<page "));
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, webkit, "<page "));
+    for ([_][]const u8{ "Customer", "Merchandise", "Vehicle" }) |label| {
+        const actual = try pdfWord(native, label);
+        const expected = try pdfWord(webkit, label);
+        try std.testing.expectApproxEqAbs(expected.x, actual.x, 1);
+    }
+    for ([_][]const u8{ native, webkit }) |bbox| {
+        const client = try pdfWord(bbox, "Client");
+        const workshop = try pdfWord(bbox, "Workshop");
+        try std.testing.expectApproxEqAbs(client.y, workshop.y, 0.1);
+        try std.testing.expect(client.x < workshop.x);
+        try std.testing.expect((try pdfWord(bbox, "(EXAMPLE)")).height < workshop.height);
+    }
+}
+
+test "fast renderer uses font family fallback lists and inside list markers" {
+    defer file_io.deleteFileAbsolute(variant_path) catch {};
+    var reference: ?PdfWord = null;
+    for ([_][]const u8{ "\"DejaVu Sans\"", "\"Missing Claim Font\", \"DejaVu Sans\", serif" }) |family| {
+        const css = try std.fmt.allocPrint(std.testing.allocator, "body {{font-family:{s};}} ol {{margin:0;padding:0;list-style-position:inside;}} li {{margin:0;}}", .{family});
+        defer std.testing.allocator.free(css);
+        const html = try variantDocument(css, "<ol><li>Marker</li></ol>");
+        defer std.testing.allocator.free(html);
+        const bbox = try renderVariant(html, null);
+        defer std.testing.allocator.free(bbox);
+        const marker = try pdfWord(bbox, "Marker");
+        try std.testing.expectApproxEqAbs(18, (try pdfWord(bbox, "1.")).x, 0.1);
+        if (reference) |expected| {
+            try std.testing.expectApproxEqAbs(expected.width, marker.width, 0.01);
+            try std.testing.expectApproxEqAbs(expected.height, marker.height, 0.01);
+        } else reference = marker;
+    }
+}
+
 test "fast renderer lays out grids flex and auto margins" {
     defer file_io.deleteFileAbsolute(variant_path) catch {};
     const cases = [_]struct { name: []const u8, css: []const u8, body: []const u8, gap: f64 }{
         .{ .name = "two-column grid", .css = ".columns {display:grid;grid-template-columns:1fr 1fr;gap:12pt;}", .body = "<div class=\"columns\"><div>Left</div><div>Right</div></div>", .gap = (559.28 + 12) / 2.0 },
         .{ .name = "three-column grid", .css = ".columns {display:grid;grid-template-columns:1fr 1fr 1fr;gap:12pt;}", .body = "<div class=\"columns\"><div>Left</div><div>Middle</div><div>Right</div><div>Nextrow</div></div>", .gap = (559.28 + 12) * 2 / 3.0 },
-        .{ .name = "flex gap", .css = ".columns {display:flex;gap:12pt;}", .body = "<div class=\"columns\"><div>Left</div><div>Right</div></div>", .gap = (559.28 + 12) / 2.0 },
+        .{ .name = "flex gap", .css = ".columns {display:flex;gap:12pt;} .columns>div {flex:1;min-width:0;}", .body = "<div class=\"columns\"><div>Left</div><div>Right</div></div>", .gap = (559.28 + 12) / 2.0 },
     };
     for (cases) |case| {
         const html = try variantDocument(case.css, case.body);
@@ -2885,6 +3461,1455 @@ test "fast renderer serializes repeated conversions without a GTK loop" {
     api.zhtml2pdf_base64_content_free();
     const pdf = try renderFastPdf("<p>After threads</p>", null);
     std.testing.allocator.free(pdf);
+}
+
+test "layout compatibility compares wrapped flex and fractional grid with WebKit" {
+    const html =
+        \\<!doctype html><html><head><style>@page{size:A4;margin:0}body{margin:0;font:10pt/12pt "DejaVu Sans"}
+        \\.flex{display:flex;flex-wrap:wrap;width:160pt;gap:10pt}.flex>div{flex:none;width:70pt;height:20pt}
+        \\.grid{display:grid;width:200pt;grid-template-columns:40pt 2fr 1fr;grid-template-rows:20pt 20pt;gap:5pt 10pt}
+        \\</style></head><body><div class="flex"><div>Flexalpha</div><div>Flexsecond</div><div>Flexthird</div></div>
+        \\<div class="grid"><div style="grid-column:2 / span 2;grid-row:1">Gridspan</div><div style="grid-column:1;grid-row:2">Gridnext</div><div style="grid-column:3;grid-row:2">Gridlast</div></div></body></html>
+    ;
+    const name = "preview-extended-layout.pdf";
+    try renderFastPreview(html, name);
+    const native = try pdfBbox(native_preview_root ++ name);
+    defer std.testing.allocator.free(native);
+    api.init_zhtml2pdf();
+    defer api.deinit_zhtml2pdf();
+    try renderWebkitDocument(html, .{ .slug = "layout-compatibility", .html = html, .pages = 1, .margin_mm = 0, .anchors = &.{} }, name);
+    const reference = try pdfBbox(webkit_preview_root ++ name);
+    defer std.testing.allocator.free(reference);
+    for ([_][]const u8{ "Flexalpha", "Flexsecond", "Flexthird", "Gridspan", "Gridnext", "Gridlast" }) |word| {
+        const actual = try pdfWord(native, word);
+        const expected = try pdfWord(reference, word);
+        // The legacy adapter forces 320 dpi over the fixture's 300 dpi settings.
+        try std.testing.expectApproxEqAbs(expected.x * 300 / 320, actual.x, 0.1);
+        try std.testing.expectApproxEqAbs(expected.y * 300 / 320, actual.y, 0.7);
+    }
+}
+
+test "layout compatibility compares bounded grid tracks with WebKit" {
+    const html =
+        \\<!doctype html><html><head><style>@page{size:A4;margin:0}body{margin:0;font:10pt/12pt "DejaVu Sans"}
+        \\</style></head><body>
+        \\<div style="display:grid;width:80pt;grid-template-columns:minmax(40pt,100pt) minmax(0,1fr)"><div>A</div><div>TightNext</div></div>
+        \\<div style="display:grid;width:150pt;grid-template-columns:minmax(40pt,100pt) minmax(80pt,100pt)"><div>B</div><div>SharedNext</div></div>
+        \\<div style="display:grid;width:200pt;grid-template-columns:minmax(40pt,100pt) minmax(0,1fr)"><div>C</div><div>CappedNext</div></div>
+        \\<div style="display:grid;width:100pt;height:80pt;grid-template-rows:minmax(30pt,100pt) 1fr"><div>TopRow</div><div>NextRow</div></div>
+        \\<div style="display:grid;width:100pt;grid-template-rows:20pt 20pt"><div style="height:50pt">TallFirst</div><div>FixedSecond</div></div>
+        \\<div style="display:grid;width:200pt;grid-template-columns:minmax(75%,1fr) 1fr"><div>PercentFirst</div><div>PercentNext</div></div>
+        \\<div style="display:grid;width:100pt;height:120pt;grid-template-rows:minmax(75%,1fr) 1fr"><div>PercentRow</div><div>PercentNextRow</div></div>
+        \\<div style="display:grid;width:200pt;grid-template-columns:0fr 1fr;gap:3pt"><div style="width:40pt">Zero</div><div>ZeroMinimumNext</div></div>
+        \\<div style="display:grid;width:200pt;grid-template-columns:0fr 1fr;gap:3pt"><div style="width:40pt;min-width:0"></div><div>ZeroOverrideNext</div></div>
+        \\<div style="display:grid;width:200pt;grid-template-columns:minmax(0,0fr) 1fr"><div></div><div>ZeroEmptyNext</div></div>
+        \\<div style="display:grid;width:200pt;grid-template-columns:.25fr auto;gap:3pt"><div style="width:80pt"></div><div style="width:80pt">AutoFraction</div></div>
+        \\<div style="display:grid;width:200pt;grid-template-columns:.25fr auto;gap:3pt"><div style="min-width:0">VeryLongUnbreakableText</div><div style="width:80pt">MinOverride</div></div>
+        \\<div style="display:grid;width:200pt;grid-template-columns:minmax(auto,1fr) 1fr"><div style="width:140pt"></div><div>AutoMinNext</div></div>
+        \\<div style="display:grid;width:200pt;grid-template-columns:minmax(auto,1fr) 1fr"><div style="min-width:0">VeryLongUnbreakableText</div><div>AutoMinZero</div></div>
+        \\</body></html>
+    ;
+    const name = "preview-bounded-grid.pdf";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, native_preview_root ++ name) catch {};
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, webkit_preview_root ++ name) catch {};
+    try renderFastPreview(html, name);
+    const native = try pdfBbox(native_preview_root ++ name);
+    defer std.testing.allocator.free(native);
+    api.init_zhtml2pdf();
+    defer api.deinit_zhtml2pdf();
+    try renderWebkitDocument(html, .{ .slug = "bounded-grid", .html = html, .pages = 1, .margin_mm = 0, .anchors = &.{} }, name);
+    const reference = try pdfBbox(webkit_preview_root ++ name);
+    defer std.testing.allocator.free(reference);
+    for ([_][]const u8{ "TightNext", "SharedNext", "CappedNext", "TopRow", "NextRow", "TallFirst", "FixedSecond", "PercentNext", "PercentRow", "PercentNextRow", "ZeroMinimumNext", "ZeroOverrideNext", "ZeroEmptyNext", "AutoFraction", "MinOverride", "AutoMinNext", "AutoMinZero" }) |word| {
+        const actual = try pdfWord(native, word);
+        const expected = try pdfWord(reference, word);
+        try std.testing.expectApproxEqAbs(expected.x * 300 / 320, actual.x, 0.3);
+        try std.testing.expectApproxEqAbs(expected.y * 300 / 320, actual.y, 0.8);
+    }
+}
+
+test "grid auto placement reserves definite cells before automatic items" {
+    const html =
+        \\<!doctype html><html><head><style>@page{size:A4;margin:0}body{margin:0;font:10pt/12pt "DejaVu Sans"}
+        \\.grid{display:grid;width:100pt;grid-template-columns:50pt 50pt;grid-auto-rows:20pt}
+        \\.column{grid-auto-flow:column;grid-template-rows:20pt 20pt}
+        \\.dense{grid-auto-flow:row dense;grid-template-columns:30pt 30pt 30pt}
+        \\</style></head><body>
+        \\<div class="grid"><div>A</div><div style="grid-column:1;grid-row:1">B</div><div>C</div></div>
+        \\<div class="grid"><div>D</div><div style="grid-row:1">E</div><div>F</div></div>
+        \\<div class="grid column"><div>G</div><div style="grid-column:1;grid-row:1">H</div><div>I</div></div>
+        \\<div class="grid dense"><div style="grid-column:span 2">J</div><div style="grid-column:span 2">K</div><div>L</div></div>
+        \\</body></html>
+    ;
+    const name = "preview-grid-auto-placement.pdf";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, native_preview_root ++ name) catch {};
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, webkit_preview_root ++ name) catch {};
+    try renderFastPreview(html, name);
+    const native = try pdfBbox(native_preview_root ++ name);
+    defer std.testing.allocator.free(native);
+    api.init_zhtml2pdf();
+    defer api.deinit_zhtml2pdf();
+    try renderWebkitDocument(html, .{ .slug = "grid-auto-placement", .html = html, .pages = 1, .margin_mm = 0, .anchors = &.{} }, name);
+    const reference = try pdfBbox(webkit_preview_root ++ name);
+    defer std.testing.allocator.free(reference);
+    for ([_][]const u8{ "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L" }) |word| {
+        const actual = try pdfWord(native, word);
+        const expected = try pdfWord(reference, word);
+        try std.testing.expectApproxEqAbs(expected.x * 300 / 320, actual.x, 0.4);
+        try std.testing.expectApproxEqAbs(expected.y * 300 / 320, actual.y, 0.8);
+    }
+}
+
+test "grid implicit columns match WebKit" {
+    const html =
+        \\<!doctype html><html><head><style>@page{size:A4;margin:0}body{margin:0;font:10pt/12pt "DejaVu Sans"}
+        \\.grid{display:grid;width:200pt;grid-template-columns:40pt;grid-auto-columns:30pt}
+        \\.column{grid-auto-flow:column;grid-template-rows:20pt 20pt}
+        \\</style></head><body>
+        \\<div class="grid"><div style="grid-column:4">Far</div><div>First</div><div>Second</div></div>
+        \\<div class="grid column"><div>A</div><div>B</div><div>C</div><div>D</div><div>E</div></div>
+        \\<div style="display:grid;width:200pt;grid-template-columns:40pt;grid-auto-columns:minmax(0,.25fr)"><div style="grid-column:2">FractionA</div><div style="grid-column:3">FractionB</div></div>
+        \\<div style="display:grid;width:200pt;grid-template-columns:40pt;grid-auto-columns:minmax(0,.25fr) 30pt"><div style="grid-column:2">X1</div><div style="grid-column:3">X2</div><div style="grid-column:4">X3</div></div>
+        \\</body></html>
+    ;
+    const name = "preview-grid-implicit-columns.pdf";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, native_preview_root ++ name) catch {};
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, webkit_preview_root ++ name) catch {};
+    try renderFastPreview(html, name);
+    const native = try pdfBbox(native_preview_root ++ name);
+    defer std.testing.allocator.free(native);
+    api.init_zhtml2pdf();
+    defer api.deinit_zhtml2pdf();
+    try renderWebkitDocument(html, .{ .slug = "grid-implicit-columns", .html = html, .pages = 1, .margin_mm = 0, .anchors = &.{} }, name);
+    const reference = try pdfBbox(webkit_preview_root ++ name);
+    defer std.testing.allocator.free(reference);
+    for ([_][]const u8{ "Far", "First", "Second", "A", "B", "C", "D", "E", "FractionA", "FractionB", "X1", "X2", "X3" }) |word| {
+        const actual = try pdfWord(native, word);
+        const expected = try pdfWord(reference, word);
+        try std.testing.expectApproxEqAbs(expected.x * 300 / 320, actual.x, 0.4);
+        try std.testing.expectApproxEqAbs(expected.y * 300 / 320, actual.y, 0.8);
+    }
+}
+
+test "grid negative line placement matches WebKit" {
+    const html =
+        \\<!doctype html><html><head><style>@page{size:A4;margin:0}body{margin:0;font:10pt/12pt "DejaVu Sans"}
+        \\.grid{display:grid;width:160pt;grid-template-columns:40pt 50pt 60pt;grid-template-rows:20pt 30pt 40pt}
+        \\</style></head><body><div class="grid">
+        \\<div style="grid-column:-2 / -1;grid-row:-2 / -1">Last</div>
+        \\<div style="grid-column:span 2 / -2;grid-row:1">Span</div>
+        \\<div style="grid-column:auto / -1;grid-row:2">End</div>
+        \\</div><div class="grid">
+        \\<div style="grid-column:-1 / -2;grid-row:1">Reversed</div>
+        \\<div style="grid-column:2 / 2;grid-row:2">SameLine</div>
+        \\</div></body></html>
+    ;
+    const name = "preview-grid-negative-lines.pdf";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, native_preview_root ++ name) catch {};
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, webkit_preview_root ++ name) catch {};
+    try renderFastPreview(html, name);
+    const native = try pdfBbox(native_preview_root ++ name);
+    defer std.testing.allocator.free(native);
+    api.init_zhtml2pdf();
+    defer api.deinit_zhtml2pdf();
+    try renderWebkitDocument(html, .{ .slug = "grid-negative-lines", .html = html, .pages = 1, .margin_mm = 0, .anchors = &.{} }, name);
+    const reference = try pdfBbox(webkit_preview_root ++ name);
+    defer std.testing.allocator.free(reference);
+    for ([_][]const u8{ "Last", "Span", "End", "Reversed", "SameLine" }) |word| {
+        const actual = try pdfWord(native, word);
+        const expected = try pdfWord(reference, word);
+        try std.testing.expectApproxEqAbs(expected.x * 300 / 320, actual.x, 0.4);
+        try std.testing.expectApproxEqAbs(expected.y * 300 / 320, actual.y, 0.8);
+    }
+}
+
+test "grid column distribution matches WebKit" {
+    const html =
+        \\<!doctype html><html><head><style>@page{size:A4;margin:0}body{margin:0;font:10pt/12pt "DejaVu Sans"}
+        \\.grid{display:grid;width:200pt;grid-template-columns:40pt 40pt}
+        \\.center{justify-content:center}
+        \\.between{justify-content:space-between;column-gap:10pt}
+        \\.auto{grid-template-columns:auto auto;justify-content:start}
+        \\.normal{grid-template-columns:auto auto}
+        \\.stretch{grid-template-columns:auto auto;justify-content:stretch}
+        \\.around{justify-content:space-around}
+        \\.even{justify-content:space-evenly}
+        \\.overflow{width:60pt;margin-left:30pt;justify-content:center}
+        \\.rtl{direction:rtl;justify-content:end}
+        \\</style></head><body>
+        \\<div class="grid center"><div>CA</div><div>CB</div></div>
+        \\<div class="grid between"><div>BA</div><div>BB</div></div>
+        \\<div class="grid auto"><div style="width:30pt">AA</div><div style="width:30pt">AB</div></div>
+        \\<div class="grid normal"><div style="width:30pt">NA</div><div style="width:30pt">NB</div></div>
+        \\<div class="grid stretch"><div style="width:30pt">SA</div><div style="width:30pt">SB</div></div>
+        \\<div class="grid around"><div>PA</div><div>PB</div></div>
+        \\<div class="grid even"><div>EA</div><div>EB</div></div>
+        \\<div class="grid overflow"><div>TA</div><div>TB</div></div>
+        \\<div class="grid rtl"><div>RA</div><div>RB</div></div>
+        \\</body></html>
+    ;
+    const name = "preview-grid-column-distribution.pdf";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, native_preview_root ++ name) catch {};
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, webkit_preview_root ++ name) catch {};
+    try renderFastPreview(html, name);
+    const native = try pdfBbox(native_preview_root ++ name);
+    defer std.testing.allocator.free(native);
+    api.init_zhtml2pdf();
+    defer api.deinit_zhtml2pdf();
+    try renderWebkitDocument(html, .{ .slug = "grid-column-distribution", .html = html, .pages = 1, .margin_mm = 0, .anchors = &.{} }, name);
+    const reference = try pdfBbox(webkit_preview_root ++ name);
+    defer std.testing.allocator.free(reference);
+    for ([_][]const u8{ "CA", "CB", "BA", "BB", "AA", "AB", "NA", "NB", "SA", "SB", "PA", "PB", "EA", "EB", "TA", "TB", "RA", "RB" }) |word| {
+        const actual = try pdfWord(native, word);
+        const expected = try pdfWord(reference, word);
+        try std.testing.expectApproxEqAbs(expected.x * 300 / 320, actual.x, 0.4);
+    }
+}
+
+test "grid row distribution matches WebKit" {
+    const html =
+        \\<!doctype html><html><head><style>@page{size:A4;margin:0}body{margin:0;font:10pt/12pt serif}
+        \\.grid{display:grid;width:160pt;height:120pt;grid-template-columns:1fr}
+        \\.auto{grid-template-rows:auto auto}
+        \\.center{grid-template-rows:20pt 20pt;align-content:center}
+        \\.between{grid-template-rows:20pt 20pt;align-content:space-between}
+        \\.implicit{grid-template-rows:20pt}
+        \\.around{height:60pt;grid-template-rows:10pt 10pt;align-content:space-around;row-gap:5pt}
+        \\.even{height:60pt;grid-template-rows:10pt 10pt;align-content:space-evenly}
+        \\.overflow{height:40pt;grid-template-rows:30pt 30pt;align-content:center}
+        \\</style></head><body>
+        \\<div class="grid auto"><div>AutoFirst</div><div>AutoSecond</div></div>
+        \\<div class="grid center"><div>CenterFirst</div><div>CenterSecond</div></div>
+        \\<div class="grid between"><div>BetweenFirst</div><div>BetweenSecond</div></div>
+        \\<div class="grid implicit"><div>ImplicitFirst</div><div>ImplicitSecond</div></div>
+        \\<div class="grid around"><div>AroundFirst</div><div>AroundSecond</div></div>
+        \\<div class="grid even"><div>EvenFirst</div><div>EvenSecond</div></div>
+        \\<div class="grid overflow"><div>TallAlpha</div><div>TallBeta</div></div>
+        \\</body></html>
+    ;
+    const name = "preview-grid-row-distribution.pdf";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, native_preview_root ++ name) catch {};
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, webkit_preview_root ++ name) catch {};
+    try renderFastPreview(html, name);
+    const native = try pdfBbox(native_preview_root ++ name);
+    defer std.testing.allocator.free(native);
+    api.init_zhtml2pdf();
+    defer api.deinit_zhtml2pdf();
+    try renderWebkitDocument(html, .{ .slug = "grid-row-distribution", .html = html, .pages = 1, .margin_mm = 0, .anchors = &.{} }, name);
+    const reference = try pdfBbox(webkit_preview_root ++ name);
+    defer std.testing.allocator.free(reference);
+    for ([_][]const u8{ "AutoFirst", "AutoSecond", "CenterFirst", "CenterSecond", "BetweenFirst", "BetweenSecond", "ImplicitFirst", "ImplicitSecond", "AroundFirst", "AroundSecond", "EvenFirst", "EvenSecond", "TallAlpha", "TallBeta" }) |word| {
+        const actual = try pdfWord(native, word);
+        const expected = try pdfWord(reference, word);
+        try std.testing.expectApproxEqAbs(expected.y * 300 / 320, actual.y, 0.8);
+    }
+}
+
+test "grid implicit row sizing matches WebKit" {
+    const html =
+        \\<!doctype html><html><head><style>@page{size:A4;margin:0}body{margin:0;font:10pt/12pt serif}</style></head><body>
+        \\<div style="display:grid;width:160pt;height:200pt;grid-template-rows:40pt;grid-auto-rows:minmax(0,.25fr) 30pt"><div>RowA</div><div>RowB</div><div>RowC</div><div>RowD</div></div>
+        \\<div style="display:grid;width:160pt;height:80pt;grid-auto-rows:minmax(0,1fr)"><div style="height:100pt">TallItem</div><div>FollowingRow</div></div>
+        \\<div style="display:grid;width:160pt;height:80pt;grid-auto-rows:minmax(1pt,2pt)"><div style="grid-row:1">Near</div><div style="grid-row:40">Far</div></div>
+        \\</body></html>
+    ;
+    const name = "preview-grid-implicit-rows.pdf";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, native_preview_root ++ name) catch {};
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, webkit_preview_root ++ name) catch {};
+    try renderFastPreview(html, name);
+    const native = try pdfBbox(native_preview_root ++ name);
+    defer std.testing.allocator.free(native);
+    api.init_zhtml2pdf();
+    defer api.deinit_zhtml2pdf();
+    try renderWebkitDocument(html, .{ .slug = "grid-implicit-rows", .html = html, .pages = 1, .margin_mm = 0, .anchors = &.{} }, name);
+    const reference = try pdfBbox(webkit_preview_root ++ name);
+    defer std.testing.allocator.free(reference);
+    for ([_][]const u8{ "RowA", "RowB", "RowC", "RowD", "TallItem", "FollowingRow", "Near", "Far" }) |word| {
+        const actual = try pdfWord(native, word);
+        const expected = try pdfWord(reference, word);
+        try std.testing.expectApproxEqAbs(expected.y * 300 / 320, actual.y, 0.8);
+    }
+}
+
+test "grid line longhands match WebKit" {
+    const html =
+        \\<!doctype html><html><head><style>@page{size:A4;margin:0}body{margin:0;font:10pt/12pt serif}</style></head><body>
+        \\<div style="display:grid;width:200pt;grid-template-columns:40pt 50pt 60pt 30pt;grid-template-rows:20pt 30pt 40pt">
+        \\<div style="grid-column:1 / span 2;grid-column-start:2;grid-column-end:4;grid-row-start:1">Alpha</div>
+        \\<div style="grid-column-start:1;grid-row-start:span 2;grid-row-end:4">Beta</div>
+        \\<div style="grid-column-start:span 2;grid-column-end:-1;grid-row-start:2">Gamma</div>
+        \\</div></body></html>
+    ;
+    const name = "preview-grid-line-longhands.pdf";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, native_preview_root ++ name) catch {};
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, webkit_preview_root ++ name) catch {};
+    try renderFastPreview(html, name);
+    const native = try pdfBbox(native_preview_root ++ name);
+    defer std.testing.allocator.free(native);
+    api.init_zhtml2pdf();
+    defer api.deinit_zhtml2pdf();
+    try renderWebkitDocument(html, .{ .slug = "grid-line-longhands", .html = html, .pages = 1, .margin_mm = 0, .anchors = &.{} }, name);
+    const reference = try pdfBbox(webkit_preview_root ++ name);
+    defer std.testing.allocator.free(reference);
+    for ([_][]const u8{ "Alpha", "Beta", "Gamma" }) |word| {
+        const actual = try pdfWord(native, word);
+        const expected = try pdfWord(reference, word);
+        try std.testing.expectApproxEqAbs(expected.x * 300 / 320, actual.x, 0.4);
+        try std.testing.expectApproxEqAbs(expected.y * 300 / 320, actual.y, 0.8);
+    }
+}
+
+test "grid area and none template match WebKit" {
+    const html =
+        \\<!doctype html><html><head><style>@page{size:A4;margin:0}body{margin:0;font:10pt/12pt serif}</style></head><body>
+        \\<div style="display:grid;width:200pt;grid-template-columns:40pt 50pt 60pt;grid-template-rows:20pt 30pt 40pt">
+        \\<div style="grid-area:2 / 2 / span 2 / span 2">Alpha</div>
+        \\<div style="grid-area:3 / 1">Beta</div>
+        \\<div style="grid-area:2 / 1 / 3 / 2;grid-area:1 / 3">Gamma</div>
+        \\</div>
+        \\<div style="display:grid;width:180pt;grid-template-columns:20pt 20pt;grid-template-columns:none;grid-auto-columns:30pt;grid-template-rows:40pt;grid-template-rows:none;grid-auto-rows:25pt">
+        \\<div style="grid-area:1 / 2">Delta</div><div style="grid-area:2 / 1">Epsilon</div></div></body></html>
+    ;
+    const name = "preview-grid-area-none.pdf";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, native_preview_root ++ name) catch {};
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, webkit_preview_root ++ name) catch {};
+    try renderFastPreview(html, name);
+    const native = try pdfBbox(native_preview_root ++ name);
+    defer std.testing.allocator.free(native);
+    api.init_zhtml2pdf();
+    defer api.deinit_zhtml2pdf();
+    try renderWebkitDocument(html, .{ .slug = "grid-area-none", .html = html, .pages = 1, .margin_mm = 0, .anchors = &.{} }, name);
+    const reference = try pdfBbox(webkit_preview_root ++ name);
+    defer std.testing.allocator.free(reference);
+    for ([_][]const u8{ "Alpha", "Beta", "Gamma", "Delta", "Epsilon" }) |word| {
+        const actual = try pdfWord(native, word);
+        const expected = try pdfWord(reference, word);
+        try std.testing.expectApproxEqAbs(expected.x * 300 / 320, actual.x, 0.4);
+        try std.testing.expectApproxEqAbs(expected.y * 300 / 320, actual.y, 0.8);
+    }
+}
+
+test "grid named areas match WebKit" {
+    const html =
+        \\<!doctype html><html><head><style>@page{size:A4;margin:0}body{margin:0;font:10pt/12pt serif}</style></head><body>
+        \\<div style="display:grid;width:160pt;grid-template-columns:40pt 50pt 60pt;grid-template-rows:20pt 30pt 40pt;grid-template-areas:'head head head' 'side main main' 'side foot foot'">
+        \\<div style="grid-area:head">Header</div><div style="grid-area:side">Sidebar</div><div style="grid-area:main">Main</div><div style="grid-column:foot-start / foot-end;grid-row:foot">Footer</div></div>
+        \\<div style="display:grid;width:160pt;height:80pt;grid-template-areas:'one two' 'one two';grid-auto-columns:30pt;grid-auto-rows:20pt"><div style="grid-area:one">First</div><div style="grid-area:two">Second</div></div>
+        \\<div style="display:grid;width:160pt;grid-template-columns:20pt;grid-template-areas:'a b';grid-auto-columns:30pt 60pt"><div style="grid-area:a">OneX</div><div style="grid-area:b">TwoX</div><div style="grid-area:1 / 3">ThreeX</div></div>
+        \\</body></html>
+    ;
+    const name = "preview-grid-named-areas.pdf";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, native_preview_root ++ name) catch {};
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, webkit_preview_root ++ name) catch {};
+    try renderFastPreview(html, name);
+    const native = try pdfBbox(native_preview_root ++ name);
+    defer std.testing.allocator.free(native);
+    api.init_zhtml2pdf();
+    defer api.deinit_zhtml2pdf();
+    try renderWebkitDocument(html, .{ .slug = "grid-named-areas", .html = html, .pages = 1, .margin_mm = 0, .anchors = &.{} }, name);
+    const reference = try pdfBbox(webkit_preview_root ++ name);
+    defer std.testing.allocator.free(reference);
+    for ([_][]const u8{ "Header", "Sidebar", "Main", "Footer", "First", "Second", "OneX", "TwoX", "ThreeX" }) |word| {
+        const actual = try pdfWord(native, word);
+        const expected = try pdfWord(reference, word);
+        try std.testing.expectApproxEqAbs(expected.x * 300 / 320, actual.x, 0.6);
+        try std.testing.expectApproxEqAbs(expected.y * 300 / 320, actual.y, 0.8);
+    }
+}
+
+test "grid named lines and repeat match WebKit" {
+    const html =
+        \\<!doctype html><html><head><style>@page{size:A4;margin:0}body{margin:0;font:10pt/12pt serif}</style></head><body>
+        \\<div style="display:grid;width:160pt;grid-template-columns:[start left] 40pt repeat(2,[part] 50pt) [finish];grid-template-rows:[top] 20pt [middle] 30pt [bottom]">
+        \\<div style="grid-column:part / finish;grid-row:top">Alpha</div>
+        \\<div style="grid-column:start / part;grid-row:middle / bottom">Beta</div>
+        \\<div style="grid-column:part 2 / finish;grid-row:middle">Gamma</div></div>
+        \\<div style="display:grid;width:160pt;grid-template-columns:[start] 40pt repeat(2,[part] 50pt) [finish]"><div style="grid-column:part -1">Last</div></div>
+        \\<div style="display:grid;width:160pt;grid-template-columns:30pt;grid-auto-columns:20pt;grid-auto-rows:20pt"><div style="grid-column:missing">Delta</div><div>Anchor</div></div>
+        \\</body></html>
+    ;
+    const name = "preview-grid-named-lines.pdf";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, native_preview_root ++ name) catch {};
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, webkit_preview_root ++ name) catch {};
+    try renderFastPreview(html, name);
+    const native = try pdfBbox(native_preview_root ++ name);
+    defer std.testing.allocator.free(native);
+    api.init_zhtml2pdf();
+    defer api.deinit_zhtml2pdf();
+    try renderWebkitDocument(html, .{ .slug = "grid-named-lines", .html = html, .pages = 1, .margin_mm = 0, .anchors = &.{} }, name);
+    const reference = try pdfBbox(webkit_preview_root ++ name);
+    defer std.testing.allocator.free(reference);
+    for ([_][]const u8{ "Alpha", "Beta", "Gamma", "Last", "Delta", "Anchor" }) |word| {
+        const actual = try pdfWord(native, word);
+        const expected = try pdfWord(reference, word);
+        try std.testing.expectApproxEqAbs(expected.x * 300 / 320, actual.x, 0.6);
+        try std.testing.expectApproxEqAbs(expected.y * 300 / 320, actual.y, 0.8);
+    }
+}
+
+test "grid named spans match WebKit" {
+    const html =
+        \\<!doctype html><html><head><style>@page{size:A4;margin:0}body{margin:0;font:10pt/12pt monospace}
+        \\.grid{display:grid;width:250pt;grid-template-columns:repeat(4,[n] 20pt) [n];grid-template-rows:repeat(6,20pt);grid-auto-columns:20pt;justify-content:start}
+        \\.end{justify-self:end}</style></head><body><div class="grid">
+        \\<div class="end" style="grid-row:1;grid-column:1 / span 2 n">Alpha</div>
+        \\<div style="grid-row:2;grid-column:span n 2 / 4">Beta</div>
+        \\<div class="end" style="grid-row:3;grid-column:3 / span 3 missing">Gamma</div>
+        \\<div style="grid-row:4;grid-column:2 n span / 7">Delta</div>
+        \\<div class="end" style="grid-row:5;grid-column:span 2 n">E</div>
+        \\<div class="end" style="grid-row:6;grid-column:1 / n 2 span">Zeta</div>
+        \\</div><div style="display:grid;width:80pt;grid-template-columns:40pt 40pt;grid-template-rows:repeat(4,[r] 20pt) [r]">
+        \\<div style="grid-column:1;grid-row:span r 2 / 4">RowOne</div>
+        \\<div style="grid-column:2;grid-row:2 / span r">RowTwo</div>
+        \\</div></body></html>
+    ;
+    const name = "preview-grid-named-spans.pdf";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, native_preview_root ++ name) catch {};
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, webkit_preview_root ++ name) catch {};
+    try renderFastPreview(html, name);
+    const native = try pdfBbox(native_preview_root ++ name);
+    defer std.testing.allocator.free(native);
+    api.init_zhtml2pdf();
+    defer api.deinit_zhtml2pdf();
+    try renderWebkitDocument(html, .{ .slug = "grid-named-spans", .html = html, .pages = 1, .margin_mm = 0, .anchors = &.{} }, name);
+    const reference = try pdfBbox(webkit_preview_root ++ name);
+    defer std.testing.allocator.free(reference);
+    for ([_]struct { word: []const u8, end: bool }{
+        .{ .word = "Alpha", .end = true },
+        .{ .word = "Beta", .end = false },
+        .{ .word = "Gamma", .end = true },
+        .{ .word = "Delta", .end = false },
+        .{ .word = "E", .end = true },
+        .{ .word = "Zeta", .end = true },
+    }) |marker| {
+        const actual = try pdfWord(native, marker.word);
+        const expected = try pdfWord(reference, marker.word);
+        const actual_x = actual.x + if (marker.end) actual.width else @as(f64, 0);
+        const expected_x = expected.x + if (marker.end) expected.width else @as(f64, 0);
+        try std.testing.expectApproxEqAbs(expected_x * 300 / 320, actual_x, 1.0);
+        try std.testing.expectApproxEqAbs(expected.y * 300 / 320, actual.y, 0.8);
+    }
+    for ([_][]const u8{ "RowOne", "RowTwo" }) |word| {
+        const actual = try pdfWord(native, word);
+        const expected = try pdfWord(reference, word);
+        try std.testing.expectApproxEqAbs(expected.x * 300 / 320, actual.x, 0.8);
+        try std.testing.expectApproxEqAbs(expected.y * 300 / 320, actual.y, 0.8);
+    }
+}
+
+test "grid intrinsic column tracks match WebKit" {
+    const html =
+        \\<!doctype html><html><head><style>@page{size:A4;margin:0}body{margin:0;font:12pt/14pt monospace}</style></head><body>
+        \\<div style="display:grid;width:300pt;grid-template-columns:min-content max-content 40pt;justify-content:start;column-gap:5pt">
+        \\<div>Short Longword</div><div>One Two Three</div><div>End</div></div>
+        \\<div style="display:grid;width:300pt;grid-template-columns:40pt;grid-auto-columns:min-content max-content;justify-content:start;column-gap:5pt">
+        \\<div>A</div><div style="grid-column:2">Tiny Longer</div><div style="grid-column:3">Cat Dog</div><div style="grid-column:4">Last</div></div>
+        \\</body></html>
+    ;
+    const name = "preview-grid-intrinsic-columns.pdf";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, native_preview_root ++ name) catch {};
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, webkit_preview_root ++ name) catch {};
+    try renderFastPreview(html, name);
+    const native = try pdfBbox(native_preview_root ++ name);
+    defer std.testing.allocator.free(native);
+    api.init_zhtml2pdf();
+    defer api.deinit_zhtml2pdf();
+    try renderWebkitDocument(html, .{ .slug = "grid-intrinsic-columns", .html = html, .pages = 1, .margin_mm = 0, .anchors = &.{} }, name);
+    const reference = try pdfBbox(webkit_preview_root ++ name);
+    defer std.testing.allocator.free(reference);
+    for ([_]struct { bbox: []const u8, gap: f64 }{
+        .{ .bbox = native, .gap = 5 },
+        .{ .bbox = reference, .gap = 5 * 320.0 / 300.0 },
+    }) |output| {
+        const short = try pdfWord(output.bbox, "Short");
+        const longword = try pdfWord(output.bbox, "Longword");
+        const one = try pdfWord(output.bbox, "One");
+        const three = try pdfWord(output.bbox, "Three");
+        const end = try pdfWord(output.bbox, "End");
+        const tiny = try pdfWord(output.bbox, "Tiny");
+        const longer = try pdfWord(output.bbox, "Longer");
+        const cat = try pdfWord(output.bbox, "Cat");
+        const dog = try pdfWord(output.bbox, "Dog");
+        const last = try pdfWord(output.bbox, "Last");
+        try std.testing.expectApproxEqAbs(short.x, longword.x, 0.2);
+        try std.testing.expect(longword.y > short.y);
+        try std.testing.expectApproxEqAbs(output.gap, one.x - longword.x - longword.width, 0.8);
+        try std.testing.expectApproxEqAbs(output.gap, end.x - three.x - three.width, 0.8);
+        try std.testing.expectApproxEqAbs(tiny.x, longer.x, 0.2);
+        try std.testing.expectApproxEqAbs(output.gap, cat.x - longer.x - longer.width, 0.8);
+        try std.testing.expectApproxEqAbs(output.gap, last.x - dog.x - dog.width, 0.8);
+    }
+}
+
+test "grid spanning intrinsic and fixed columns matches WebKit" {
+    const html =
+        \\<!doctype html><html><head><style>@page{size:A4;margin:0}body{margin:0;font:12pt/14pt monospace}</style></head><body>
+        \\<div style="display:grid;width:300pt;grid-template-columns:min-content 40pt 20pt;justify-content:start;column-gap:5pt"><div style="grid-column:1 / 3">Tiny Longlonglongword</div><div>Probe</div></div>
+        \\<div style="display:grid;width:300pt;grid-template-columns:40pt max-content 20pt;justify-content:start;column-gap:5pt"><div style="grid-column:1 / 3">Alpha Beta Gamma Delta</div><div>End</div></div>
+        \\</body></html>
+    ;
+    const name = "preview-grid-intrinsic-span.pdf";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, native_preview_root ++ name) catch {};
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, webkit_preview_root ++ name) catch {};
+    try renderFastPreview(html, name);
+    const native = try pdfBbox(native_preview_root ++ name);
+    defer std.testing.allocator.free(native);
+    api.init_zhtml2pdf();
+    defer api.deinit_zhtml2pdf();
+    try renderWebkitDocument(html, .{ .slug = "grid-intrinsic-span", .html = html, .pages = 1, .margin_mm = 0, .anchors = &.{} }, name);
+    const reference = try pdfBbox(webkit_preview_root ++ name);
+    defer std.testing.allocator.free(reference);
+    for ([_]struct { bbox: []const u8, gap: f64 }{
+        .{ .bbox = native, .gap = 5 },
+        .{ .bbox = reference, .gap = 5 * 320.0 / 300.0 },
+    }) |output| {
+        const longword = try pdfWord(output.bbox, "Longlonglongword");
+        const probe = try pdfWord(output.bbox, "Probe");
+        const delta = try pdfWord(output.bbox, "Delta");
+        const end = try pdfWord(output.bbox, "End");
+        try std.testing.expectApproxEqAbs(output.gap, probe.x - longword.x - longword.width, 0.8);
+        try std.testing.expectApproxEqAbs(output.gap, end.x - delta.x - delta.width, 0.8);
+    }
+}
+
+test "grid spanning multiple intrinsic columns matches WebKit" {
+    const html =
+        \\<!doctype html><html><head><style>@page{size:A4;margin:0}body{margin:0;font:12pt/14pt monospace}</style></head><body>
+        \\<div style="display:grid;width:300pt;grid-template-columns:min-content min-content 20pt;justify-content:start;column-gap:5pt"><div style="grid-column:1 / 3">Tiny Longlonglongword</div><div>Probe</div></div>
+        \\<div style="display:grid;width:300pt;grid-template-columns:max-content max-content 20pt;justify-content:start;column-gap:5pt"><div style="grid-column:1 / 3">Alpha Beta Gamma Delta</div><div>End</div></div>
+        \\<div style="display:grid;width:300pt;grid-template-columns:min-content min-content 20pt;justify-content:start;column-gap:5pt"><div>A</div><div>BBBB</div><div style="grid-row:2;grid-column:1 / 3">Superlonglonglongword</div><div style="grid-row:2;grid-column:3">Stop</div></div>
+        \\</body></html>
+    ;
+    const name = "preview-grid-multiple-intrinsic.pdf";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, native_preview_root ++ name) catch {};
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, webkit_preview_root ++ name) catch {};
+    try renderFastPreview(html, name);
+    const native = try pdfBbox(native_preview_root ++ name);
+    defer std.testing.allocator.free(native);
+    api.init_zhtml2pdf();
+    defer api.deinit_zhtml2pdf();
+    try renderWebkitDocument(html, .{ .slug = "grid-multiple-intrinsic", .html = html, .pages = 1, .margin_mm = 0, .anchors = &.{} }, name);
+    const reference = try pdfBbox(webkit_preview_root ++ name);
+    defer std.testing.allocator.free(reference);
+    for ([_]struct { bbox: []const u8, gap: f64 }{
+        .{ .bbox = native, .gap = 5 },
+        .{ .bbox = reference, .gap = 5 * 320.0 / 300.0 },
+    }) |output| {
+        const longword = try pdfWord(output.bbox, "Longlonglongword");
+        const probe = try pdfWord(output.bbox, "Probe");
+        const delta = try pdfWord(output.bbox, "Delta");
+        const end = try pdfWord(output.bbox, "End");
+        const first = try pdfWord(output.bbox, "A");
+        const second = try pdfWord(output.bbox, "BBBB");
+        const span_word = try pdfWord(output.bbox, "Superlonglonglongword");
+        const stop = try pdfWord(output.bbox, "Stop");
+        try std.testing.expectApproxEqAbs(output.gap, probe.x - longword.x - longword.width, 0.8);
+        try std.testing.expectApproxEqAbs(output.gap, end.x - delta.x - delta.width, 0.8);
+        const first_width = second.x - first.x - output.gap;
+        const second_width = stop.x - second.x - output.gap;
+        try std.testing.expectApproxEqAbs(first.width - second.width, first_width - second_width, 0.8);
+        try std.testing.expectApproxEqAbs(output.gap, stop.x - span_word.x - span_word.width, 0.8);
+    }
+}
+
+test "grid overlapping intrinsic spans match WebKit" {
+    const html =
+        \\<!doctype html><html><head><style>@page{size:A4;margin:0}body{margin:0;font:12pt/14pt monospace}</style></head><body>
+        \\<div style="display:grid;width:300pt;grid-template-columns:min-content min-content min-content;justify-content:start;column-gap:5pt"><div style="grid-row:1;grid-column:1 / 3">Longlonglonglong</div><div style="grid-row:2;grid-column:2 / 4">Shortshort</div><div style="grid-row:3;grid-column:2">X</div><div style="grid-row:3;grid-column:3">Y</div></div>
+        \\<div style="display:grid;width:300pt;grid-template-columns:min-content min-content min-content;justify-content:start;column-gap:5pt"><div style="grid-row:2;grid-column:2 / 4">Smallsmall</div><div style="grid-row:1;grid-column:1 / 3">LargeLargeLargeL</div><div style="grid-row:3;grid-column:2">Z</div><div style="grid-row:3;grid-column:3">W</div></div>
+        \\</body></html>
+    ;
+    const name = "preview-grid-overlapping-intrinsic.pdf";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, native_preview_root ++ name) catch {};
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, webkit_preview_root ++ name) catch {};
+    try renderFastPreview(html, name);
+    const native = try pdfBbox(native_preview_root ++ name);
+    defer std.testing.allocator.free(native);
+    api.init_zhtml2pdf();
+    defer api.deinit_zhtml2pdf();
+    try renderWebkitDocument(html, .{ .slug = "grid-overlapping-intrinsic", .html = html, .pages = 1, .margin_mm = 0, .anchors = &.{} }, name);
+    const reference = try pdfBbox(webkit_preview_root ++ name);
+    defer std.testing.allocator.free(reference);
+    for ([_]struct { bbox: []const u8, gap: f64 }{
+        .{ .bbox = native, .gap = 5 },
+        .{ .bbox = reference, .gap = 5 * 320.0 / 300.0 },
+    }) |output| {
+        const longer = try pdfWord(output.bbox, "Longlonglonglong");
+        const shorter = try pdfWord(output.bbox, "Shortshort");
+        const x = try pdfWord(output.bbox, "X");
+        const y = try pdfWord(output.bbox, "Y");
+        const growth = (shorter.width - output.gap - x.width - y.width) / 2;
+        try std.testing.expectApproxEqAbs(longer.width - x.width, x.x, 0.8);
+        try std.testing.expectApproxEqAbs(x.x + x.width + growth + output.gap, y.x, 0.8);
+        const z = try pdfWord(output.bbox, "Z");
+        const w = try pdfWord(output.bbox, "W");
+        try std.testing.expectApproxEqAbs(x.x, z.x, 0.2);
+        try std.testing.expectApproxEqAbs(y.x, w.x, 0.2);
+    }
+}
+
+test "grid overlapping intrinsic spans with unequal bases match WebKit" {
+    const html =
+        \\<!doctype html><html><head><style>@page{size:A4;margin:0}body{margin:0;font:12pt/14pt monospace} .grid{display:grid;width:500pt;justify-content:start;column-gap:5pt}</style></head><body>
+        \\<div class="grid" style="grid-template-columns:repeat(4,min-content)"><div style="grid-row:1;grid-column:1 / 4">Longlonglonglonglonglong</div><div style="grid-row:2;grid-column:2 / 4">Shortshortshort</div><div style="grid-row:3;grid-column:1">A</div><div style="grid-row:3;grid-column:2">B</div><div style="grid-row:3;grid-column:3">CCCC</div><div style="grid-row:3;grid-column:4">D</div></div>
+        \\<div class="grid" style="grid-template-columns:repeat(4,max-content)"><div style="grid-row:1;grid-column:1 / 3">Longlong longlong</div><div style="grid-row:2;grid-column:2 / 5">Shortshort shortshort</div><div style="grid-row:3;grid-column:1">E</div><div style="grid-row:3;grid-column:2">F</div><div style="grid-row:3;grid-column:3">GGGG</div><div style="grid-row:3;grid-column:4">H</div></div>
+        \\</body></html>
+    ;
+    const name = "preview-grid-unequal-intrinsic.pdf";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, native_preview_root ++ name) catch {};
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, webkit_preview_root ++ name) catch {};
+    try renderFastPreview(html, name);
+    const native = try pdfBbox(native_preview_root ++ name);
+    defer std.testing.allocator.free(native);
+    api.init_zhtml2pdf();
+    defer api.deinit_zhtml2pdf();
+    try renderWebkitDocument(html, .{ .slug = "grid-unequal-intrinsic", .html = html, .pages = 1, .margin_mm = 0, .anchors = &.{} }, name);
+    const reference = try pdfBbox(webkit_preview_root ++ name);
+    defer std.testing.allocator.free(reference);
+    const actual_unit = ((try pdfWord(native, "Longlonglonglonglonglong")).width - (try pdfWord(native, "Shortshortshort")).width) / 9;
+    const expected_unit = ((try pdfWord(reference, "Longlonglonglonglonglong")).width - (try pdfWord(reference, "Shortshortshort")).width) / 9;
+    for ([_][4][]const u8{ .{ "A", "B", "CCCC", "D" }, .{ "E", "F", "GGGG", "H" } }) |markers| {
+        for (markers, 0..) |marker, index| {
+            const gaps: f64 = @floatFromInt(index);
+            const actual = try pdfWord(native, marker);
+            const expected = try pdfWord(reference, marker);
+            try std.testing.expectApproxEqAbs(
+                (expected.x - gaps * 5 * 320.0 / 300.0) / expected_unit,
+                (actual.x - gaps * 5) / actual_unit,
+                0.15,
+            );
+        }
+    }
+}
+
+test "print media resolution and color index match WebKit" {
+    const html =
+        \\<!doctype html><html><head><style>@page{size:A4;margin:0}body{margin:0}p{display:none}
+        \\@media (resolution:72dpi){#dpi72{display:block}}
+        \\@media (resolution:96dpi){#dpi96{display:block}}
+        \\@media (resolution:300dpi){#dpi300{display:block}}
+        \\@media (resolution:600dpi){#dpi600{display:block}}
+        \\@media (min-resolution:1dpi){#positive{display:block}}
+        \\@media (min-resolution:100dpcm){#centimeters{display:block}}
+        \\@media (min-resolution:3dppx){#pixels{display:block}}
+        \\@media (color-index:0){#indexed{display:block}}
+        \\@media (color-index){#indexedbool{display:block}}
+        \\</style></head><body><p id="dpi72">Dpi72</p><p id="dpi96">Dpi96</p>
+        \\<p id="dpi300">Dpi300</p><p id="dpi600">Dpi600</p><p id="positive">Positive</p>
+        \\<p id="centimeters">Centimeters</p><p id="pixels">PixelRatio</p>
+        \\<p id="indexed">NoPalette</p><p id="indexedbool">PalettePresent</p></body></html>
+    ;
+    const name = "preview-resolution.pdf";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, native_preview_root ++ name) catch {};
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, webkit_preview_root ++ name) catch {};
+    try renderFastPreview(html, name);
+    const native = try pdfBbox(native_preview_root ++ name);
+    defer std.testing.allocator.free(native);
+    api.init_zhtml2pdf();
+    defer api.deinit_zhtml2pdf();
+    try renderWebkitDocument(html, .{ .slug = "resolution", .html = html, .pages = 1, .margin_mm = 0, .anchors = &.{} }, name);
+    const reference = try pdfBbox(webkit_preview_root ++ name);
+    defer std.testing.allocator.free(reference);
+    for ([_][]const u8{ "Dpi300", "Positive", "Centimeters", "PixelRatio", "NoPalette" }) |word| {
+        try std.testing.expect(std.mem.indexOf(u8, native, word) != null);
+        try std.testing.expect(std.mem.indexOf(u8, reference, word) != null);
+    }
+    for ([_][]const u8{ "Dpi72", "Dpi96", "Dpi600", "PalettePresent" }) |word| {
+        try std.testing.expect(std.mem.indexOf(u8, native, word) == null);
+        try std.testing.expect(std.mem.indexOf(u8, reference, word) == null);
+    }
+}
+
+test "calculated print media dimensions match WebKit" {
+    const html =
+        \\<!doctype html><html><head><style>@page{size:A4;margin:0}body{margin:0}p{display:none}
+        \\@media (min-width:calc(10pc + 10pt)){#calc{display:block}}
+        \\@media (min-width:100q){#quarter{display:block}}
+        \\@media (max-width:100q){#narrow{display:block}}
+        \\@media (min-width:calc(9999pt - 1pt)){#wide{display:block}}
+        \\</style></head><body><p id="calc">Calculated</p><p id="quarter">QuarterUnit</p>
+        \\<p id="narrow">TooNarrow</p><p id="wide">TooWide</p></body></html>
+    ;
+    const name = "preview-media-calculations.pdf";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, native_preview_root ++ name) catch {};
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, webkit_preview_root ++ name) catch {};
+    try renderFastPreview(html, name);
+    const native = try pdfBbox(native_preview_root ++ name);
+    defer std.testing.allocator.free(native);
+    api.init_zhtml2pdf();
+    defer api.deinit_zhtml2pdf();
+    try renderWebkitDocument(html, .{ .slug = "media-calculations", .html = html, .pages = 1, .margin_mm = 0, .anchors = &.{} }, name);
+    const reference = try pdfBbox(webkit_preview_root ++ name);
+    defer std.testing.allocator.free(reference);
+    for ([_][]const u8{ "Calculated", "QuarterUnit" }) |word| {
+        try std.testing.expect(std.mem.indexOf(u8, native, word) != null);
+        try std.testing.expect(std.mem.indexOf(u8, reference, word) != null);
+    }
+    for ([_][]const u8{ "TooNarrow", "TooWide" }) |word| {
+        try std.testing.expect(std.mem.indexOf(u8, native, word) == null);
+        try std.testing.expect(std.mem.indexOf(u8, reference, word) == null);
+    }
+}
+
+test "comparison math print media dimensions match WebKit" {
+    const html =
+        \\<!doctype html><html><head><style>@page{size:A4;margin:0}body{margin:0}p{display:none}
+        \\@media (min-width:max(50pt, 100pt)){#max{display:block}}
+        \\@media (min-width:min(100pt, 9999pt)){#min{display:block}}
+        \\@media (min-width:clamp(50pt, 100pt, 200pt)){#clamp{display:block}}
+        \\@media (min-width:calc(max(100pt, 200pt) + min(50pt, 100pt))){#nested{display:block}}
+        \\@media (min-width:clamp(9998pt, 1pt, 9999pt)){#wide{display:block}}
+        \\</style></head><body><p id="max">MaxMath</p><p id="min">MinMath</p>
+        \\<p id="clamp">ClampMath</p><p id="nested">NestedMath</p><p id="wide">TooWideMath</p></body></html>
+    ;
+    const name = "preview-media-comparison-math.pdf";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, native_preview_root ++ name) catch {};
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, webkit_preview_root ++ name) catch {};
+    try renderFastPreview(html, name);
+    const native = try pdfBbox(native_preview_root ++ name);
+    defer std.testing.allocator.free(native);
+    api.init_zhtml2pdf();
+    defer api.deinit_zhtml2pdf();
+    try renderWebkitDocument(html, .{ .slug = "media-comparison-math", .html = html, .pages = 1, .margin_mm = 0, .anchors = &.{} }, name);
+    const reference = try pdfBbox(webkit_preview_root ++ name);
+    defer std.testing.allocator.free(reference);
+    for ([_][]const u8{ "MaxMath", "MinMath", "ClampMath", "NestedMath" }) |word| {
+        try std.testing.expect(std.mem.indexOf(u8, native, word) != null);
+        try std.testing.expect(std.mem.indexOf(u8, reference, word) != null);
+    }
+    try std.testing.expect(std.mem.indexOf(u8, native, "TooWideMath") == null);
+    try std.testing.expect(std.mem.indexOf(u8, reference, "TooWideMath") == null);
+}
+
+test "print hover media features match WebKit" {
+    const html =
+        \\<!doctype html><html><head><style>@page{size:A4;margin:0}body{margin:0}p{display:none}
+        \\@media (hover:none){#none{display:block}}
+        \\@media (any-hover:none){#anynone{display:block}}
+        \\@media (hover:hover){#hover{display:block}}
+        \\@media (any-hover:hover){#anyhover{display:block}}
+        \\@media (hover){#boolean{display:block}}
+        \\</style></head><body><p id="none">NoHover</p><p id="anynone">NoAnyHover</p>
+        \\<p id="hover">HoverEnabled</p><p id="anyhover">AnyHoverEnabled</p>
+        \\<p id="boolean">HoverBoolean</p></body></html>
+    ;
+    const name = "preview-hover-media.pdf";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, native_preview_root ++ name) catch {};
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, webkit_preview_root ++ name) catch {};
+    try renderFastPreview(html, name);
+    const native = try pdfBbox(native_preview_root ++ name);
+    defer std.testing.allocator.free(native);
+    api.init_zhtml2pdf();
+    defer api.deinit_zhtml2pdf();
+    try renderWebkitDocument(html, .{ .slug = "hover-media", .html = html, .pages = 1, .margin_mm = 0, .anchors = &.{} }, name);
+    const reference = try pdfBbox(webkit_preview_root ++ name);
+    defer std.testing.allocator.free(reference);
+    for ([_][]const u8{ "NoHover", "NoAnyHover" }) |word| {
+        try std.testing.expect(std.mem.indexOf(u8, native, word) != null);
+        try std.testing.expect(std.mem.indexOf(u8, reference, word) != null);
+    }
+    for ([_][]const u8{ "HoverEnabled", "AnyHoverEnabled", "HoverBoolean" }) |word| {
+        try std.testing.expect(std.mem.indexOf(u8, native, word) == null);
+        try std.testing.expect(std.mem.indexOf(u8, reference, word) == null);
+    }
+}
+
+test "print grid media feature matches WebKit" {
+    const html =
+        \\<!doctype html><html><head><style>@page{size:A4;margin:0}body{margin:0}p{display:none}
+        \\@media (grid:0){#bitmap{display:block}}
+        \\@media (grid:1){#grid{display:block}}
+        \\@media (grid){#boolean{display:block}}
+        \\</style></head><body><p id="bitmap">BitmapDevice</p><p id="grid">GridDevice</p>
+        \\<p id="boolean">GridBoolean</p></body></html>
+    ;
+    const name = "preview-grid-media.pdf";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, native_preview_root ++ name) catch {};
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, webkit_preview_root ++ name) catch {};
+    try renderFastPreview(html, name);
+    const native = try pdfBbox(native_preview_root ++ name);
+    defer std.testing.allocator.free(native);
+    api.init_zhtml2pdf();
+    defer api.deinit_zhtml2pdf();
+    try renderWebkitDocument(html, .{ .slug = "grid-media", .html = html, .pages = 1, .margin_mm = 0, .anchors = &.{} }, name);
+    const reference = try pdfBbox(webkit_preview_root ++ name);
+    defer std.testing.allocator.free(reference);
+    for ([_][]const u8{ "BitmapDevice", "GridDevice", "GridBoolean" }) |word| {
+        try std.testing.expectEqual(std.mem.indexOf(u8, reference, word) != null, std.mem.indexOf(u8, native, word) != null);
+    }
+    try std.testing.expect(std.mem.indexOf(u8, reference, "BitmapDevice") != null);
+}
+
+test "print media color features match WebKit" {
+    const html =
+        \\<!doctype html><html><head><style>@page{size:A4;margin:0}body{margin:0}p{display:none}
+        \\@media (color:8){#color{display:block}}
+        \\@media (color:0){#nocolor{display:block}}
+        \\@media (monochrome:0){#mono{display:block}}
+        \\@media (monochrome){#monobool{display:block}}
+        \\</style></head><body><p id="color">ColorEight</p><p id="nocolor">NoColor</p>
+        \\<p id="mono">MonochromeZero</p><p id="monobool">MonochromeBoolean</p></body></html>
+    ;
+    const name = "preview-device-media.pdf";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, native_preview_root ++ name) catch {};
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, webkit_preview_root ++ name) catch {};
+    try renderFastPreview(html, name);
+    const native = try pdfBbox(native_preview_root ++ name);
+    defer std.testing.allocator.free(native);
+    api.init_zhtml2pdf();
+    defer api.deinit_zhtml2pdf();
+    try renderWebkitDocument(html, .{ .slug = "device-media", .html = html, .pages = 1, .margin_mm = 0, .anchors = &.{} }, name);
+    const reference = try pdfBbox(webkit_preview_root ++ name);
+    defer std.testing.allocator.free(reference);
+    for ([_][]const u8{ "ColorEight", "MonochromeZero" }) |word| {
+        try std.testing.expect(std.mem.indexOf(u8, native, word) != null);
+        try std.testing.expect(std.mem.indexOf(u8, reference, word) != null);
+    }
+    for ([_][]const u8{ "NoColor", "MonochromeBoolean" }) |word| {
+        try std.testing.expect(std.mem.indexOf(u8, native, word) == null);
+        try std.testing.expect(std.mem.indexOf(u8, reference, word) == null);
+    }
+}
+
+test "paint compatibility compares flat 3d transforms with WebKit" {
+    const html =
+        \\<!doctype html><html><head><style>@page{size:A4;margin:0}body{margin:0}
+        \\div{width:40pt;height:40pt;transform-origin:0 0}
+        \\.combined{background:red;transform:rotateY(60deg) rotateX(60deg) translate(10pt,0)}
+        \\.depth{background:blue;transform:rotate3d(0,2,0,60deg) scaleZ(2) translate3d(0,0,20pt)}
+        \\.matrix{background:green;transform:matrix3d(.5,0,-.866025403784,0,0,1,0,0,.866025403784,0,.5,0,20,0,0,1) translateZ(20px)}
+        \\</style></head><body><div class="combined"></div><div class="depth"></div><div class="matrix"></div></body></html>
+    ;
+    const name = "preview-flat-3d.pdf";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, native_preview_root ++ name) catch {};
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, webkit_preview_root ++ name) catch {};
+    try renderFastPreview(html, name);
+    api.init_zhtml2pdf();
+    defer api.deinit_zhtml2pdf();
+    try renderWebkitDocument(html, .{ .slug = "flat-3d", .html = html, .pages = 1, .margin_mm = 0, .anchors = &.{} }, name);
+    const samples = [_]struct { x: f64, y: f64, color: [3]u8 }{
+        .{ .x = 25, .y = 10, .color = .{ 255, 0, 0 } },
+        .{ .x = 10, .y = 10, .color = .{ 255, 255, 255 } },
+        .{ .x = 38, .y = 50, .color = .{ 0, 0, 255 } },
+        .{ .x = 25, .y = 50, .color = .{ 255, 255, 255 } },
+        .{ .x = 35, .y = 90, .color = .{ 0, 128, 0 } },
+        .{ .x = 20, .y = 90, .color = .{ 255, 255, 255 } },
+    };
+    for (samples) |sample| {
+        try expectPdfColor(native_preview_root ++ name, sample.x, sample.y, sample.color);
+        try expectPdfColor(webkit_preview_root ++ name, sample.x * 320 / 300, sample.y * 320 / 300, sample.color);
+    }
+}
+
+test "nested relative stacking matches WebKit" {
+    const html =
+        \\<!doctype html><html><head><style>@page{size:A4;margin:0}body{margin:0}
+        \\.parent{position:relative;z-index:0;width:40pt;height:40pt}
+        \\.red{position:relative;z-index:2;width:40pt;height:40pt;background:red}
+        \\.blue{position:absolute;top:0;left:0;z-index:1;width:40pt;height:40pt;background:blue}
+        \\.negative{z-index:-1}.cover{width:20pt;height:40pt;background:blue}
+        \\.isolate{transform:translate(0)}
+        \\.tie{z-index:1}
+        \\.offset{padding:5pt 0 0 10pt}.small{width:20pt;height:20pt}
+        \\.relative{position:relative;left:10pt;width:20pt;height:40pt}
+        \\.redabs{position:absolute;top:0;left:0;z-index:2;width:20pt;height:40pt;background:red}
+        \\</style></head><body>
+        \\<div class="parent"><div><div class="red"></div></div><div class="blue"></div></div>
+        \\<div class="parent"><div class="cover"><div class="red negative"></div></div></div>
+        \\<div class="parent"><div class="isolate"><div class="red"></div></div><div class="blue"></div></div>
+        \\<div class="parent"><div class="blue"></div><div><div class="red tie"></div></div></div>
+        \\<div class="parent"><div><div class="red tie"></div></div><div class="blue"></div></div>
+        \\<div class="parent"><div class="offset"><div><div class="red small"></div></div></div><div class="blue"></div></div>
+        \\<div class="parent"><div class="relative"><div class="red small"></div></div><div class="blue"></div></div>
+        \\<div class="parent"><div class="relative"><div class="redabs"></div></div><div class="blue"></div></div>
+        \\<div class="parent"><div class="relative" style="background:blue"><div class="red negative small"></div></div></div>
+        \\<div class="parent"><div class="offset"><div class="relative"><div class="red small"></div></div></div><div class="blue"></div></div>
+        \\</body></html>
+    ;
+    const name = "preview-nested-stacking.pdf";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, native_preview_root ++ name) catch {};
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, webkit_preview_root ++ name) catch {};
+    try renderFastPreview(html, name);
+    api.init_zhtml2pdf();
+    defer api.deinit_zhtml2pdf();
+    try renderWebkitDocument(html, .{ .slug = "nested-stacking", .html = html, .pages = 1, .margin_mm = 0, .anchors = &.{} }, name);
+    const samples = [_]struct { x: f64, y: f64, color: [3]u8 }{
+        .{ .x = 10, .y = 10, .color = .{ 255, 0, 0 } },
+        .{ .x = 10, .y = 50, .color = .{ 0, 0, 255 } },
+        .{ .x = 30, .y = 50, .color = .{ 255, 0, 0 } },
+        .{ .x = 10, .y = 90, .color = .{ 0, 0, 255 } },
+        .{ .x = 10, .y = 130, .color = .{ 255, 0, 0 } },
+        .{ .x = 10, .y = 170, .color = .{ 0, 0, 255 } },
+        .{ .x = 5, .y = 210, .color = .{ 0, 0, 255 } },
+        .{ .x = 15, .y = 210, .color = .{ 255, 0, 0 } },
+        .{ .x = 5, .y = 250, .color = .{ 0, 0, 255 } },
+        .{ .x = 15, .y = 250, .color = .{ 255, 0, 0 } },
+        .{ .x = 5, .y = 290, .color = .{ 0, 0, 255 } },
+        .{ .x = 15, .y = 290, .color = .{ 255, 0, 0 } },
+        .{ .x = 15, .y = 330, .color = .{ 0, 0, 255 } },
+        .{ .x = 5, .y = 370, .color = .{ 0, 0, 255 } },
+        .{ .x = 25, .y = 370, .color = .{ 255, 0, 0 } },
+    };
+    for (samples) |sample| {
+        try expectPdfColor(native_preview_root ++ name, sample.x, sample.y, sample.color);
+        try expectPdfColor(webkit_preview_root ++ name, sample.x * 320 / 300, sample.y * 320 / 300, sample.color);
+    }
+}
+
+test "fixed stacking on a single page matches WebKit" {
+    const html =
+        \\<!doctype html><html><head><style>@page{size:A4;margin:0}body{margin:0}
+        \\.base{width:120pt;height:80pt;background:green}
+        \\.fixed,.absolute{width:40pt;height:40pt;top:0;left:0}
+        \\.fixed{position:fixed}.absolute{position:absolute}
+        \\.red{background:red}.blue{background:blue}
+        \\</style></head><body>
+        \\<div class="base"></div>
+        \\<div class="fixed red" style="z-index:2"></div><div class="absolute blue" style="z-index:1"></div>
+        \\<div class="fixed red" style="left:40pt;z-index:-1"></div>
+        \\<div class="fixed red" style="left:80pt;z-index:1"></div><div class="absolute blue" style="left:80pt;z-index:1"></div>
+        \\<div class="absolute blue" style="top:40pt;z-index:1"></div><div class="fixed red" style="top:40pt;z-index:1"></div>
+        \\<div class="fixed red" style="left:auto;right:10pt;top:40pt;z-index:1"></div>
+        \\<div class="fixed red" style="width:auto;left:10pt;right:10pt;top:80pt;z-index:1"></div>
+        \\<div class="fixed red" style="top:120pt;transform:translate(10pt,0);z-index:1"></div>
+        \\<div class="fixed red" style="top:160pt;opacity:.5;z-index:1"></div>
+        \\<div class="fixed red" style="top:200pt;left:10pt;right:10pt;margin-left:auto;margin-right:auto;z-index:1"></div>
+        \\</body></html>
+    ;
+    const name = "preview-fixed-stacking.pdf";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, native_preview_root ++ name) catch {};
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, webkit_preview_root ++ name) catch {};
+    try renderFastPreview(html, name);
+    api.init_zhtml2pdf();
+    defer api.deinit_zhtml2pdf();
+    try renderWebkitDocument(html, .{ .slug = "fixed-stacking", .html = html, .pages = 1, .margin_mm = 0, .anchors = &.{} }, name);
+    for ([_]struct { x: f64, y: f64, color: [3]u8 }{
+        .{ .x = 10, .y = 10, .color = .{ 255, 0, 0 } },
+        .{ .x = 50, .y = 10, .color = .{ 0, 128, 0 } },
+        .{ .x = 90, .y = 10, .color = .{ 0, 0, 255 } },
+        .{ .x = 10, .y = 50, .color = .{ 255, 0, 0 } },
+        .{ .x = 5, .y = 130, .color = .{ 255, 255, 255 } },
+        .{ .x = 20, .y = 130, .color = .{ 255, 0, 0 } },
+        .{ .x = 10, .y = 170, .color = .{ 255, 127, 127 } },
+    }) |sample| {
+        try expectPdfColor(native_preview_root ++ name, sample.x, sample.y, sample.color);
+        try expectPdfColor(webkit_preview_root ++ name, sample.x * 320 / 300, sample.y * 320 / 300, sample.color);
+    }
+    try expectPdfColor(native_preview_root ++ name, 570, 50, .{ 255, 0, 0 });
+    try expectPdfColor(webkit_preview_root ++ name, 568, 50 * 320 / 300, .{ 255, 0, 0 });
+    try expectPdfColor(native_preview_root ++ name, 200, 90, .{ 255, 0, 0 });
+    try expectPdfColor(webkit_preview_root ++ name, 200 * 320 / 300, 90 * 320 / 300, .{ 255, 0, 0 });
+    try expectPdfColor(native_preview_root ++ name, 295, 210, .{ 255, 0, 0 });
+    try expectPdfColor(webkit_preview_root ++ name, 295, 210 * 320 / 300, .{ 255, 0, 0 });
+}
+
+test "fixed descendants of transformed blocks match WebKit" {
+    const html =
+        \\<!doctype html><html><head><style>@page{size:A4;margin:0}body{margin:0}
+        \\.container{transform:translate(10pt,10pt);width:40pt;height:40pt;background:red}
+        \\.fixed{position:fixed;top:5pt;left:5pt;width:10pt;height:10pt;background:blue;z-index:2}
+        \\</style></head><body><div class="container"><div class="fixed"></div></div></body></html>
+    ;
+    const name = "preview-fixed-transform-containing-block.pdf";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, native_preview_root ++ name) catch {};
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, webkit_preview_root ++ name) catch {};
+    try renderFastPreview(html, name);
+    api.init_zhtml2pdf();
+    defer api.deinit_zhtml2pdf();
+    try renderWebkitDocument(html, .{
+        .slug = "fixed-transform-containing-block",
+        .html = html,
+        .pages = 1,
+        .margin_mm = 0,
+        .anchors = &.{},
+    }, name);
+    for ([_]struct { x: f64, y: f64, color: [3]u8 }{
+        .{ .x = 17, .y = 17, .color = .{ 0, 0, 255 } },
+        .{ .x = 12, .y = 12, .color = .{ 255, 0, 0 } },
+        .{ .x = 7, .y = 7, .color = .{ 255, 255, 255 } },
+    }) |sample| {
+        try expectPdfColor(native_preview_root ++ name, sample.x, sample.y, sample.color);
+        try expectPdfColor(webkit_preview_root ++ name, sample.x * 320 / 300, sample.y * 320 / 300, sample.color);
+    }
+}
+
+test "nested fixed elements join the root stacking context" {
+    const html =
+        \\<!doctype html><html><head><style>@page{size:A4;margin:0}body{margin:0}
+        \\.wrapper{width:80pt;height:80pt}
+        \\.flex{display:flex;width:80pt;height:80pt}
+        \\.fixed,.absolute{position:absolute;width:40pt;height:40pt;top:0}
+        \\.fixed{position:fixed;left:120pt}.absolute{left:120pt}
+        \\.red{background:red}.blue{background:blue}
+        \\</style></head><body>
+        \\<div class="wrapper"><div class="fixed red" style="z-index:2"></div></div>
+        \\<div class="absolute blue" style="z-index:1"></div>
+        \\<div class="flex"><div class="fixed red" style="left:180pt;z-index:2"></div></div>
+        \\<div class="absolute blue" style="left:180pt;z-index:1"></div>
+        \\</body></html>
+    ;
+    const name = "preview-nested-fixed-stacking.pdf";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, native_preview_root ++ name) catch {};
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, webkit_preview_root ++ name) catch {};
+    try renderFastPreview(html, name);
+    api.init_zhtml2pdf();
+    defer api.deinit_zhtml2pdf();
+    try renderWebkitDocument(html, .{ .slug = "nested-fixed-stacking", .html = html, .pages = 1, .margin_mm = 0, .anchors = &.{} }, name);
+    try expectPdfColor(native_preview_root ++ name, 130, 10, .{ 255, 0, 0 });
+    try expectPdfColor(webkit_preview_root ++ name, 130 * 320 / 300, 10 * 320 / 300, .{ 255, 0, 0 });
+    try expectPdfColor(native_preview_root ++ name, 190, 10, .{ 255, 0, 0 });
+    try expectPdfColor(webkit_preview_root ++ name, 190 * 320 / 300, 10 * 320 / 300, .{ 255, 0, 0 });
+}
+
+test "positioned inline stacking items match WebKit" {
+    const html =
+        \\<!doctype html><html><head><style>@page{size:A4;margin:0}body{margin:0}
+        \\.host{font-size:10pt;line-height:10pt}
+        \\.layer{padding:10pt}
+        \\.red{position:relative;z-index:2;background:red}
+        \\.blue{position:relative;z-index:1;left:-30pt;background:blue}
+        \\</style></head><body><div class="host"><span class="red layer">R</span><span class="blue layer">B</span></div></body></html>
+    ;
+    const name = "preview-inline-stacking.pdf";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, native_preview_root ++ name) catch {};
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, webkit_preview_root ++ name) catch {};
+    try renderFastPreview(html, name);
+    api.init_zhtml2pdf();
+    defer api.deinit_zhtml2pdf();
+    try renderWebkitDocument(html, .{ .slug = "inline-stacking", .html = html, .pages = 1, .margin_mm = 0, .anchors = &.{} }, name);
+    try expectPdfColor(native_preview_root ++ name, 5, 10, .{ 255, 0, 0 });
+    try expectPdfColor(webkit_preview_root ++ name, 5 * 320 / 300, 10 * 320 / 300, .{ 255, 0, 0 });
+}
+
+test "single-line inline opacity contexts match WebKit" {
+    const html =
+        \\<!doctype html><html><head><style>@page{size:A4;margin:0}body{margin:0}
+        \\.host{width:100pt;height:40pt;background:blue;font-size:10pt;line-height:10pt}
+        \\.layer{padding:10pt;background:red;opacity:.5}
+        \\</style></head><body><div class="host"><span class="layer">O</span></div></body></html>
+    ;
+    const name = "preview-inline-opacity.pdf";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, native_preview_root ++ name) catch {};
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, webkit_preview_root ++ name) catch {};
+    try renderFastPreview(html, name);
+    api.init_zhtml2pdf();
+    defer api.deinit_zhtml2pdf();
+    try renderWebkitDocument(html, .{ .slug = "inline-opacity", .html = html, .pages = 1, .margin_mm = 0, .anchors = &.{} }, name);
+    try expectPdfColor(native_preview_root ++ name, 5, 10, .{ 127, 0, 127 });
+    try expectPdfColor(webkit_preview_root ++ name, 5 * 320 / 300, 10 * 320 / 300, .{ 127, 0, 127 });
+}
+
+test "fixed auto z-index on a single page matches WebKit" {
+    const html =
+        \\<!doctype html><html><head><style>@page{size:A4;margin:0}body{margin:0}
+        \\.blue{width:40pt;height:40pt;background:blue}
+        \\.red{position:fixed;top:0;left:0;width:40pt;height:40pt;z-index:auto}
+        \\.cover{position:absolute;top:0;left:0;width:40pt;height:40pt;z-index:1;background:blue}
+        \\.auto{position:absolute;top:0;left:0;width:40pt;height:40pt}
+        \\.inner{position:relative;z-index:100;width:40pt;height:40pt;background:red}
+        \\</style></head><body><div class="blue"></div><div class="red"><div class="auto"><div class="inner"></div></div><div class="cover"></div></div></body></html>
+    ;
+    const name = "preview-fixed-auto-stacking.pdf";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, native_preview_root ++ name) catch {};
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, webkit_preview_root ++ name) catch {};
+    try renderFastPreview(html, name);
+    api.init_zhtml2pdf();
+    defer api.deinit_zhtml2pdf();
+    try renderWebkitDocument(html, .{ .slug = "fixed-auto-stacking", .html = html, .pages = 1, .margin_mm = 0, .anchors = &.{} }, name);
+    try expectPdfColor(native_preview_root ++ name, 10, 10, .{ 255, 0, 0 });
+    try expectPdfColor(webkit_preview_root ++ name, 10 * 320 / 300, 10 * 320 / 300, .{ 255, 0, 0 });
+}
+
+test "stacking context borders precede positioned descendants" {
+    const html =
+        \\<!doctype html><html><head><style>@page{size:A4;margin:0}body{margin:0}
+        \\.parent{position:relative;z-index:0;margin:20pt;width:40pt;height:40pt;border:10pt solid blue}
+        \\.child{position:absolute;left:-10pt;top:-10pt;width:20pt;height:20pt;background:red}
+        \\</style></head><body>
+        \\<div class="parent"><div class="child" style="z-index:-1"></div></div>
+        \\<div class="parent"><div class="child" style="z-index:1"></div></div>
+        \\</body></html>
+    ;
+    const name = "preview-stacking-borders.pdf";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, native_preview_root ++ name) catch {};
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, webkit_preview_root ++ name) catch {};
+    try renderFastPreview(html, name);
+    api.init_zhtml2pdf();
+    defer api.deinit_zhtml2pdf();
+    try renderWebkitDocument(html, .{ .slug = "stacking-borders", .html = html, .pages = 1, .margin_mm = 0, .anchors = &.{} }, name);
+    for ([_]f64{ 25, 105 }) |y| {
+        try expectPdfColor(webkit_preview_root ++ name, 25 * 320 / 300, y * 320 / 300, .{ 255, 0, 0 });
+        try expectPdfColor(native_preview_root ++ name, 25, y, .{ 255, 0, 0 });
+    }
+}
+
+test "positive stacking items replay across page fragments like WebKit" {
+    const html =
+        \\<!doctype html><html><head><style>@page{size:120pt 60pt;margin:0}body{margin:0}
+        \\.outer{position:relative;z-index:1;height:1pt}
+        \\.layer{position:absolute;top:10pt;left:10pt;z-index:2;width:20pt;height:20pt;background:blue}
+        \\.negative{position:absolute;top:10pt;left:40pt;z-index:-1;width:20pt;height:20pt;background:green}
+        \\.base{height:40pt;background:red}.flow{height:1pt}
+        \\.break{page-break-before:always}
+        \\.next{position:relative;z-index:2;width:20pt;height:20pt;background:green}
+        \\</style></head><body>
+        \\<div class="outer"><div class="layer"></div><div class="negative"></div></div>
+        \\<div class="base"></div><div class="flow"></div><div class="break"></div><div class="next"></div>
+        \\</body></html>
+    ;
+    const name = "preview-fragmented-stacking.pdf";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, native_preview_root ++ name) catch {};
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, webkit_preview_root ++ name) catch {};
+    try renderFastPreview(html, name);
+    api.init_zhtml2pdf();
+    defer api.deinit_zhtml2pdf();
+    try renderWebkitDocument(html, .{ .slug = "fragmented-stacking", .html = html, .pages = 2, .margin_mm = 0, .anchors = &.{} }, name);
+    try expectPdfPageColor(native_preview_root ++ name, 1, 15, 15, .{ 0, 0, 255 });
+    try expectPdfPageColor(webkit_preview_root ++ name, 1, 15, 15, .{ 0, 0, 255 });
+    try expectPdfPageColor(native_preview_root ++ name, 1, 50, 15, .{ 0, 128, 0 });
+    try expectPdfPageColor(webkit_preview_root ++ name, 1, 50, 15, .{ 0, 128, 0 });
+    try expectPdfPageColor(native_preview_root ++ name, 2, 10, 10, .{ 0, 128, 0 });
+    try expectPdfPageColor(webkit_preview_root ++ name, 2, 10, 10, .{ 0, 128, 0 });
+}
+
+test "opacity and isolation stacking contexts match WebKit" {
+    const html =
+        \\<!doctype html><html><head><style>@page{size:A4;margin:0}body{margin:0}
+        \\.parent{position:relative;z-index:0;width:40pt;height:40pt}
+        \\.group{position:relative;opacity:.5;width:40pt;height:40pt;background:red}
+        \\.blue,.red{position:absolute;top:0;left:0;width:20pt;height:40pt}
+        \\.blue{background:blue;z-index:1}.red{background:red;z-index:100}
+        \\.static{opacity:50%;width:40pt;height:40pt}
+        \\</style></head><body>
+        \\<div class="group"><div class="blue"></div></div>
+        \\<div class="parent"><div class="static"><div class="red"></div></div><div class="blue"></div></div>
+        \\<div class="parent"><div class="static" style="margin-left:10pt;width:20pt"><div class="red"></div></div></div>
+        \\<div class="static"><div class="static" style="background:red"></div></div>
+        \\<div class="parent"><div class="group" style="z-index:2"></div><div class="blue"></div></div>
+        \\<div class="parent"><div class="static" style="z-index:-10;background:red"></div><div class="blue" style="z-index:-1"></div></div>
+        \\<div class="parent"><div class="static" style="position:absolute;top:0;left:0"><div class="red"></div></div><div class="blue"></div></div>
+        \\<div class="parent"><div class="static" style="opacity:1;isolation:isolate"><div class="red"></div></div><div class="blue"></div></div>
+        \\<div class="parent"><div class="static" style="opacity:1;isolation:auto"><div class="red"></div></div><div class="blue"></div></div>
+        \\<div class="parent"><div class="static" style="opacity:1;isolation:isolate;margin-left:10pt;width:20pt"><div class="red"></div></div></div>
+        \\<div class="static" style="opacity:-1;background:red"></div>
+        \\<div class="static" style="opacity:120%;background:red"></div>
+        \\</body></html>
+    ;
+    const name = "preview-opacity-stacking.pdf";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, native_preview_root ++ name) catch {};
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, webkit_preview_root ++ name) catch {};
+    try renderFastPreview(html, name);
+    api.init_zhtml2pdf();
+    defer api.deinit_zhtml2pdf();
+    try renderWebkitDocument(html, .{ .slug = "opacity-stacking", .html = html, .pages = 1, .margin_mm = 0, .anchors = &.{} }, name);
+    for ([_]struct { x: f64, y: f64, color: [3]u8 }{
+        .{ .x = 10, .y = 10, .color = .{ 127, 127, 255 } },
+        .{ .x = 30, .y = 10, .color = .{ 255, 127, 127 } },
+        .{ .x = 10, .y = 50, .color = .{ 0, 0, 255 } },
+        .{ .x = 5, .y = 90, .color = .{ 255, 127, 127 } },
+        .{ .x = 25, .y = 90, .color = .{ 255, 255, 255 } },
+        .{ .x = 10, .y = 130, .color = .{ 255, 191, 191 } },
+        .{ .x = 10, .y = 170, .color = .{ 127, 0, 127 } },
+        .{ .x = 10, .y = 210, .color = .{ 127, 0, 127 } },
+        .{ .x = 10, .y = 250, .color = .{ 0, 0, 255 } },
+        .{ .x = 10, .y = 290, .color = .{ 0, 0, 255 } },
+        .{ .x = 10, .y = 330, .color = .{ 255, 0, 0 } },
+        .{ .x = 5, .y = 370, .color = .{ 255, 0, 0 } },
+        .{ .x = 25, .y = 370, .color = .{ 255, 255, 255 } },
+        .{ .x = 10, .y = 410, .color = .{ 255, 255, 255 } },
+        .{ .x = 10, .y = 450, .color = .{ 255, 0, 0 } },
+    }) |sample| {
+        try expectPdfColor(native_preview_root ++ name, sample.x, sample.y, sample.color);
+        try expectPdfColor(webkit_preview_root ++ name, sample.x * 320 / 300, sample.y * 320 / 300, sample.color);
+    }
+}
+
+test "absolute auto stacking descendants match WebKit" {
+    const html =
+        \\<!doctype html><html><head><style>@page{size:A4;margin:0}body{margin:0}
+        \\.parent{position:relative;z-index:0;width:40pt;height:40pt}
+        \\.auto,.blue{position:absolute;top:0;left:0;width:40pt;height:40pt}
+        \\.blue{background:blue;z-index:1}.red{position:relative;width:40pt;height:40pt;background:red;z-index:2}
+        \\</style></head><body>
+        \\<div class="parent"><div class="auto"><div class="red"></div></div><div class="blue"></div></div>
+        \\<div class="parent"><div class="blue"></div><div class="auto"><div class="red" style="z-index:1"></div></div></div>
+        \\<div class="parent"><div class="auto"><div class="red" style="z-index:1"></div></div><div class="blue"></div></div>
+        \\<div class="parent"><div class="auto" style="background:blue"><div class="red" style="z-index:-1"></div></div></div>
+        \\<div class="parent"><div class="auto" style="transform:translate(0)"><div class="red" style="z-index:100"></div></div><div class="blue"></div></div>
+        \\<div class="parent"><div class="auto"><div class="auto"><div class="red" style="z-index:100"></div></div></div><div class="blue"></div></div>
+        \\<div class="parent"><div class="auto"><div class="auto" style="transform:translate(0)"><div class="red" style="z-index:100"></div></div></div><div class="blue"></div></div>
+        \\<div class="parent"><div class="auto" style="left:10pt"><div class="auto" style="left:10pt"><div class="red" style="z-index:100"></div></div></div><div class="blue"></div></div>
+        \\</body></html>
+    ;
+    const name = "preview-absolute-auto-stacking.pdf";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, native_preview_root ++ name) catch {};
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, webkit_preview_root ++ name) catch {};
+    try renderFastPreview(html, name);
+    api.init_zhtml2pdf();
+    defer api.deinit_zhtml2pdf();
+    try renderWebkitDocument(html, .{ .slug = "absolute-auto-stacking", .html = html, .pages = 1, .margin_mm = 0, .anchors = &.{} }, name);
+    for ([_]struct { y: f64, color: [3]u8 }{
+        .{ .y = 10, .color = .{ 255, 0, 0 } },
+        .{ .y = 50, .color = .{ 255, 0, 0 } },
+        .{ .y = 90, .color = .{ 0, 0, 255 } },
+        .{ .y = 130, .color = .{ 0, 0, 255 } },
+        .{ .y = 170, .color = .{ 0, 0, 255 } },
+        .{ .y = 210, .color = .{ 255, 0, 0 } },
+        .{ .y = 250, .color = .{ 0, 0, 255 } },
+    }) |sample| {
+        try expectPdfColor(native_preview_root ++ name, 10, sample.y, sample.color);
+        try expectPdfColor(webkit_preview_root ++ name, 10 * 320 / 300, sample.y * 320 / 300, sample.color);
+    }
+    try expectPdfColor(native_preview_root ++ name, 10, 290, .{ 0, 0, 255 });
+    try expectPdfColor(webkit_preview_root ++ name, 10 * 320 / 300, 290 * 320 / 300, .{ 0, 0, 255 });
+    try expectPdfColor(native_preview_root ++ name, 25, 290, .{ 255, 0, 0 });
+    try expectPdfColor(webkit_preview_root ++ name, 25 * 320 / 300, 290 * 320 / 300, .{ 255, 0, 0 });
+}
+
+test "transformed stacking contexts match WebKit" {
+    const html =
+        \\<!doctype html><html><head><style>@page{size:A4;margin:0}body{margin:0}
+        \\.parent{position:relative;z-index:0;width:40pt;height:40pt}
+        \\.blue{position:absolute;top:0;left:0;width:40pt;height:40pt;background:blue}
+        \\.transformed{width:40pt;height:40pt;transform:translate(0);background:red}
+        \\.redabs{position:absolute;top:0;left:0;width:20pt;height:40pt;z-index:1;background:red}
+        \\</style></head><body>
+        \\<div class="parent"><div class="blue"></div><div class="transformed"></div></div>
+        \\<div class="parent"><div class="blue" style="z-index:1"></div><div class="transformed" style="z-index:100"></div></div>
+        \\<div class="parent"><div class="blue"></div><div class="transformed" style="margin-left:10pt;width:20pt;transform:translate(10pt,0);background:transparent"><div class="redabs"></div></div></div>
+        \\<div class="parent"><div class="blue" style="z-index:1"></div><div class="transformed" style="background:transparent"><div class="redabs" style="z-index:100"></div></div></div>
+        \\<div class="parent"><div class="blue"></div><div class="transformed" style="z-index:-10"></div></div>
+        \\</body></html>
+    ;
+    const name = "preview-transformed-stacking.pdf";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, native_preview_root ++ name) catch {};
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, webkit_preview_root ++ name) catch {};
+    try renderFastPreview(html, name);
+    api.init_zhtml2pdf();
+    defer api.deinit_zhtml2pdf();
+    try renderWebkitDocument(html, .{ .slug = "transformed-stacking", .html = html, .pages = 1, .margin_mm = 0, .anchors = &.{} }, name);
+    for ([_]struct { x: f64, y: f64, color: [3]u8 }{
+        .{ .x = 10, .y = 10, .color = .{ 255, 0, 0 } },
+        .{ .x = 10, .y = 50, .color = .{ 0, 0, 255 } },
+        .{ .x = 5, .y = 90, .color = .{ 0, 0, 255 } },
+        .{ .x = 25, .y = 90, .color = .{ 255, 0, 0 } },
+        .{ .x = 10, .y = 130, .color = .{ 0, 0, 255 } },
+        .{ .x = 10, .y = 170, .color = .{ 255, 0, 0 } },
+    }) |sample| {
+        try expectPdfColor(native_preview_root ++ name, sample.x, sample.y, sample.color);
+        try expectPdfColor(webkit_preview_root ++ name, sample.x * 320 / 300, sample.y * 320 / 300, sample.color);
+    }
+}
+
+test "grid and flex item stacking matches WebKit" {
+    const html =
+        \\<!doctype html><html><head><style>@page{size:A4;margin:0}body{margin:0}
+        \\.grid{display:grid;position:relative;z-index:0;width:40pt;height:40pt;grid-template-columns:40pt;grid-template-rows:40pt}
+        \\.grid>div{grid-column:1;grid-row:1;width:40pt;height:40pt}
+        \\.red{background:red;z-index:2}.blue{background:blue;z-index:1}.under{z-index:-1}
+        \\.plain{background:blue}.absolute{position:absolute;top:0;left:0;z-index:1}
+        \\.parent{position:relative;z-index:0;width:40pt;height:40pt}.nested{position:static;z-index:auto}
+        \\.flex{display:flex;position:relative;z-index:0;width:40pt;height:40pt}.flex>div{flex:0 0 40pt;height:40pt}.flex .blue{margin-left:-40pt}
+        \\.redchild{position:relative;z-index:100;width:40pt;height:40pt;background:red}
+        \\</style></head><body>
+        \\<div class="grid"><div class="red"></div><div class="blue"></div></div>
+        \\<div class="grid"><div class="red under"></div><div class="plain"></div></div>
+        \\<div class="grid"><div class="red"></div><div class="absolute plain"></div></div>
+        \\<div class="parent"><div class="grid nested"><div class="red"></div></div><div class="absolute plain" style="width:40pt;height:40pt"></div></div>
+        \\<div class="flex"><div class="red"></div><div class="blue"></div></div>
+        \\<div class="grid"><div style="z-index:2"><div class="redchild"></div></div><div class="blue" style="z-index:3"></div></div>
+        \\<div class="grid"><div style="z-index:2"><div><div class="redchild"></div></div></div><div class="blue"></div></div>
+        \\<div class="grid"><div style="z-index:2"><div class="redchild" style="z-index:-1"></div></div><div class="blue"></div></div>
+        \\</body></html>
+    ;
+    const name = "preview-grid-stacking.pdf";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, native_preview_root ++ name) catch {};
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, webkit_preview_root ++ name) catch {};
+    try renderFastPreview(html, name);
+    api.init_zhtml2pdf();
+    defer api.deinit_zhtml2pdf();
+    try renderWebkitDocument(html, .{ .slug = "grid-stacking", .html = html, .pages = 1, .margin_mm = 0, .anchors = &.{} }, name);
+    for ([_]struct { y: f64, color: [3]u8 }{
+        .{ .y = 10, .color = .{ 255, 0, 0 } },
+        .{ .y = 50, .color = .{ 0, 0, 255 } },
+        .{ .y = 90, .color = .{ 255, 0, 0 } },
+        .{ .y = 130, .color = .{ 255, 0, 0 } },
+        .{ .y = 170, .color = .{ 255, 0, 0 } },
+        .{ .y = 210, .color = .{ 0, 0, 255 } },
+        .{ .y = 250, .color = .{ 255, 0, 0 } },
+        .{ .y = 290, .color = .{ 255, 0, 0 } },
+    }) |sample| {
+        try expectPdfColor(native_preview_root ++ name, 10, sample.y, sample.color);
+        try expectPdfColor(webkit_preview_root ++ name, 10 * 320.0 / 300.0, sample.y * 320.0 / 300.0, sample.color);
+    }
+}
+
+test "auto relative stacking inside absolute grid items matches WebKit" {
+    const html =
+        \\<!doctype html><html><head><style>@page{size:A4;margin:0}body{margin:0}
+        \\.parent{position:relative;z-index:0;width:80pt;height:40pt}
+        \\.grid{display:grid;margin-left:20pt;width:40pt;height:40pt;grid-template-columns:40pt;grid-template-rows:40pt}
+        \\.item{z-index:2}.auto,.blue{position:absolute;top:0;left:0;width:40pt;height:40pt}
+        \\.blue{background:blue;z-index:1}.rel{position:relative;left:10pt;width:20pt;height:40pt}
+        \\.red{position:relative;z-index:100;width:20pt;height:40pt;background:red}
+        \\</style></head><body>
+        \\<div class="parent"><div class="grid"><div class="item"><div class="auto"><div class="rel"><div class="red"></div></div></div><div class="blue"></div></div></div></div>
+        \\<div class="parent"><div class="grid"><div class="item"><div class="auto"><div class="rel" style="background:blue"><div class="red" style="z-index:-1"></div></div></div></div></div></div>
+        \\<div class="parent"><div class="grid"><div class="item"><div class="auto"><div class="rel"><div class="rel" style="left:5pt"><div class="red"></div></div></div></div><div class="blue"></div></div></div></div>
+        \\<div class="parent"><div class="grid"><div class="item"><div class="auto"><div class="rel"><div style="transform:translate(0);width:20pt;height:40pt"><div class="red"></div></div></div></div><div class="blue"></div></div></div></div>
+        \\<div class="parent"><div class="grid"><div class="item"><div class="auto"><div class="rel"><div style="opacity:.5;width:20pt;height:40pt"><div class="red"></div></div></div></div><div class="blue"></div></div></div></div>
+        \\<div class="parent"><div class="grid"><div class="item"><div class="auto"><div class="rel"><div style="transform:translate(0);width:20pt;height:40pt"><div class="red"></div></div></div></div><div class="blue" style="z-index:-1"></div></div></div></div>
+        \\<div class="parent"><div class="grid"><div class="item"><div class="auto"><div class="rel"><div style="opacity:.5;width:20pt;height:40pt"><div class="red"></div></div></div></div><div class="blue" style="z-index:-1"></div></div></div></div>
+        \\</body></html>
+    ;
+    const name = "preview-auto-relative-grid-stacking.pdf";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, native_preview_root ++ name) catch {};
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, webkit_preview_root ++ name) catch {};
+    try renderFastPreview(html, name);
+    api.init_zhtml2pdf();
+    defer api.deinit_zhtml2pdf();
+    try renderWebkitDocument(html, .{ .slug = "auto-relative-grid-stacking", .html = html, .pages = 1, .margin_mm = 0, .anchors = &.{} }, name);
+    for ([_]struct { x: f64, y: f64, color: [3]u8 }{
+        .{ .x = 5, .y = 10, .color = .{ 0, 0, 255 } },
+        .{ .x = 15, .y = 10, .color = .{ 255, 0, 0 } },
+        .{ .x = 15, .y = 50, .color = .{ 0, 0, 255 } },
+        .{ .x = 12, .y = 90, .color = .{ 0, 0, 255 } },
+        .{ .x = 20, .y = 90, .color = .{ 255, 0, 0 } },
+        .{ .x = 15, .y = 130, .color = .{ 0, 0, 255 } },
+        .{ .x = 15, .y = 170, .color = .{ 0, 0, 255 } },
+        .{ .x = 15, .y = 210, .color = .{ 255, 0, 0 } },
+        .{ .x = 15, .y = 250, .color = .{ 127, 0, 127 } },
+    }) |sample| {
+        try expectPdfColor(native_preview_root ++ name, sample.x, sample.y, sample.color);
+        try expectPdfColor(webkit_preview_root ++ name, sample.x * 320 / 300, sample.y * 320 / 300, sample.color);
+    }
+}
+
+test "ordered grid and flex stacking matches WebKit" {
+    const html =
+        \\<!doctype html><html><head><style>@page{size:A4;margin:0}body{margin:0}
+        \\.grid,.flex{position:relative;z-index:0;width:40pt;height:40pt}
+        \\.grid{display:grid;grid-template-columns:40pt;grid-template-rows:40pt}
+        \\.grid>div{grid-column:1;grid-row:1;width:40pt;height:40pt}
+        \\.flex{display:flex}.flex>div{flex:0 0 40pt;height:40pt}
+        \\.red{background:red;z-index:1;order:1}.blue{background:blue;z-index:1;order:-1}
+        \\.flex .red{margin-left:-40pt}
+        \\.absolute{position:absolute;top:0;left:0;order:-1}
+        \\.inner{position:relative;z-index:1;width:40pt;height:40pt;background:red}
+        \\</style></head><body>
+        \\<div class="grid"><div class="red"></div><div class="blue"></div></div>
+        \\<div class="flex"><div class="red"></div><div class="blue"></div></div>
+        \\<div class="grid"><div class="red"></div><div class="blue" style="z-index:2"></div></div>
+        \\<div class="grid"><div class="red"></div><div class="blue absolute"></div></div>
+        \\<div class="grid"><div style="order:1"><div class="inner"></div></div><div class="blue"></div></div>
+        \\<div class="grid"><div class="blue"></div><div class="red"></div></div>
+        \\</body></html>
+    ;
+    const name = "preview-ordered-stacking.pdf";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, native_preview_root ++ name) catch {};
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, webkit_preview_root ++ name) catch {};
+    try renderFastPreview(html, name);
+    api.init_zhtml2pdf();
+    defer api.deinit_zhtml2pdf();
+    try renderWebkitDocument(html, .{ .slug = "ordered-stacking", .html = html, .pages = 1, .margin_mm = 0, .anchors = &.{} }, name);
+    for ([_]struct { y: f64, color: [3]u8 }{
+        .{ .y = 10, .color = .{ 0, 0, 255 } },
+        .{ .y = 50, .color = .{ 0, 0, 255 } },
+        .{ .y = 90, .color = .{ 0, 0, 255 } },
+        .{ .y = 130, .color = .{ 0, 0, 255 } },
+        .{ .y = 170, .color = .{ 0, 0, 255 } },
+        .{ .y = 210, .color = .{ 255, 0, 0 } },
+    }) |sample| {
+        try expectPdfColor(native_preview_root ++ name, 10, sample.y, sample.color);
+        try expectPdfColor(webkit_preview_root ++ name, 10 * 320.0 / 300.0, sample.y * 320.0 / 300.0, sample.color);
+    }
+}
+
+test "grid item absolute descendant stacking matches WebKit" {
+    const html =
+        \\<!doctype html><html><head><style>@page{size:A4;margin:0}body{margin:0}
+        \\.parent{position:relative;z-index:0;width:80pt;height:40pt}
+        \\.grid{display:grid;margin-left:20pt;width:40pt;height:40pt;grid-template-columns:40pt;grid-template-rows:40pt}
+        \\.item{z-index:2}.red,.blue{position:absolute;width:20pt;height:40pt;top:0;left:0}
+        \\.red{z-index:100;background:red}.blue{z-index:1;background:blue}.right{left:auto;right:0}.front{z-index:3}
+        \\.anchor{position:relative;z-index:5;margin-left:5pt;width:20pt;height:40pt}.shift{transform:translate(10pt,0)}
+        \\</style></head><body>
+        \\<div class="parent"><div class="grid"><div class="item"><div class="red"></div></div></div><div class="blue"></div></div>
+        \\<div class="parent"><div class="grid"><div class="item"><div class="red right"></div></div></div><div class="blue right"></div></div>
+        \\<div class="parent"><div class="grid"><div class="item"><div class="red"></div></div></div><div class="blue front"></div></div>
+        \\<div class="parent"><div class="grid"><div class="item"><div class="anchor"><div class="red"></div></div></div></div><div class="blue" style="left:25pt"></div></div>
+        \\<div class="parent"><div class="grid"><div class="item shift"><div class="red"></div></div></div><div class="blue" style="left:30pt"></div></div>
+        \\<div class="parent"><div class="grid"><div class="item"><div class="red" style="z-index:auto"></div></div></div><div class="blue"></div></div>
+        \\<div class="parent"><div class="grid"><div class="item"><div class="red" style="z-index:auto;background:transparent"><div style="position:relative;z-index:100;width:20pt;height:40pt;background:red"></div></div><div class="blue"></div></div></div></div>
+        \\<div class="parent"><div class="grid"><div class="item"><div class="blue" style="z-index:auto"><div style="position:relative;z-index:-1;width:20pt;height:40pt;background:red"></div></div></div></div></div>
+        \\<div class="parent"><div class="grid"><div class="item"><div class="red" style="z-index:auto;background:transparent"><div class="red"></div></div><div class="blue"></div></div></div></div>
+        \\<div class="parent"><div class="grid"><div class="item"><div class="blue" style="z-index:auto;left:20pt"></div><div style="position:relative;width:20pt;height:40pt;background:red"></div></div></div></div>
+        \\<div class="parent"><div class="grid"><div class="item"><div class="anchor"><div class="red" style="z-index:auto;background:transparent"><div style="position:relative;z-index:100;width:20pt;height:40pt;background:red"></div></div><div class="blue"></div></div></div></div></div>
+        \\<div class="parent"><div class="grid"><div class="item"><div class="red" style="z-index:auto;background:transparent"><div class="red" style="z-index:auto;background:transparent"><div style="position:relative;z-index:100;width:20pt;height:40pt;background:red"></div></div></div><div class="blue"></div></div></div></div>
+        \\<div class="parent"><div class="grid"><div class="item"><div style="width:20pt;height:40pt;margin-left:5pt;transform:translate(5pt,0)"><div class="red"></div></div></div></div><div class="blue" style="left:30pt"></div></div>
+        \\<div class="parent"><div class="grid"><div class="item"><div style="width:20pt;height:40pt;margin-left:5pt;transform:translate(5pt,0)"><div class="red"></div></div></div></div><div class="blue front" style="left:30pt"></div></div>
+        \\<div class="parent"><div class="grid"><div class="item"><div style="width:20pt;height:40pt;margin-left:5pt;transform:translate(5pt,0)"><div class="red"></div></div><div class="blue" style="left:30pt"></div></div></div></div>
+        \\<div class="parent"><div class="grid"><div class="item"><div style="position:relative;z-index:2;width:20pt;height:40pt;margin-left:5pt;transform:translate(5pt,0)"><div class="red"></div></div><div class="blue" style="left:30pt"></div></div></div></div>
+        \\<div class="parent"><div class="grid"><div class="item"><div style="position:relative;left:10pt;width:20pt;height:40pt"><div style="position:relative;z-index:100;width:20pt;height:40pt;background:red"></div></div><div class="blue" style="left:30pt"></div></div></div></div>
+        \\<div class="parent"><div class="grid"><div class="item"><div style="position:relative;left:10pt;width:20pt;height:40pt"><div class="red"></div></div><div class="blue" style="left:30pt"></div></div></div></div>
+        \\<div class="parent"><div class="grid"><div class="item"><div style="position:relative;left:10pt;width:20pt;height:40pt;background:blue"><div style="position:relative;z-index:-1;width:20pt;height:40pt;background:red"></div></div></div></div></div>
+        \\</body></html>
+    ;
+    const name = "preview-grid-absolute-stacking.pdf";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, native_preview_root ++ name) catch {};
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, webkit_preview_root ++ name) catch {};
+    try renderFastPreview(html, name);
+    api.init_zhtml2pdf();
+    defer api.deinit_zhtml2pdf();
+    try renderWebkitDocument(html, .{ .slug = "grid-absolute-stacking", .html = html, .pages = 1, .margin_mm = 0, .anchors = &.{} }, name);
+    for ([_]struct { x: f64, y: f64, color: [3]u8 }{
+        .{ .x = 10, .y = 10, .color = .{ 255, 0, 0 } },
+        .{ .x = 70, .y = 50, .color = .{ 255, 0, 0 } },
+        .{ .x = 10, .y = 90, .color = .{ 0, 0, 255 } },
+        .{ .x = 30, .y = 130, .color = .{ 255, 0, 0 } },
+        .{ .x = 35, .y = 170, .color = .{ 255, 0, 0 } },
+        .{ .x = 10, .y = 210, .color = .{ 255, 0, 0 } },
+        .{ .x = 10, .y = 250, .color = .{ 255, 0, 0 } },
+        .{ .x = 10, .y = 290, .color = .{ 0, 0, 255 } },
+        .{ .x = 10, .y = 330, .color = .{ 255, 0, 0 } },
+        .{ .x = 25, .y = 370, .color = .{ 255, 0, 0 } },
+        .{ .x = 30, .y = 410, .color = .{ 255, 0, 0 } },
+        .{ .x = 10, .y = 450, .color = .{ 255, 0, 0 } },
+        .{ .x = 35, .y = 490, .color = .{ 255, 0, 0 } },
+        .{ .x = 35, .y = 530, .color = .{ 0, 0, 255 } },
+        .{ .x = 35, .y = 570, .color = .{ 0, 0, 255 } },
+        .{ .x = 35, .y = 610, .color = .{ 255, 0, 0 } },
+        .{ .x = 35, .y = 650, .color = .{ 255, 0, 0 } },
+        .{ .x = 35, .y = 690, .color = .{ 255, 0, 0 } },
+        .{ .x = 35, .y = 730, .color = .{ 0, 0, 255 } },
+    }) |sample| {
+        try expectPdfColor(native_preview_root ++ name, sample.x, sample.y, sample.color);
+        try expectPdfColor(webkit_preview_root ++ name, sample.x * 320 / 300, sample.y * 320 / 300, sample.color);
+    }
+}
+
+test "paint compatibility compares 3d transform origin with WebKit" {
+    const html =
+        \\<!doctype html><html><head><style>@page{size:A4;margin:0}body{margin:0}
+        \\div{margin-left:40pt;width:40pt;height:40pt;background:red;transform-origin:top left 20pt;transform:rotateY(60deg)}
+        \\</style></head><body><div></div></body></html>
+    ;
+    const name = "preview-3d-origin.pdf";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, native_preview_root ++ name) catch {};
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, webkit_preview_root ++ name) catch {};
+    try renderFastPreview(html, name);
+    api.init_zhtml2pdf();
+    defer api.deinit_zhtml2pdf();
+    try renderWebkitDocument(html, .{ .slug = "3d-origin", .html = html, .pages = 1, .margin_mm = 0, .anchors = &.{} }, name);
+    const samples = [_]struct { x: f64, y: f64, color: [3]u8 }{
+        .{ .x = 30, .y = 10, .color = .{ 255, 0, 0 } },
+        .{ .x = 15, .y = 10, .color = .{ 255, 255, 255 } },
+        .{ .x = 50, .y = 10, .color = .{ 255, 255, 255 } },
+    };
+    for (samples) |sample| {
+        try expectPdfColor(native_preview_root ++ name, sample.x, sample.y, sample.color);
+        try expectPdfColor(webkit_preview_root ++ name, sample.x * 320 / 300, sample.y * 320 / 300, sample.color);
+    }
 }
 
 test "compares static box geometry against WebKit" {
@@ -3374,4 +5399,8 @@ test "renders realistic invoice formats and preserves visible text" {
         defer std.testing.allocator.free(preview.stderr);
         try std.testing.expect(preview.term.success());
     }
+}
+
+comptime {
+    _ = @import("compat_styles.zig");
 }

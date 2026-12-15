@@ -3,11 +3,14 @@
 [README](../README.md) | [Rendering options](rendering.md) | [Deployment](deployment.md)
 
 The public interface is declared in [zhtml2pdf.h](../zhtml2pdf.h).
-There are exactly two rendering routes:
+The default build exposes the native route. An optional comparison build adds
+the legacy WebKit route:
 
 | API | Input | Output | Intended use |
 | --- | --- | --- | --- |
 | `zhtml2pdf_render` | UTF-8 HTML byte span | Independently owned raw PDF | Supervised rendering, cancellation, policy limits and concurrent callers |
+| `zhtml2pdf_render_with_stylesheets` | UTF-8 HTML and named CSS byte spans | Independently owned raw PDF | Supervised rendering with explicitly supplied local CSS |
+| `zhtml2pdf_render_with_resources` | UTF-8 HTML, named CSS and named binary byte spans | Independently owned raw PDF | Supervised rendering with local stylesheets, images and fonts supplied in memory |
 | `zhtml2pdf` | Local `file://` URI | Shared Base64 buffer | Transitional WebKit comparison only |
 
 ## Supervised rendering
@@ -77,10 +80,67 @@ export LD_LIBRARY_PATH="$PWD/zig-out/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 ./supervised "$PWD/zig-out/bin/zhtml2pdf" output.pdf
 ```
 
-Input is copied for the duration of the job. Images must be inline SVG or data
-images; local image files are disabled even if options request them.
+Input is copied for the duration of the job. Images may be inline SVG/data
+images or supplied through the resource-bundle route below. Local image files
+remain disabled even if legacy options request them.
 Null options/features/policy select defaults. Prefer a trusted absolute
 `worker_path` over the default executable-name lookup.
+
+### Local stylesheet snapshots
+
+For HTML referencing local CSS, read trusted files in the caller and pass their
+UTF-8 contents as `zhtml2pdf_local_stylesheet` entries to
+`zhtml2pdf_render_with_stylesheets()`. A name such as `css/report.css` matches
+the corresponding relative or root-relative `<link>` or `@import`; relative
+imports are resolved against the importing stylesheet. Names must be unique
+canonical relative paths, without query strings or fragments. The worker receives only these snapshots,
+not filesystem access. Missing or disallowed local references fail explicitly.
+At most 256 stylesheets and 16 MiB of CSS may be supplied. The caller retains
+the names and bytes until the call returns.
+
+```c
+const unsigned char css[] = "p { color: red }";
+zhtml2pdf_local_stylesheet sheet = { "css/report.css", css, sizeof(css) - 1 };
+zhtml2pdf_render_result* result = NULL;
+zhtml2pdf_status status = zhtml2pdf_render_with_stylesheets(
+    NULL, html, html_size, &sheet, 1, NULL, NULL, &policy, &result);
+/* Check status, consume the PDF, then call zhtml2pdf_result_free(result). */
+```
+
+### Resource bundle snapshots
+
+`zhtml2pdf_render_with_resources()` combines local stylesheet snapshots with
+binary `zhtml2pdf_resource` snapshots:
+
+```c
+static const unsigned char logo_png[] = { /* PNG bytes */ };
+zhtml2pdf_resource resources[] = {
+    { "assets/logo.png", "image/png", logo_png, sizeof(logo_png) }
+};
+zhtml2pdf_status status = zhtml2pdf_render_with_resources(
+    NULL, html, html_size, stylesheets, stylesheet_count,
+    resources, 1, &options, NULL, &policy, &result);
+```
+
+`name` is a canonical relative URL path, identical to stylesheet snapshot
+names; absolute paths, schemes, traversal, empty/duplicate names and NULs are
+rejected. `media_type` is a nonempty `token/token` MIME value such as
+`image/png`, `image/svg+xml`, `font/ttf` or `font/woff2`; `bytes` may contain
+arbitrary binary data. The caller retains every pointed-to field until the call
+returns.
+
+At most 256 stylesheets and 256 resources may be supplied. Resources are
+validated before IPC and encoded Base64 only for the private worker message, so
+HTML `<img src>`, CSS `url(...)` and local `@font-face src: url(...)` references
+consume the supplied bytes in memory. Relative URLs in supplied stylesheets
+resolve from that stylesheet's canonical name. A worker never receives caller
+filesystem access and `allow_local_images` is always forced to zero.
+
+Image resources obey the configured per-image and aggregate image limits.
+Fonts are limited to 16 MiB per resource, 64 MiB total and 32 loaded faces.
+The entire binary bundle is bounded to 96 MiB, and the serialized worker
+request is bounded to 192 MiB. Missing references fail rendering explicitly;
+network references retain their existing ignore/block behavior.
 
 ### Native options and PDF features
 
@@ -146,11 +206,15 @@ Concurrent snapshots are approximate.
 ## WebKit comparison rendering
 
 This second route is transitional, comparison-only and planned for removal.
+It is absent from the default library. Build with
+`-Dwebkit=true -Dwebkit-package=webkit2gtk-4.1` and define
+`ZHTML2PDF_ENABLE_WEBKIT` before including the C header to use its declarations.
 It requires GTK initialization and a display backend; Broadway permits headless
 comparison runs. It is not the recommended production API or a native fallback.
 
 ```c
 #include <stdio.h>
+#define ZHTML2PDF_ENABLE_WEBKIT
 #include "zhtml2pdf.h"
 
 int main(int argc, char** argv) {

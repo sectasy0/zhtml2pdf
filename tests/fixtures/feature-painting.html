@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Painting and stacking | zhtml2pdf feature preview</title>
+  <style>
+    @page { size: A4; margin: 15mm; }
+    * { box-sizing: border-box; }
+    body { margin: 0; color: #17324d; font: 9pt Arial, sans-serif; line-height: 1.4; }
+    header { display: flex; justify-content: space-between; padding-bottom: 9pt; border-bottom: 1px solid #d6e1e7; color: #526a7c; }
+    .brand { color: #087f8c; font-weight: 700; letter-spacing: 1pt; }
+    h1 { margin: 16pt 0 5pt; font-size: 24pt; }
+    h2 { margin: 18pt 0 7pt; font-size: 13pt; }
+    .lead { max-width: 430pt; color: #526a7c; }
+    .swatches { display: flex; gap: 8pt; margin: 12pt 0; }
+    .swatch { flex: 1; height: 34pt; border-radius: 7pt; }
+    .one { background: linear-gradient(90deg, #123047, #087f8c); }
+    .two { background: linear-gradient(90deg, #f3bd55, #ef7657); }
+    .three { background: linear-gradient(90deg, #6d79c7, #8b65a8); }
+    .stage { position: relative; z-index: 0; isolation: isolate; height: 190pt; margin: 12pt 0; border-radius: 12pt; background: #e8f0f3; }
+    .stage-label { position: absolute; top: 12pt; left: 14pt; color: #526a7c; font-size: 7pt; font-weight: 700; letter-spacing: 1pt; }
+    .layer { position: absolute; width: 148pt; height: 102pt; padding: 12pt; border: 1px solid #ffffffaa; border-radius: 9pt; }
+    .layer h3 { margin: 0 0 6pt; font-size: 11pt; }
+    .layer p { margin: 0; }
+    .layer-back { top: 58pt; left: 38pt; z-index: 1; transform: rotate(-6deg); background: #efb54e; }
+    .layer-mid { top: 43pt; left: 126pt; z-index: 2; background: #087f8c; color: white; }
+    .layer-front { top: 74pt; left: 220pt; z-index: 3; opacity: .78; background: #243f67; color: white; }
+    .sample-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12pt; margin-top: 10pt; }
+    .sample { padding: 12pt; border: 1px solid #dce7eb; border-radius: 8pt; }
+    .crop { height: 74pt; border-radius: 8pt; background: linear-gradient(135deg, #e6f4f2, #c4d9e3); }
+    .crop-inner { width: 150pt; height: 48pt; margin: 12pt 0 0 24pt; padding: 8pt 12pt; transform: rotate(-5deg); border-radius: 8pt; background: #fff; }
+    .depth { display: inline-block; margin: 13pt 0 0 7pt; padding: 8pt 14pt; transform: rotateY(12deg) translateZ(3px); border-radius: 5pt; background: #123047; color: #fff; }
+    .note { margin-top: 12pt; padding: 9pt 11pt; border-left: 3pt solid #087f8c; background: #f2f7f8; color: #526a7c; }
+    footer { margin-top: 16pt; padding-top: 7pt; border-top: 1px solid #d6e1e7; color: #6b7f8c; font-size: 7pt; }
+  </style>
+</head>
+<body>
+  <header><span class="brand">NORTHSTAR / DESIGN SYSTEM</span><span>VISUAL LAYERS · 2026</span></header>
+  <h1>Surfaces, layers &amp; depth</h1>
+  <p class="lead">A print-safe study of paint order, composited opacity, rounded surfaces and flat transforms. The cards below are independent positioned siblings ordered by their stacking levels.</p>
+  <div class="swatches"><div class="swatch one"></div><div class="swatch two"></div><div class="swatch three"></div></div>
+  <div class="stage">
+    <div class="stage-label">ISOLATED STACKING CONTEXT · HIGHER LAYERS PAINT LAST</div>
+    <article class="layer layer-back"><h3>Foundation</h3><p>Warm surface<br>z-index: 1</p></article>
+    <article class="layer layer-mid"><h3>Operations</h3><p>Core layer<br>z-index: 2</p></article>
+    <article class="layer layer-front"><h3>Priority</h3><p>Group opacity<br>z-index: 3</p></article>
+  </div>
+  <div class="sample-row">
+    <section class="sample"><h2>Rounded media panel</h2><div class="crop"><div class="crop-inner"><strong>Quarterly outlook</strong><p>A light surface set within a rounded panel.</p></div></div></section>
+    <section class="sample"><h2>Flat 3D transform</h2><p>Rotations and depth translation remain affine; this sample intentionally uses no perspective.</p><div class="depth">REPORT 2026</div></section>
+  </div>
+  <div class="note"><strong>Paint order matters.</strong> The semi-transparent top card is composited as one group, so its label and surface share the same opacity.</div>
+  <footer>PAINTING PREVIEW · backgrounds, borders, radius, 2D/flat 3D transforms, opacity, isolation and z-index</footer>
+</body>
+</html>

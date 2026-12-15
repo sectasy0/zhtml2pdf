@@ -38,7 +38,8 @@ git diff --check
 ```
 
 `zig fmt build.zig src tests` applies formatting.
-Unit targets cover Base64, file I/O and temporary-path/URI helpers.
+Unit targets cover Base64, file I/O, temporary-path/URI helpers and shared CSS
+syntax scanning without native renderer dependencies.
 
 The Python quality/reporting tests use the standard library. Their runner
 regression cases also use Zig; these cases are explicitly skipped if Zig is absent:
@@ -115,6 +116,21 @@ cover limits/recovery, strict diagnostics, Unicode, actual inherited descriptor
 closure, deadlines, active cancellation, independent results and C ABI usage.
 Worker cases also verify that disabling the sandbox is rejected without a PDF.
 
+The `wkhtmltopdf` test selector covers the opt-in legacy print profile, including
+overflow-dependent scaling, rounded page geometry, automatic pagination and page
+counters. Its claim-form fixture is synthetic and contains no customer data.
+Reference coordinates come from patched-Qt wkhtmltopdf 0.12.6.1, not WebKitGTK.
+Qt is an offline comparison oracle only and is not required by the test suite or
+the production image. Keep the original/native fixture assertions as well, so
+compatibility changes cannot silently change the default print profile.
+
+The `compatibility` selector covers float exclusion, flex/grid placement,
+generated text, embedded CSS/fonts, justification, fragmentation, transforms,
+background layers and positioned painting order. These tests inspect text
+coordinates and raster pixels, including explicit failures for blocked resources.
+This group also compares flex/grid coordinates with WebKitGTK and therefore
+requires Broadway, like the full suite below.
+
 ## Transitional comparison suite
 
 WebKitGTK exists **only for comparison during migration** and is planned for
@@ -122,6 +138,9 @@ removal. It is not the recommended application renderer. CI runs its functional
 integration and comparison tests normally, but Valgrind and TSan checks target
 only the native renderer and supervisor. The current integration test
 executable still links WebKitGTK, even when running only native tests.
+The installed library and worker do not. To explicitly build the legacy shared
+library, use `zig build -Dwebkit=true -Dwebkit-package=webkit2gtk-4.1`;
+C callers must define `ZHTML2PDF_ENABLE_WEBKIT` to expose legacy declarations.
 The full current suite includes these comparisons:
 
 ```sh
@@ -147,9 +166,10 @@ zig build integration-test -Dwebkit-package=webkit2gtk-4.1
 Previews are generated under `tests/previews/`:
 
 - `native/`: own-renderer invoices, advanced documents, option/feature variants,
-  repeated PNG logos and Unicode examples;
+  repeated PNG logos, Unicode examples, and focused layout, painting, pagination
+  and PDF-navigation feature previews;
 - `webkit/`: transitional reference output;
-- `index.html`: side-by-side comparison gallery.
+- `index.html`: dark, editorial print catalogue and side-by-side comparison gallery.
 - `languages.html`: focused Arabic/Hebrew RTL, Chinese, Japanese, Korean, Hindi,
   Thai and Georgian comparison gallery (also selectable from `index.html`).
 - `page-counters.html`: native current/total-page counter test gallery, with PDFs
@@ -163,6 +183,40 @@ Previews are generated under `tests/previews/`:
   A one-page executive brief and an automatically paginated handover plan
   demonstrate the first-page header and last-page footer without counters.
   These functional previews are separate from the approved pixel-baseline corpus.
+- `index.html`: the showcase catalog includes annual reports, research papers,
+  technical guides, product brochures, proposals, operations dashboards,
+  standard/modern/multipage invoices, claim forms, branded reports, page-counter
+  reports, first/last-page furniture and Unicode output. Focused documents also
+  cover extended layout, painting/stacking, board-style pagination and a
+  native-only navigation report with active links, hierarchical bookmarks and a
+  generated, paginated table of contents. Native-only entries hide the WebKit
+  pane rather than attempting a nonexistent comparison.
+- `native/preview-claim-form.pdf` and `webkit/preview-claim-form.pdf`:
+  a synthetic claim form with absolute legends, percentage-width tables,
+  inline checkbox backgrounds, small text and a signature. The fixture contains
+  no production customer data. Its geometry checks cover the implemented
+  positioning/inline behavior, not pixel parity with legacy Qt wkhtmltopdf.
+- `native/preview-claim-form-qt.pdf`: the same anonymous fixture with the
+  opt-in legacy print profile. Qt reference anchors are checked to 0.01 pt
+  vertically; percentage-column positions allow up to 0.65 pt horizontally
+  (approximately one legacy CSS pixel). This is not a pixel-identical baseline.
+
+Regenerate the focused layout, painting and pagination feature PDFs on Linux
+with the GTK/Broadway environment above:
+
+```sh
+zig build integration-test -Dwebkit-package=webkit2gtk-4.1 \
+  -Dintegration-test-filter="feature previews"
+```
+
+The test writes Native and WebKit PDFs and verifies supported CSS in strict
+mode, key document content, page counts and first/last-page counters.
+
+Regenerate the claim-form pair with `-Dintegration-test-filter="claim form"`
+using the GTK/Broadway environment above. The Docker images include
+`fonts-urw-base35` so Arial can resolve to Nimbus Sans, and
+`fonts-droid-fallback` for the legacy CJK fallback. Applications must install the same fonts as their reference
+environment; missing fonts can change wrapping and pagination.
 
 Regenerate the page-counter previews on Linux with:
 

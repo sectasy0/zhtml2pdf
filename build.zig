@@ -3,6 +3,7 @@ const std = @import("std");
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
+    const enable_webkit = b.option(bool, "webkit", "Include the legacy WebKit comparison C API (not for production)") orelse false;
     const test_verbose = b.option(bool, "test-verbose", "Show detailed test progress and renderer diagnostics") orelse false;
     const test_runner: std.Build.Step.Compile.TestRunner = .{ .path = b.path("src/test_runner.zig"), .mode = .simple };
     const sanitize_thread = b.option(
@@ -46,59 +47,50 @@ pub fn build(b: *std.Build) void {
         }),
     });
     const run_temporary_tests = b.addRunArtifact(temporary_tests);
-    for ([_]*std.Build.Step.Run{ run_tests, run_io_tests, run_temporary_tests }) |run| {
+    const css_syntax_tests = b.addTest(.{
+        .test_runner = test_runner,
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/loom/css_syntax.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
+    });
+    const run_css_syntax_tests = b.addRunArtifact(css_syntax_tests);
+    const media_tests = b.addTest(.{
+        .test_runner = test_runner,
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/loom/media.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
+    });
+    const run_media_tests = b.addRunArtifact(media_tests);
+    for ([_]*std.Build.Step.Run{ run_tests, run_io_tests, run_temporary_tests, run_css_syntax_tests, run_media_tests }) |run| {
         run.stdio = .inherit;
         if (test_verbose) run.addArg("--verbose");
     }
     run_io_tests.step.dependOn(&run_tests.step);
     run_temporary_tests.step.dependOn(&run_io_tests.step);
+    run_css_syntax_tests.step.dependOn(&run_temporary_tests.step);
+    run_media_tests.step.dependOn(&run_css_syntax_tests.step);
 
     const test_step = b.step("test", "Run unit tests");
     test_step.dependOn(&run_tests.step);
     test_step.dependOn(&run_io_tests.step);
     test_step.dependOn(&run_temporary_tests.step);
+    test_step.dependOn(&run_css_syntax_tests.step);
+    test_step.dependOn(&run_media_tests.step);
 
     if (target.result.os.tag == .macos or target.result.os.tag == .windows) {
-        const unsupported = "WebKitGTK builds are not available on this platform. Run 'zig build' and 'zig build integration-test' on Linux.";
+        const unsupported = "Native worker isolation currently requires Linux. Run renderer builds and integration tests on Linux.";
         b.getInstallStep().dependOn(&b.addFail(unsupported).step);
         b.step("integration-test", "Requires WebKitGTK on Linux")
             .dependOn(&b.addFail(unsupported).step);
         return;
     }
 
-    const c_bindings = b.addTranslateC(.{
-        .root_source_file = b.path("src/c.h"),
-        .target = target,
-        .optimize = optimize,
-    });
-    c_bindings.linkSystemLibrary(webkit_package, .{
-        .use_pkg_config = .yes,
-    });
-    c_bindings.linkSystemLibrary("libxml-2.0", .{ .use_pkg_config = .yes });
-    c_bindings.linkSystemLibrary("pangocairo", .{ .use_pkg_config = .yes });
-    c_bindings.linkSystemLibrary("cairo", .{ .use_pkg_config = .yes });
-    c_bindings.linkSystemLibrary("libqpdf", .{ .use_pkg_config = .yes });
-    c_bindings.linkSystemLibrary("librsvg-2.0", .{ .use_pkg_config = .yes });
-
-    const c_module = c_bindings.createModule();
-    const lib_module = b.createModule(.{
-        .root_source_file = b.path("src/main.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-        .sanitize_thread = sanitize_thread,
-        .imports = &.{
-            .{ .name = "c", .module = c_module },
-        },
-    });
-    lib_module.linkSystemLibrary(webkit_package, .{
-        .use_pkg_config = .yes,
-    });
-    lib_module.linkSystemLibrary("libxml-2.0", .{ .use_pkg_config = .yes });
-    lib_module.linkSystemLibrary("pangocairo", .{ .use_pkg_config = .yes });
-    lib_module.linkSystemLibrary("cairo", .{ .use_pkg_config = .yes });
-    lib_module.linkSystemLibrary("libqpdf", .{ .use_pkg_config = .yes });
-    lib_module.linkSystemLibrary("librsvg-2.0", .{ .use_pkg_config = .yes });
+    const production_modules = rendererModules(b, target, optimize, sanitize_thread, enable_webkit, webkit_package);
+    const lib_module = production_modules.api;
 
     const library = b.addLibrary(.{
         .name = "zhtml2pdf",
@@ -113,7 +105,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    inline for (.{ "libxml-2.0", "pangocairo", "cairo", "libqpdf", "librsvg-2.0", "gtk+-3.0", "fontconfig" }) |package| {
+    inline for (.{ "libxml-2.0", "pangocairo", "pangoft2", "cairo", "libqpdf", "librsvg-2.0", "gtk+-3.0", "fontconfig" }) |package| {
         native_bindings.linkSystemLibrary(package, .{ .use_pkg_config = .yes });
     }
     const worker_module = b.createModule(.{
@@ -123,7 +115,7 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
         .imports = &.{.{ .name = "c", .module = native_bindings.createModule() }},
     });
-    inline for (.{ "libxml-2.0", "pangocairo", "cairo", "libqpdf", "librsvg-2.0", "gtk+-3.0", "fontconfig" }) |package| {
+    inline for (.{ "libxml-2.0", "pangocairo", "pangoft2", "cairo", "libqpdf", "librsvg-2.0", "gtk+-3.0", "fontconfig" }) |package| {
         worker_module.linkSystemLibrary(package, .{ .use_pkg_config = .yes });
     }
     const worker = b.addExecutable(.{ .name = "zhtml2pdf", .root_module = worker_module });
@@ -138,7 +130,7 @@ pub fn build(b: *std.Build) void {
         .sanitize_thread = sanitize_thread,
         .imports = &.{.{ .name = "c", .module = native_bindings.createModule() }},
     });
-    inline for (.{ "libxml-2.0", "pangocairo", "cairo", "libqpdf", "librsvg-2.0", "gtk+-3.0", "fontconfig" }) |package| {
+    inline for (.{ "libxml-2.0", "pangocairo", "pangoft2", "cairo", "libqpdf", "librsvg-2.0", "gtk+-3.0", "fontconfig" }) |package| {
         prism_module.linkSystemLibrary(package, .{ .use_pkg_config = .yes });
     }
     const prism = b.addExecutable(.{ .name = "zhtml2pdf-prism", .root_module = prism_module });
@@ -152,6 +144,8 @@ pub fn build(b: *std.Build) void {
     b.step("prism", "Build Prism, an explicitly UNSANDBOXED worker for native memory/race instrumentation")
         .dependOn(&b.addInstallArtifact(prism, .{}).step);
 
+    // Comparison tests opt in independently of the installed production library.
+    const comparison_modules = rendererModules(b, target, optimize, sanitize_thread, true, webkit_package);
     const integration_module = b.createModule(.{
         .root_source_file = b.path("tests/integration.zig"),
         .target = target,
@@ -159,8 +153,8 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
         .sanitize_thread = sanitize_thread,
         .imports = &.{
-            .{ .name = "zhtml2pdf", .module = lib_module },
-            .{ .name = "c", .module = c_module },
+            .{ .name = "zhtml2pdf", .module = comparison_modules.api },
+            .{ .name = "c", .module = comparison_modules.c },
         },
     });
     integration_module.linkSystemLibrary(webkit_package, .{
@@ -183,6 +177,7 @@ pub fn build(b: *std.Build) void {
         inline for (.{ "glib-2.0", "gobject-2.0", "gio-2.0", "gmodule-2.0", "fontconfig", "pango-1.0", "pangocairo-1.0", "pangoft2-1.0", "harfbuzz" }) |package|
             integration_module.linkSystemLibrary(package, .{ .use_pkg_config = .no, .needed = true });
     }
+
     const run_integration_tests = b.addRunArtifact(integration_tests);
     if (test_verbose) run_integration_tests.addArg("--verbose");
     run_integration_tests.step.dependOn(b.getInstallStep());
@@ -239,4 +234,40 @@ pub fn build(b: *std.Build) void {
     memory_check.step.dependOn(&b.addInstallArtifact(probe, .{}).step);
     b.step("production-valgrind", "Check all supervised API memory paths, including deadlines and cancellation")
         .dependOn(&memory_check.step);
+}
+
+fn rendererModules(
+    b: *std.Build,
+    target: std.Build.ResolvedTarget,
+    optimize: std.builtin.OptimizeMode,
+    sanitize_thread: bool,
+    webkit: bool,
+    webkit_package: []const u8,
+) struct { api: *std.Build.Module, c: *std.Build.Module } {
+    const bindings = b.addTranslateC(.{
+        .root_source_file = b.path(if (webkit) "src/c.h" else "src/native.h"),
+        .target = target,
+        .optimize = optimize,
+    });
+    const c_module = bindings.createModule();
+    const options = b.addOptions();
+    options.addOption(bool, "webkit", webkit);
+    const api = b.createModule(.{
+        .root_source_file = b.path("src/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .sanitize_thread = sanitize_thread,
+        .imports = &.{.{ .name = "c", .module = c_module }},
+    });
+    api.addOptions("build_options", options);
+    inline for (.{ "libxml-2.0", "pangocairo", "pangoft2", "cairo", "libqpdf", "librsvg-2.0", "gtk+-3.0", "fontconfig" }) |package| {
+        bindings.linkSystemLibrary(package, .{ .use_pkg_config = .yes });
+        api.linkSystemLibrary(package, .{ .use_pkg_config = .yes });
+    }
+    if (webkit) {
+        bindings.linkSystemLibrary(webkit_package, .{ .use_pkg_config = .yes });
+        api.linkSystemLibrary(webkit_package, .{ .use_pkg_config = .yes });
+    }
+    return .{ .api = api, .c = c_module };
 }

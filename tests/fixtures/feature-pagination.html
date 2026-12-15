@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Pagination and page furniture | zhtml2pdf feature preview</title>
+  <style>
+    @page { size: A4; margin: 19mm 16mm 20mm; }
+    * { box-sizing: border-box; }
+    body { margin: 0; color: #17324d; font: 8.7pt Arial, sans-serif; line-height: 1.4; }
+    .running-header { position: fixed; top: -13mm; left: 0; width: 100%; display: flex; justify-content: space-between; padding-bottom: 4pt; border-bottom: 1px solid #bcd4da; color: #087f8c; font-size: 7pt; font-weight: 700; letter-spacing: .7pt; }
+    .running-header span:last-child { color: #718591; font-weight: 400; }
+    .running-footer { position: fixed; bottom: -14mm; left: 0; width: 100%; padding-top: 4pt; border-top: 1px solid #bcd4da; color: #607482; font-size: 7pt; }
+    h1 { margin: 0 0 8pt; font-size: 26pt; line-height: 1.04; letter-spacing: -.4pt; }
+    h2 { margin: 0 0 8pt; font-size: 14pt; }
+    h3 { margin: 14pt 0 5pt; font-size: 10pt; }
+    p { margin: 6pt 0; widows: 3; orphans: 3; }
+    .cover { padding-top: 27pt; }
+    .eyebrow { margin-bottom: 7pt; color: #087f8c; font-size: 7pt; font-weight: 700; letter-spacing: 1.3pt; text-transform: uppercase; }
+    .hero { padding: 24pt; border-radius: 9pt; background: linear-gradient(105deg, #102f45, #087f8c); color: #fff; }
+    .hero p { color: #dceced; }
+    .metrics { display: flex; gap: 9pt; margin: 14pt 0; }
+    .metric { flex: 1; padding: 10pt; border: 1px solid #dce7eb; border-top: 3pt solid #087f8c; border-radius: 6pt; background: #f8fbfb; }
+    .metric strong { display: block; color: #087f8c; font-size: 16pt; }
+    .summary { page-break-before: always; }
+    .summary-grid { display: grid; grid-template-columns: 1.2fr .8fr; gap: 14pt; margin: 10pt 0; }
+    .summary-panel { padding: 11pt; border: 1px solid #d6e4e8; border-radius: 7pt; }
+    .decision-list { margin: 0; padding-left: 14pt; }
+    .decision-list li { margin-bottom: 6pt; }
+    .ledger { page-break-before: always; }
+    .callout { padding: 10pt 12pt; border-left: 3pt solid #e8a23a; border-radius: 3pt; background: #fff7e8; }
+    .cover .callout { margin-top: 13pt; }
+    table { width: 100%; margin-top: 10pt; border-collapse: collapse; }
+    th { padding: 6pt; background: #123047; color: #fff; text-align: left; font-size: 7pt; text-transform: uppercase; letter-spacing: .4pt; }
+    td { padding: 6pt; border-bottom: 1px solid #dce7eb; }
+    tbody tr:nth-child(even) { background: #f3f7f9; }
+    .amount { text-align: right; }
+    .status { color: #087f8c; font-weight: 700; }
+    .ledger-note { margin: 0 0 8pt; color: #607482; }
+    .keep { page-break-inside: avoid; }
+    .scorecard { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8pt; margin: 13pt 0; }
+    .score { padding: 9pt; border: 1px solid #d6e4e8; border-radius: 6pt; background: #f7fafb; }
+    .score b { display: block; color: #087f8c; font-size: 15pt; }
+    .quarter-table { margin-top: 11pt; }
+  </style>
+</head>
+<body>
+  <header class="running-header"><span>NORTHSTAR · QUARTERLY OPERATIONS REVIEW</span><span>BOARD COPY · Q4 / 2026</span></header>
+  <footer class="running-footer">CONFIDENTIAL DEMO · Page <span class="page-number"></span> of <span class="page-count"></span></footer>
+  <section class="cover">
+    <div class="hero">
+      <div class="eyebrow">Quarterly review · 2026</div>
+      <h1>Reliable delivery,<br>page after page.</h1>
+      <p>A board-ready multi-page report preview for controlled pagination, repeated headings, professional tables and resilient document furniture.</p>
+    </div>
+    <div class="metrics">
+      <div class="metric"><strong>42</strong><span>ledger entries</span></div>
+      <div class="metric"><strong>4</strong><span>operating regions</span></div>
+      <div class="metric"><strong>98%</strong><span>on-time delivery</span></div>
+    </div>
+    <div class="callout keep"><strong>Executive note</strong><p>Page identification remains stable while the ledger flows across boundaries. Repeated column headings preserve context, and the footer reports the final page count.</p></div>
+  </section>
+  <section class="summary">
+    <div class="eyebrow">Management summary</div>
+    <h2>Consistent information across teams</h2>
+    <div class="summary-grid">
+      <div class="summary-panel">
+        <h3>What changed this quarter</h3>
+        <p>Service capacity grew in the north and central regions. A focused data-quality programme reduced duplicate records, while onboarding materials were reorganised into short, printable modules.</p>
+        <p>All amounts and owner names are illustrative. The populated content is intentional: it exposes genuine wrapping, row association, numeric alignment and page-boundary behaviour.</p>
+      </div>
+      <div class="summary-panel">
+        <h3>Board decisions requested</h3>
+        <ol class="decision-list">
+          <li>Confirm the Q1 analytics capacity.</li>
+          <li>Approve the regional quality threshold.</li>
+          <li>Retain the four-region operating model.</li>
+        </ol>
+      </div>
+    </div>
+    <div class="callout keep"><strong>Control point</strong><p>Row labels remain attached to their values, every continued ledger page repeats the column headings, and the final counter is resolved after pagination.</p></div>
+    <div class="scorecard">
+      <div class="score"><b>96%</b><span>milestone completion</span></div>
+      <div class="score"><b>2.1 d</b><span>median review cycle</span></div>
+      <div class="score"><b>0.8%</b><span>rework rate</span></div>
+    </div>
+    <table class="quarter-table">
+      <thead><tr><th>Control</th><th>Current quarter</th><th>Previous quarter</th><th>Trend</th></tr></thead>
+      <tbody>
+        <tr><td>On-time delivery</td><td class="status">98.0%</td><td>94.7%</td><td>Improving</td></tr>
+        <tr><td>Data completeness</td><td class="status">99.2%</td><td>97.8%</td><td>Improving</td></tr>
+        <tr><td>Review exceptions</td><td>11</td><td>16</td><td>Reduced</td></tr>
+      </tbody>
+    </table>
+    <p class="ledger-note">Source: synthetic operating controls prepared for the pagination showcase.</p>
+  </section>
+  <section class="ledger">
+    <div class="eyebrow">Appendix A · activity ledger</div>
+    <h2>Regional delivery transactions</h2>
+    <p class="ledger-note">Controlled ledger · 42 work packages · USD equivalent · values are synthetic</p>
+    <table>
+      <thead><tr><th>Ref.</th><th>Region / workstream</th><th>Owner</th><th>Status</th><th class="amount">Value</th></tr></thead>
+      <tbody>
+        <tr><td>R-001</td><td>North · onboarding</td><td>Service</td><td>Complete</td><td class="amount">$4,280</td></tr>
+        <tr><td>R-002</td><td>Central · analytics</td><td>Insights</td><td>Review</td><td class="amount">$3,960</td></tr>
+        <tr><td>R-003</td><td>South · field support</td><td>Operations</td><td>On track</td><td class="amount">$5,140</td></tr>
+        <tr><td>R-004</td><td>West · enablement</td><td>People</td><td>Complete</td><td class="amount">$2,870</td></tr>
+        <tr><td>R-005</td><td>North · data quality</td><td>Insights</td><td>On track</td><td class="amount">$4,620</td></tr>
+        <tr><td>R-006</td><td>Central · onboarding</td><td>Service</td><td>Complete</td><td class="amount">$3,410</td></tr>
+        <tr><td>R-007</td><td>South · analytics</td><td>Insights</td><td>Review</td><td class="amount">$4,950</td></tr>
+        <tr><td>R-008</td><td>West · field support</td><td>Operations</td><td>On track</td><td class="amount">$2,760</td></tr>
+        <tr><td>R-009</td><td>North · enablement</td><td>People</td><td>Complete</td><td class="amount">$3,820</td></tr>
+        <tr><td>R-010</td><td>Central · data quality</td><td>Insights</td><td>On track</td><td class="amount">$5,230</td></tr>
+        <tr><td>R-011</td><td>South · onboarding</td><td>Service</td><td>Complete</td><td class="amount">$4,110</td></tr>
+        <tr><td>R-012</td><td>West · analytics</td><td>Insights</td><td>Review</td><td class="amount">$3,680</td></tr>
+        <tr><td>R-013</td><td>North · field support</td><td>Operations</td><td>On track</td><td class="amount">$4,770</td></tr>
+        <tr><td>R-014</td><td>Central · enablement</td><td>People</td><td>Complete</td><td class="amount">$2,940</td></tr>
+        <tr><td>R-015</td><td>South · data quality</td><td>Insights</td><td>On track</td><td class="amount">$5,060</td></tr>
+        <tr><td>R-016</td><td>West · onboarding</td><td>Service</td><td>Complete</td><td class="amount">$3,550</td></tr>
+        <tr><td>R-017</td><td>North · analytics</td><td>Insights</td><td>Review</td><td class="amount">$4,390</td></tr>
+        <tr><td>R-018</td><td>Central · field support</td><td>Operations</td><td>On track</td><td class="amount">$3,120</td></tr>
+        <tr><td>R-019</td><td>South · enablement</td><td>People</td><td>Complete</td><td class="amount">$4,830</td></tr>
+        <tr><td>R-020</td><td>West · data quality</td><td>Insights</td><td>On track</td><td class="amount">$2,690</td></tr>
+        <tr><td>R-021</td><td>North · onboarding</td><td>Service</td><td>Complete</td><td class="amount">$4,540</td></tr>
+        <tr><td>R-022</td><td>Central · analytics</td><td>Insights</td><td>Review</td><td class="amount">$3,870</td></tr>
+        <tr><td>R-023</td><td>South · field support</td><td>Operations</td><td>On track</td><td class="amount">$5,180</td></tr>
+        <tr><td>R-024</td><td>West · enablement</td><td>People</td><td>Complete</td><td class="amount">$2,980</td></tr>
+        <tr><td>R-025</td><td>North · data quality</td><td>Insights</td><td>On track</td><td class="amount">$4,720</td></tr>
+        <tr><td>R-026</td><td>Central · onboarding</td><td>Service</td><td>Complete</td><td class="amount">$3,360</td></tr>
+        <tr><td>R-027</td><td>South · analytics</td><td>Insights</td><td>Review</td><td class="amount">$4,980</td></tr>
+        <tr><td>R-028</td><td>West · field support</td><td>Operations</td><td>On track</td><td class="amount">$2,810</td></tr>
+        <tr><td>R-029</td><td>North · enablement</td><td>People</td><td>Complete</td><td class="amount">$3,940</td></tr>
+        <tr><td>R-030</td><td>Central · data quality</td><td>Insights</td><td>On track</td><td class="amount">$5,110</td></tr>
+        <tr><td>R-031</td><td>South · onboarding</td><td>Service</td><td>Complete</td><td class="amount">$4,060</td></tr>
+        <tr><td>R-032</td><td>West · analytics</td><td>Insights</td><td>Review</td><td class="amount">$3,720</td></tr>
+        <tr><td>R-033</td><td>North · field support</td><td>Operations</td><td>On track</td><td class="amount">$4,890</td></tr>
+        <tr><td>R-034</td><td>Central · enablement</td><td>People</td><td>Complete</td><td class="amount">$2,910</td></tr>
+        <tr><td>R-035</td><td>South · data quality</td><td>Insights</td><td>On track</td><td class="amount">$5,220</td></tr>
+        <tr><td>R-036</td><td>West · onboarding</td><td>Service</td><td>Complete</td><td class="amount">$3,490</td></tr>
+        <tr><td>R-037</td><td>North · analytics</td><td>Insights</td><td>Review</td><td class="amount">$4,430</td></tr>
+        <tr><td>R-038</td><td>Central · field support</td><td>Operations</td><td>On track</td><td class="amount">$3,170</td></tr>
+        <tr><td>R-039</td><td>South · enablement</td><td>People</td><td>Complete</td><td class="amount">$4,810</td></tr>
+        <tr><td>R-040</td><td>West · data quality</td><td>Insights</td><td>On track</td><td class="amount">$2,740</td></tr>
+        <tr><td>R-041</td><td>North · onboarding</td><td>Service</td><td>Complete</td><td class="amount">$4,570</td></tr>
+        <tr><td>R-042</td><td>Central · analytics</td><td>Insights</td><td>Review</td><td class="amount">$3,910</td></tr>
+      </tbody>
+    </table>
+  </section>
+</body>
+</html>

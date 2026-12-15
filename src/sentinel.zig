@@ -10,11 +10,15 @@ fn allowPath(ruleset: c_int, path: [*:0]const u8, requested_rights: u64) c_int {
     const fd = c.open(path, c.O_PATH | c.O_CLOEXEC);
     if (fd < 0) return if (c.__errno_location()[0] == c.ENOENT) 0 else -1;
     defer _ = c.close(fd);
+
     var info: c.struct_stat = undefined;
     if (c.fstat(fd, &info) != 0) return -1;
+
     var rights = requested_rights;
-    if (info.st_mode & c.S_IFMT != c.S_IFDIR)
+    if (info.st_mode & c.S_IFMT != c.S_IFDIR) {
         rights &= c.LANDLOCK_ACCESS_FS_READ_FILE | c.LANDLOCK_ACCESS_FS_WRITE_FILE;
+    }
+
     const rule: c.struct_landlock_path_beneath_attr = .{ .allowed_access = rights, .parent_fd = fd };
     return @intCast(c.syscall(c.SYS_landlock_add_rule, ruleset, c.LANDLOCK_RULE_PATH_BENEATH, &rule, @as(c_uint, 0)));
 }
@@ -43,7 +47,12 @@ pub export fn zhtml2pdf_worker_limits(memory: u64, output: u64, cpu_seconds: u64
 }
 
 pub export fn zhtml2pdf_worker_close_inherited_fds() c_int {
-    return @intCast(c.syscall(c.SYS_close_range, @as(c_uint, 3), @as(c_uint, 0xffffffff), @as(c_uint, 0)));
+    return @intCast(c.syscall(
+        c.SYS_close_range,
+        @as(c_uint, 3),
+        @as(c_uint, 0xffffffff),
+        @as(c_uint, 0),
+    ));
 }
 
 pub export fn zhtml2pdf_worker_isolate(directory: [*:0]const u8) c_int {
@@ -61,8 +70,8 @@ pub export fn zhtml2pdf_worker_isolate(directory: [*:0]const u8) c_int {
     const ruleset: c_int = @intCast(descriptor);
     var result = allowPath(ruleset, directory, all & ~@as(u64, c.LANDLOCK_ACCESS_FS_EXECUTE));
     for ([_][*:0]const u8{
-        "/usr/share/fonts",      "/usr/share/fontconfig", "/usr/local/share/fonts", "/etc/fonts",
-        "/var/cache/fontconfig", "/usr/lib",              "/lib",                   "/dev/urandom",
+        "/usr/share/fonts",      "/usr/share/fontconfig", "/usr/share/mime", "/usr/local/share/fonts", "/etc/fonts",
+        "/var/cache/fontconfig", "/usr/lib",              "/lib",            "/dev/urandom",
     }) |path| {
         if (result != 0) break;
         result = allowPath(ruleset, path, read);
@@ -99,6 +108,7 @@ pub export fn zhtml2pdf_worker_isolate(directory: [*:0]const u8) c_int {
         (if (@hasDecl(c, "SYS_fork")) deny(c.SYS_fork) else [0]c.struct_sock_filter{}) ++
         (if (@hasDecl(c, "SYS_vfork")) deny(c.SYS_vfork) else [0]c.struct_sock_filter{}) ++
         [_]c.struct_sock_filter{statement(c.BPF_RET | c.BPF_K, c.SECCOMP_RET_ALLOW)};
+
     var program: c.struct_sock_fprog = .{ .len = filter.len, .filter = &filter };
     return c.prctl(c.PR_SET_SECCOMP, @as(c_ulong, c.SECCOMP_MODE_FILTER), &program);
 }

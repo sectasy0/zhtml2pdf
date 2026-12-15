@@ -7,6 +7,7 @@ RUN apt-get update \
         fonts-dejavu-core \
         fonts-noto-core \
         fonts-noto-cjk \
+        fonts-urw-base35 fonts-droid-fallback \
         libgtk-3-0t64 \
         libqpdf29t64 \
         librsvg2-2 \

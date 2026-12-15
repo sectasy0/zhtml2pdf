@@ -19,4 +19,42 @@ converter.close()?;
 Errors retain native status/diagnostics. `cancel()` can interrupt rendering
 from another thread; recreate after cancellation. `Drop` releases the task;
 explicit `close()` also reports cleanup errors.
+
+`PdfOptions`, `PdfFeatures`, and `RenderPolicy` cover every field in the native
+structures. Always start from ABI-initialized values:
+
+```rust
+let mut options = converter.default_pdf_options()?;
+options.paper = zhtml2pdf::Paper::A4;
+options.title = "Annual report".into();
+let features = converter.default_pdf_features()?;
+let policy = converter.default_render_policy()?;
+
+let settings = zhtml2pdf::ConversionSettings {
+    options: Some(options),
+    features: Some(features),
+    policy: Some(policy),
+    stylesheets: vec![zhtml2pdf::Stylesheet {
+        name: "css/report.css".into(),
+        css: css_snapshot,
+    }],
+    resources: vec![zhtml2pdf::Resource {
+        name: "assets/logo.png".into(),
+        media_type: "image/png".into(),
+        data: logo_png,
+    }],
+};
+let pdf = converter.convert_with_settings(&html, &settings)?;
+```
+
+`None` selects a native default for that options/features/policy component.
+`convert_with_options` takes borrowed components directly and
+`convert_with_stylesheets` adds named in-memory snapshots. `struct_size` and
+`abi_version` are ABI fields, so do not construct these structures from zero
+values. An explicit settings policy owns its timeout; legacy `convert` keeps
+using `set_timeout`.
+Resource names must be canonical relative URL paths and MIME types must use
+`token/token` syntax. At most 256 resources/stylesheets, 96 MiB of resource
+data, and the native image/font budgets are accepted.
+
 See [migration and page-counter templates](../README.md).

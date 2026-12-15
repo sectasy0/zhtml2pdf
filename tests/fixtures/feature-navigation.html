@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>PDF navigation | zhtml2pdf feature preview</title>
+  <style>
+    @page { size: A4; margin: 21mm 17mm 20mm; }
+    * { box-sizing: border-box; }
+    body { margin: 0; color: #183149; font: 9pt Arial, sans-serif; line-height: 1.42; }
+    header { position: fixed; top: -14mm; left: 0; width: 100%; display: flex; justify-content: space-between; padding-bottom: 3pt; border-bottom: 1px solid #c9dce1; color: #087f8c; font-size: 7pt; font-weight: 700; letter-spacing: .7pt; }
+    footer { position: fixed; bottom: -14mm; left: 0; width: 100%; display: flex; justify-content: space-between; padding-top: 4pt; border-top: 1px solid #c9dce1; color: #647b88; font-size: 7pt; }
+    h1, h2, h3, p { margin-top: 0; }
+    h1 { margin-bottom: 8pt; font-size: 29pt; line-height: 1.02; letter-spacing: -.5pt; }
+    h2 { margin-bottom: 8pt; color: #10384c; font-size: 17pt; }
+    h3 { margin-bottom: 4pt; color: #087f8c; font-size: 10pt; }
+    p { margin-bottom: 5pt; }
+    a { color: #087f8c; text-decoration: underline; }
+    .cover { page-break-after: always; padding-top: 28pt; }
+    .hero { padding: 25pt; border-radius: 10pt; color: white; background: linear-gradient(105deg, #102f45, #087f8c); }
+    .eyebrow { margin-bottom: 8pt; color: #9de2dc; font-size: 7pt; font-weight: 700; letter-spacing: 1.3pt; text-transform: uppercase; }
+    .hero p { max-width: 360pt; margin-bottom: 0; color: #dcefee; font-size: 10pt; }
+    .feature-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 9pt; margin: 15pt 0; }
+    .feature { min-height: 92pt; padding: 11pt; border: 1px solid #d7e5e9; border-top: 3pt solid #087f8c; border-radius: 6pt; background: #f8fbfb; }
+    .feature b { display: block; margin-bottom: 6pt; color: #e48b35; font-size: 16pt; }
+    .note { padding: 11pt 13pt; border-left: 4pt solid #e48b35; border-radius: 3pt; background: #fff7ea; }
+    .section { page-break-before: always; }
+    .table-of-contents { margin: 4pt 0 15pt; padding: 15pt; border: 1px solid #d5e4e8; border-radius: 8pt; background: #f7fafb; }
+    .toc-list { margin: 0; padding-left: 18pt; }
+    .toc-entry { margin: 7pt 0; }
+    .toc-level-2 { margin-left: 12pt; }
+    .toc-page-number { color: #087f8c; font-weight: 700; }
+    .chapter-label { margin-bottom: 7pt; color: #087f8c; font-size: 7pt; font-weight: 700; letter-spacing: 1.2pt; }
+    .two-column { display: grid; grid-template-columns: 1fr 1fr; gap: 14pt; margin: 10pt 0; }
+    .panel { padding: 12pt; border: 1px solid #d7e5e9; border-radius: 7pt; }
+    .link-card { margin: 9pt 0; padding: 11pt; border-radius: 6pt; background: #eef7f6; }
+    .route { display: flex; justify-content: space-between; padding: 8pt 0; border-bottom: 1px solid #d7e5e9; }
+    .route strong { color: #183149; }
+    .route code { color: #647b88; font-size: 7.5pt; }
+    .decision { display: grid; grid-template-columns: 28pt 1fr; gap: 8pt; margin: 9pt 0; }
+    .decision b { color: #e48b35; font-size: 16pt; }
+  </style>
+</head>
+<body>
+  <header><span>NORTHSTAR / PDF NAVIGATION</span><span>FEATURE SHOWCASE · 2026</span></header>
+  <footer><span>Interactive document preview</span><span>Page <span class="page-number"></span> of <span class="page-count"></span></span></footer>
+
+  <section class="cover">
+    <div class="hero">
+      <div class="eyebrow">Professional document navigation</div>
+      <h1 data-toc-exclude>A PDF that knows<br>where everything is.</h1>
+      <p>Active links, hierarchical bookmarks and a generated table of contents turn a static report into a navigable, review-ready document—without a browser, JavaScript or post-processing script.</p>
+    </div>
+    <div class="feature-grid">
+      <div class="feature"><b>01</b><h3 data-toc-exclude>Active annotations</h3><p>External URLs, email addresses and internal destinations remain selectable and clickable in the finished PDF.</p></div>
+      <div class="feature"><b>02</b><h3 data-toc-exclude>Document outlines</h3><p>Rendered headings become nested bookmarks using their semantic H1–H6 hierarchy.</p></div>
+      <div class="feature"><b>03</b><h3 data-toc-exclude>Resolved contents</h3><p>Generated entries include stable page numbers and links to the corresponding headings.</p></div>
+    </div>
+    <div class="note"><strong>Review workflow</strong><p>Open this PDF's navigation pane, follow a table-of-contents entry, and return through an internal “back to contents” link.</p></div>
+  </section>
+
+  <section>
+    <p class="chapter-label">NAVIGATION INDEX</p>
+    <h1 id="contents" data-toc-exclude>Contents</h1>
+    <div class="table-of-contents"></div>
+    <div class="two-column">
+      <div class="panel"><h3 data-toc-exclude>Generated, not hard-coded</h3><p>The table is expanded from the document's actual headings during the render. Page numbers are resolved after pagination.</p></div>
+      <div class="panel"><h3 data-toc-exclude>Ready for brand styling</h3><p>Use the generated <code>toc-list</code>, <code>toc-entry</code>, <code>toc-level-N</code> and <code>toc-page-number</code> classes.</p></div>
+    </div>
+  </section>
+
+  <section class="section">
+    <p class="chapter-label">01 / EXTERNAL LINKS</p>
+    <h1 id="external-links">External links</h1>
+    <p>URL annotations are created from standard HTML anchors. The visible link text remains ordinary PDF text, so it can still be copied, selected and styled.</p>
+    <div class="link-card">
+      <div class="route"><strong>Project documentation</strong><a href="https://example.com/zhtml2pdf/docs">example.com/zhtml2pdf/docs</a></div>
+      <div class="route"><strong>Support contact</strong><a href="mailto:docs@example.com">docs@example.com</a></div>
+      <div class="route"><strong>Operations desk</strong><a href="tel:+48001234567">+48 00 123 45 67</a></div>
+    </div>
+    <h2 id="link-policy">Link policy</h2>
+    <div class="two-column">
+      <div class="panel"><h3 data-toc-exclude>Allowed</h3><p>HTTP, HTTPS, mailto, telephone and fragment destinations.</p></div>
+      <div class="panel"><h3 data-toc-exclude>Blocked</h3><p>Executable browser schemes and network resource fetching are not PDF actions.</p></div>
+    </div>
+    <p><a href="#contents">Return to contents</a></p>
+  </section>
+
+  <section class="section">
+    <p class="chapter-label">02 / INTERNAL NAVIGATION</p>
+    <h1 id="internal-navigation">Internal navigation</h1>
+    <p>Fragment links resolve to named document destinations. Identifiers without explicit HTML IDs receive deterministic internal names during table-of-contents generation.</p>
+    <h2 id="review-path">Recommended review path</h2>
+    <div class="decision"><b>1</b><p><strong>Start with the outline.</strong> The bookmark tree follows the heading hierarchy exactly.</p></div>
+    <div class="decision"><b>2</b><p><strong>Open the table of contents.</strong> Page numbers are links, not decorative text.</p></div>
+    <div class="decision"><b>3</b><p><strong>Follow a related document.</strong> External actions use standard PDF link annotations.</p></div>
+    <div class="note"><strong>Destination example</strong><p>This sentence appears in the internal navigation chapter. Jump directly to the <a href="#acceptance">acceptance criteria</a> or back to the <a href="#contents">contents</a>.</p></div>
+  </section>
+
+  <section class="section">
+    <p class="chapter-label">03 / BOOKMARKS &amp; ACCEPTANCE</p>
+    <h1 id="acceptance">Acceptance criteria</h1>
+    <p>Professional navigation should be stable, semantically meaningful and independent of visual styling.</p>
+    <div class="two-column">
+      <div class="panel"><h3 data-toc-exclude>Outline structure</h3><p>Heading levels form a predictable hierarchy; skipped levels remain valid and visible in the viewer.</p></div>
+      <div class="panel"><h3 data-toc-exclude>Pagination stability</h3><p>If generated page references do not converge, rendering fails instead of publishing inconsistent numbers.</p></div>
+      <div class="panel"><h3 data-toc-exclude>Link safety</h3><p>Supported URI schemes become actions. Unsupported browser actions remain plain text.</p></div>
+      <div class="panel"><h3 data-toc-exclude>Text integrity</h3><p>Headings, links and generated contents remain extractable, searchable PDF text.</p></div>
+    </div>
+    <h2 id="review-outcome">Review outcome</h2>
+    <p>The document is ready when every bookmark opens the expected destination, the contents page matches final pagination and all external links are intentional.</p>
+    <p><a href="#contents">Return to contents</a></p>
+  </section>
+</body>
+</html>

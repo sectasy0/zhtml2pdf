@@ -8,17 +8,19 @@
     body { margin: 0; font: 11px/1.5 "DejaVu Sans", sans-serif; color: #233344; }
     header { position: fixed; top: -23mm; left: 0; height: 14mm; border-bottom: 1px solid #c9dedb; }
     footer { position: fixed; bottom: -16mm; left: 0; height: 8mm; border-top: 1px solid #c9dedb; padding-top: 3mm; font-size: 9px; color: #617681; }
-    .brand { color: #0f766e; font-size: 12px; font-weight: bold; }
+    .brand { color: #0f766e; font-size: 12px; font-weight: bold; letter-spacing: 1px; }
     .header-meta { font-size: 9px; color: #617681; }
     h1 { margin: 0 0 5mm; font-size: 30px; line-height: 1.15; color: #163f43; }
     h2 { margin: 0 0 5mm; font-size: 21px; color: #163f43; }
     h3 { margin: 0 0 2mm; font-size: 12px; color: #0f766e; }
     p { margin: 0 0 4mm; }
-    .eyebrow { margin-bottom: 4mm; font-size: 9px; font-weight: bold; color: #0f766e; }
+    .eyebrow { margin-bottom: 4mm; font-size: 9px; font-weight: bold; color: #0f766e; letter-spacing: 1px; }
     .lead { font-size: 13px; color: #526a76; }
-    .callout { margin: 7mm 0; padding: 6mm; background: #eaf5f2; border-left: 3px solid #0f766e; }
+    .cover-band { margin: 7mm 0; padding: 8mm; color: white; background: linear-gradient(105deg, #153f43, #0f766e); border-radius: 2mm; }
+    .cover-band h3, .cover-band p { color: white; }
+    .callout { margin: 7mm 0; padding: 6mm; background: #eaf5f2; border-left: 3px solid #0f766e; border-radius: 1mm; }
     .metrics { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4mm; margin: 7mm 0; }
-    .metric { padding: 4mm; border: 1px solid #d6e5e2; }
+    .metric { padding: 4mm; border: 1px solid #d6e5e2; border-top: 3px solid #0f766e; }
     .metric strong { font-size: 20px; color: #0f766e; }
     .metric p { margin: 1mm 0 0; font-size: 9px; color: #617681; }
     .section { break-before: page; }
@@ -26,7 +28,9 @@
     th { padding: 3mm; background: #0f766e; color: white; text-align: left; }
     td { padding: 3mm; border-bottom: 1px solid #d6e5e2; }
     .muted { color: #617681; }
-    .recommendation { margin: 4mm 0; padding: 4mm 5mm; background: #f0f7f5; }
+    .recommendation { margin: 4mm 0; padding: 4mm 5mm; background: #f0f7f5; border-left: 2px solid #38a89d; }
+    .decision-row { display: flex; justify-content: space-between; padding: 3mm 0; border-bottom: 1px solid #d6e5e2; }
+    .pill { padding: 1mm 3mm; color: #0f766e; background: #eaf5f2; border-radius: 5mm; font-size: 9px; }
     .signoff { margin-top: 8mm; padding: 5mm; border: 1px solid #d6e5e2; }
     @media screen {
       body { max-width: 760px; margin: 32px auto; padding: 0 24px; }
@@ -45,7 +49,7 @@
     <h1>Od strategii<br>do rezultatu</h1>
     <p class="lead">Podsumowanie prac, najważniejszych decyzji i kolejnych kroków
       w projekcie Northstar.</p>
-    <div class="callout">
+    <div class="cover-band">
       <h3>Podsumowanie wykonawcze</h3>
       <p>Projekt osiągnął kluczowe cele etapu wdrożenia. Zespół zakończył
         prace nad zakresem podstawowym i przygotował plan przekazania rozwiązania
@@ -60,6 +64,8 @@
     <p>Dokument przedstawia stan realizacji, ustalenia zespołu oraz rekomendacje
       dla osób odpowiedzialnych za dalszy rozwój projektu.</p>
     <p class="muted">Dane i nazwy wykorzystane w przykładzie są fikcyjne.</p>
+    <div class="decision-row"><span>Decyzja 01 · akceptacja zakresu</span><span class="pill">gotowe</span></div>
+    <div class="decision-row"><span>Decyzja 02 · właściciel jakości</span><span class="pill">do podpisu</span></div>
   </section>
 
   <section class="section">
@@ -84,6 +90,11 @@
     <h3>Kontrola postępu</h3>
     <p>Przegląd odbywa się co dwa tygodnie. Ryzyka i działania korygujące
       są zapisywane w jednym rejestrze dostępnym dla właścicieli obszarów.</p>
+    <div class="metrics">
+      <div class="metric"><strong>4</strong><p>obszary właścicielskie</p></div>
+      <div class="metric"><strong>94%</strong><p>zamknięte działania</p></div>
+      <div class="metric"><strong>18 dni</strong><p>do przekazania</p></div>
+    </div>
   </section>
 
   <section class="section">

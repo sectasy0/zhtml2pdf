@@ -3,8 +3,6 @@ require_relative 'rails'
 module ZHtml2Pdf
   module Rails
     class Railtie < ::Rails::Railtie
-      config.x.zhtml2pdf = ActiveSupport::OrderedOptions.new
-
       initializer 'zhtml2pdf.action_controller' do
         unless ::Mime::Type.lookup_by_extension(:pdf)
           ::Mime::Type.register('application/pdf', :pdf)

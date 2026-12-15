@@ -16,15 +16,19 @@
     h3 { margin: 4mm 0 2mm; font-size: 11px; color: #0f766e; }
     p { margin: 0 0 4mm; }
     .lead { font-size: 13px; color: #526a76; }
-    .callout { margin: 6mm 0; padding: 5mm; background: #eaf5f2; border-left: 3px solid #0f766e; }
+    .callout { margin: 6mm 0; padding: 5mm; background: linear-gradient(90deg, #eaf5f2, #f7fbfa); border-left: 3px solid #0f766e; }
     .metrics { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4mm; margin: 6mm 0; }
-    .metric { padding: 4mm; border: 1px solid #d6e5e2; }
+    .metric { padding: 4mm; border: 1px solid #d6e5e2; border-top: 3px solid #0f766e; }
     .metric strong { font-size: 18px; color: #0f766e; }
     .metric p { margin: 1mm 0 0; font-size: 9px; color: #617681; }
     table { width: 100%; border-collapse: collapse; margin: 5mm 0; font-size: 10px; }
     th { padding: 3mm; background: #0f766e; color: white; text-align: left; }
     td { padding: 3mm; border-bottom: 1px solid #d6e5e2; }
     .note { color: #617681; font-size: 9px; }
+    .timeline { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3mm; margin: 5mm 0; }
+    .milestone { padding: 4mm; border: 1px solid #d6e5e2; }
+    .milestone b { color: #0f766e; font-size: 9px; }
+    .owner { color: #0f766e; font-weight: bold; }
   </style>
 </head>
 <body>
@@ -46,6 +50,12 @@
     <div class="metric"><strong>30 dni</strong><p>Okres obserwacji</p></div>
     <div class="metric"><strong>1</strong><p>Wspólny rejestr decyzji</p></div>
   </div>
+  <div class="timeline">
+    <div class="milestone"><b>DZIEŃ 01</b><p>Dostęp i role</p></div>
+    <div class="milestone"><b>DZIEŃ 07</b><p>Sesja robocza</p></div>
+    <div class="milestone"><b>DZIEŃ 14</b><p>Próbka jakości</p></div>
+    <div class="milestone"><b>DZIEŃ 30</b><p>Przegląd efektów</p></div>
+  </div>
   <h2>01 / Zakres i odpowiedzialność</h2>
   <p>Przekazanie obejmuje obsługę dokumentów, utrzymanie szablonów, kontrolę
     jakości oraz komunikację z użytkownikami. Każdy obszar otrzymuje właściciela,
@@ -53,6 +63,9 @@
   <p>Właściciel odpowiada za aktualność procedury i przyjmuje zgłoszenia
     wymagające decyzji. Zastępca ma dostęp do tych samych materiałów, aby
     nieobecność jednej osoby nie zatrzymała obsługi.</p>
+  <p><span class="owner">Właściciel procesu:</span> Anna Kowalska ·
+    <span class="owner">zastępca:</span> Michał Nowak ·
+    <span class="owner">techniczne utrzymanie:</span> Digital Operations.</p>
   <h3>Granice odpowiedzialności</h3>
   <p>Zespół operacyjny prowadzi bieżącą obsługę i weryfikuje kompletność
     danych. Zmiany wpływające na wymagania biznesowe są kierowane do właściciela
@@ -134,6 +147,11 @@
       <tr><td>Podsumowanie</td><td>Uzgodniony plan usprawnień</td><td>Właściciele obszarów</td></tr>
     </tbody>
   </table>
+  <div class="callout">
+    <h3>Brama przekazania</h3>
+    <p>Gotowość wymaga potwierdzonego właściciela, kompletnego pakietu
+      dokumentacji, sprawnej ścieżki zgłoszeń i zaplanowanego przeglądu po 30 dniach.</p>
+  </div>
   <p>Zmiany terminu lub zakresu są odnotowywane razem z ich przyczyną.
     Pozwala to zachować wspólny obraz sytuacji i uniknąć równoległych,
     niespójnych wersji planu.</p>

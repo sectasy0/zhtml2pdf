@@ -80,6 +80,43 @@ jobs:
       - name: Run Zig unit tests
         run: zig build test
 
+  native:
+    name: Native library and worker without WebKit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: ${{ env.ZIG_VERSION }}
+      - name: Install native dependencies only
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes build-essential pkg-config libgtk-3-dev \
+            libxml2-dev librsvg2-dev libqpdf-dev fonts-dejavu-core
+      - name: Build without any WebKit package
+        run: zig build -Doptimize=ReleaseSafe -Dcpu=baseline -Dwebkit-package=deliberately-unavailable-webkit
+      - name: Verify native dependencies and exported API
+        run: |
+          set -eu
+          if ldd zig-out/lib/libzhtml2pdf.so zig-out/bin/zhtml2pdf | grep -Ei 'webkit|javascriptcore'; then
+            echo 'Native artifacts unexpectedly link a browser engine' >&2
+            exit 1
+          fi
+          nm -D --defined-only zig-out/lib/libzhtml2pdf.so | grep ' zhtml2pdf_render$'
+          if nm -D --defined-only zig-out/lib/libzhtml2pdf.so |
+              grep -E ' (zhtml2pdf|init_zhtml2pdf|zhtml2pdf_base64_content)$'; then
+            echo 'Native library unexpectedly exports the legacy API' >&2
+            exit 1
+          fi
+      - name: Render and cancel through the native Python binding
+        run: |
+          mkdir -p .zig-cache/native-smoke
+          ZHTML2PDF_LIBRARY="$PWD/zig-out/lib/libzhtml2pdf.so" \
+          ZHTML2PDF_WORKER="$PWD/zig-out/bin/zhtml2pdf" \
+          ZHTML2PDF_FIXTURE="$PWD/bindings/tests/page-counters.html" \
+          ZHTML2PDF_OUTPUT="$PWD/.zig-cache/native-smoke" \
+            python3 -m unittest discover -s bindings/python/tests -v
+
   webkit:
     name: WebKitGTK build and integration
     runs-on: ubuntu-latest
@@ -104,6 +141,8 @@ jobs:
             fonts-dejavu-core \
             fonts-noto-core \
             fonts-noto-cjk \
+            fonts-urw-base35 \
+            fonts-droid-fallback \
             libqpdf-dev \
             librsvg2-dev \
             libxml2-dev \
@@ -125,8 +164,8 @@ jobs:
           restore-keys: |
             webkit-${{ runner.os }}-${{ runner.arch }}-${{ env.ZIG_VERSION }}-
 
-      - name: Build shared library
-        run: zig build -Doptimize=ReleaseSafe -Dwebkit-package=webkit2gtk-4.1
+      - name: Build opt-in comparison library
+        run: zig build -Doptimize=ReleaseSafe -Dwebkit=true -Dwebkit-package=webkit2gtk-4.1
 
       - name: Run fast renderer variants without a display
         timeout-minutes: 5

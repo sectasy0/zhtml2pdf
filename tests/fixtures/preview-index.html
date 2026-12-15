@@ -2,51 +2,1236 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>Native / WebKit PDF comparison</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ZHTML2PDF — native document renderer</title>
   <style>
-    body { margin: 20px; font: 14px system-ui, sans-serif; background: #edf2f5; color: #243449; }
-    h1 { font-size: 24px; }
-    select { padding: 8px; min-width: 320px; max-width: 100%; }
-    .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-    iframe { width: 100%; height: 78vh; border: 1px solid #a9bdc8; background: white; }
-    a { color: #0f766e; }
-    #summary { padding: 12px; background: white; }
-    @media (max-width: 800px) { .pair { grid-template-columns: 1fr; } }
+    :root {
+      color-scheme: dark;
+      --ink: #171416;
+      --ink-soft: #1d191b;
+      --panel: #231B20;
+      --panel-raised: #2a2026;
+      --primary: #642D42;
+      --accent: #A64D69;
+      --ivory: #E8DCE1;
+      --ivory-muted: rgba(232, 220, 225, .68);
+      --gold: #A64D69;
+      --gold-soft: #642D42;
+      --line: rgba(166, 77, 105, .32);
+      --line-soft: rgba(232, 220, 225, .12);
+    }
+    * { box-sizing: border-box; }
+    html { background: var(--ink); }
+    body {
+      min-width: 320px;
+      margin: 0;
+      color: var(--ivory);
+      background:
+        radial-gradient(circle at 82% 8%, rgba(166, 77, 105, .18), transparent 30rem),
+        radial-gradient(circle at 12% 46%, rgba(100, 45, 66, .12), transparent 26rem),
+        linear-gradient(180deg, #1b1719 0, var(--ink) 42rem);
+      font: 14px/1.55 Arial, sans-serif;
+    }
+    button, select { font: inherit; }
+    a { color: inherit; }
+    .page {
+      width: min(1480px, calc(100% - 48px));
+      margin: 0 auto;
+    }
+    .topline {
+      display: flex;
+      justify-content: space-between;
+      gap: 24px;
+      padding: 11px 0;
+      border-bottom: 1px solid var(--line);
+      color: var(--ivory-muted);
+      font-size: 10px;
+      letter-spacing: 1.8px;
+      text-transform: uppercase;
+    }
+    .masthead {
+      display: grid;
+      grid-template-columns: 160px 1fr 160px;
+      align-items: center;
+      padding: 30px 0 26px;
+      border-bottom: 1px solid var(--line);
+    }
+    .mark {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      color: var(--gold);
+      font: 11px/1.2 Georgia, serif;
+      letter-spacing: 2px;
+      text-transform: uppercase;
+    }
+    .monogram {
+      display: grid;
+      width: 44px;
+      height: 44px;
+      place-items: center;
+      border: 1px solid var(--gold);
+      color: var(--ivory);
+      font: 19px Georgia, serif;
+    }
+    .title { text-align: center; }
+    .title-kicker {
+      margin-bottom: 5px;
+      color: var(--gold);
+      font-size: 10px;
+      letter-spacing: 3px;
+      text-transform: uppercase;
+    }
+    h1 {
+      margin: 0;
+      font: 800 clamp(24px, 4.2vw, 63px)/.8 Arial, sans-serif;
+      letter-spacing: -.075em;
+      transform: scaleX(.96);
+    }
+    h1 .accent-two { color: var(--accent); }
+    .edition { color: var(--ivory-muted); font-size: 10px; letter-spacing: 1.2px; text-align: right; text-transform: uppercase; }
+    .top-nav {
+      display: flex;
+      justify-content: center;
+      gap: 24px;
+      padding: 11px 0;
+      border-bottom: 1px solid var(--line-soft);
+      color: var(--ivory-muted);
+      font-size: 10px;
+      letter-spacing: 1.3px;
+      text-transform: uppercase;
+    }
+    .top-nav a { text-decoration: none; }
+    .top-nav a:hover, .top-nav a:focus { color: var(--accent); }
+    .intro {
+      display: grid;
+      grid-template-columns: minmax(0, .85fr) minmax(420px, 1.15fr);
+      gap: clamp(30px, 5vw, 78px);
+      min-height: 550px;
+      align-items: center;
+      padding: 54px 0 52px;
+      overflow: hidden;
+    }
+    .intro-copy { max-width: 680px; position: relative; z-index: 2; }
+    .section-label {
+      margin: 0 0 12px;
+      color: var(--gold);
+      font-size: 10px;
+      letter-spacing: 2.5px;
+      text-transform: uppercase;
+    }
+    .intro h2 {
+      max-width: 650px;
+      margin: 0 0 18px;
+      font: 500 clamp(34px, 4.1vw, 64px)/.98 Georgia, "Times New Roman", serif;
+      font-weight: 400;
+      letter-spacing: -.035em;
+    }
+    .intro p { margin: 0; color: var(--ivory-muted); }
+    .intro-copy > p:not(.section-label) { max-width: 600px; font-size: 15px; }
+    .hero-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px; }
+    .button {
+      display: inline-flex;
+      min-height: 42px;
+      align-items: center;
+      justify-content: center;
+      padding: 0 16px;
+      border: 1px solid var(--accent);
+      color: var(--ivory);
+      background: var(--primary);
+      font-size: 10px;
+      letter-spacing: 1.1px;
+      text-decoration: none;
+      text-transform: uppercase;
+    }
+    .button.secondary { background: transparent; }
+    .button:hover, .button:focus { background: var(--accent); border-color: var(--accent); }
+    .principles {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      align-self: end;
+      border-top: 1px solid var(--line);
+      border-bottom: 1px solid var(--line);
+    }
+    .principle { padding: 14px 16px; border-right: 1px solid var(--line); }
+    .principle:last-child { border-right: 0; }
+    .principle b { display: block; color: var(--gold); font: 20px Georgia, serif; font-weight: 400; }
+    .principle span { color: var(--ivory-muted); font-size: 9px; letter-spacing: 1px; text-transform: uppercase; }
+    .render-lab {
+      min-height: 430px;
+      position: relative;
+      overflow: hidden;
+      border: 1px solid var(--line);
+      background:
+        linear-gradient(rgba(166, 77, 105, .035) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(166, 77, 105, .035) 1px, transparent 1px),
+        radial-gradient(circle at 50% 48%, rgba(100, 45, 66, .3), transparent 47%),
+        var(--panel);
+      background-size: 28px 28px, 28px 28px, auto, auto;
+      box-shadow: 0 32px 80px rgba(0, 0, 0, .28);
+      isolation: isolate;
+    }
+    .render-lab::before {
+      position: absolute;
+      inset: 0;
+      z-index: -1;
+      background: linear-gradient(120deg, transparent 35%, rgba(166, 77, 105, .14), transparent 65%);
+      content: "";
+      transform: translateX(-100%);
+      animation: lab-sweep 5.8s ease-in-out infinite;
+    }
+    .lab-head {
+      display: flex;
+      justify-content: space-between;
+      padding: 15px 18px;
+      border-bottom: 1px solid var(--line);
+      color: var(--ivory-muted);
+      font-size: 9px;
+      letter-spacing: 1.5px;
+      text-transform: uppercase;
+    }
+    .live-indicator { display: flex; align-items: center; gap: 7px; color: var(--ivory); }
+    .live-indicator::before {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 0 0 rgba(166, 77, 105, .75);
+      content: "";
+      animation: live-pulse 1.8s infinite;
+    }
+    .render-stage {
+      min-height: 310px;
+      position: relative;
+      display: grid;
+      grid-template-columns: 1fr 98px 1fr;
+      gap: 12px;
+      align-items: center;
+      padding: 34px 30px 20px;
+    }
+    .source-code, .pdf-sheet {
+      position: relative;
+      height: 236px;
+      border: 1px solid var(--line);
+      background: #1b1719;
+      box-shadow: 0 18px 38px rgba(0, 0, 0, .28);
+    }
+    .source-code { padding: 20px 17px; transform: rotate(-1.5deg); }
+    .window-dots { display: flex; gap: 5px; margin-bottom: 19px; }
+    .window-dots i { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); opacity: .45; }
+    .code-line {
+      width: var(--w, 80%);
+      height: 5px;
+      margin: 10px 0;
+      border-radius: 3px;
+      background: linear-gradient(90deg, var(--accent), rgba(166, 77, 105, .12));
+      opacity: .72;
+      transform-origin: left;
+      animation: code-write 4.8s ease-in-out infinite;
+      animation-delay: var(--d, 0s);
+    }
+    .pipeline {
+      display: grid;
+      gap: 10px;
+      justify-items: center;
+    }
+    .pipeline-line {
+      width: 1px;
+      height: 92px;
+      position: relative;
+      background: var(--line);
+      overflow: hidden;
+    }
+    .pipeline-line::after {
+      width: 1px;
+      height: 28px;
+      position: absolute;
+      top: -28px;
+      background: var(--ivory);
+      box-shadow: 0 0 12px var(--accent);
+      content: "";
+      animation: packet-flow 1.9s ease-in-out infinite;
+    }
+    .pipeline-node {
+      width: 74px;
+      padding: 8px 5px;
+      border: 1px solid var(--accent);
+      color: var(--ivory);
+      background: var(--primary);
+      font-size: 8px;
+      letter-spacing: 1.1px;
+      text-align: center;
+      text-transform: uppercase;
+    }
+    .pdf-sheet {
+      width: 172px;
+      max-width: 100%;
+      justify-self: center;
+      padding: 24px 19px;
+      color: #171416;
+      background: #E8DCE1;
+      transform: rotate(2deg);
+      transform-origin: center bottom;
+      animation: sheet-settle 4.8s cubic-bezier(.2, .8, .2, 1) infinite;
+      overflow: hidden;
+    }
+    .pdf-sheet::before {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(180deg, transparent 0 40%, rgba(166, 77, 105, .42) 49%, transparent 57%);
+      content: "";
+      transform: translateY(-100%);
+      animation: pdf-scan 4.8s ease-in-out infinite;
+    }
+    .pdf-logo { width: 42px; height: 7px; margin-bottom: 22px; background: var(--primary); }
+    .pdf-title { width: 70%; height: 13px; margin-bottom: 9px; background: #171416; }
+    .pdf-subtitle { width: 93%; height: 5px; margin-bottom: 22px; background: rgba(23, 20, 22, .38); }
+    .pdf-chart { display: flex; height: 56px; align-items: end; gap: 6px; margin-bottom: 18px; border-bottom: 1px solid rgba(23, 20, 22, .3); }
+    .pdf-chart i { width: 17px; height: var(--h); background: var(--primary); animation: chart-rise 4.8s ease-in-out infinite; }
+    .pdf-copy { height: 4px; margin: 7px 0; background: rgba(23, 20, 22, .24); }
+    .pdf-badge {
+      position: absolute;
+      right: 12px;
+      bottom: 12px;
+      padding: 4px 6px;
+      border: 1px solid rgba(23, 20, 22, .3);
+      color: #642D42;
+      font-size: 7px;
+      letter-spacing: 1px;
+    }
+    .render-status {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 18px;
+      align-items: center;
+      padding: 15px 18px 18px;
+      border-top: 1px solid var(--line);
+    }
+    #render-stage-label { color: var(--ivory); font: 16px Georgia, serif; }
+    #render-stage-index { color: var(--accent); font-size: 9px; letter-spacing: 1.5px; text-transform: uppercase; }
+    .progress-track { height: 2px; grid-column: 1 / -1; background: var(--line); overflow: hidden; }
+    .progress-bar {
+      width: 0;
+      height: 100%;
+      background: var(--accent);
+      box-shadow: 0 0 18px var(--accent);
+      transition: width 1s ease;
+    }
+    .burst {
+      position: absolute;
+      z-index: 5;
+      width: 2px;
+      height: 2px;
+      pointer-events: none;
+    }
+    .burst i {
+      width: 2px;
+      height: 13px;
+      position: absolute;
+      border-radius: 2px;
+      background: var(--accent);
+      box-shadow: 0 0 9px rgba(166, 77, 105, .8);
+      transform: rotate(var(--r)) translateY(-3px);
+      transform-origin: 1px 1px;
+      animation: spark-out 1.15s ease-out forwards;
+    }
+    @keyframes lab-sweep { 0%, 18% { transform: translateX(-110%); } 55%, 100% { transform: translateX(110%); } }
+    @keyframes live-pulse { 70% { box-shadow: 0 0 0 9px rgba(166, 77, 105, 0); } 100% { box-shadow: 0 0 0 0 rgba(166, 77, 105, 0); } }
+    @keyframes code-write { 0%, 12% { transform: scaleX(.12); opacity: .25; } 28%, 72% { transform: scaleX(1); opacity: .75; } 90%, 100% { transform: scaleX(.12); opacity: .25; } }
+    @keyframes packet-flow { 0% { top: -28px; } 100% { top: 100px; } }
+    @keyframes sheet-settle { 0%, 20% { opacity: .2; transform: translateY(25px) rotate(2deg) scale(.92); } 40%, 86% { opacity: 1; transform: translateY(0) rotate(2deg) scale(1); } 100% { opacity: .2; transform: translateY(-8px) rotate(2deg) scale(.98); } }
+    @keyframes pdf-scan { 0%, 22% { transform: translateY(-100%); } 60% { transform: translateY(100%); } 100% { transform: translateY(100%); } }
+    @keyframes chart-rise { 0%, 25% { transform: scaleY(.08); transform-origin: bottom; } 52%, 100% { transform: scaleY(1); transform-origin: bottom; } }
+    @keyframes spark-out { 0% { opacity: 1; transform: rotate(var(--r)) translateY(-2px) scaleY(.3); } 100% { opacity: 0; transform: rotate(var(--r)) translateY(-44px) scaleY(1); } }
+    .selector-panel {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 22px;
+      align-items: end;
+      padding: 22px;
+      border: 1px solid var(--line);
+      background:
+        linear-gradient(90deg, rgba(166, 77, 105, .09), transparent 40%),
+        var(--panel);
+    }
+    .specimen-lab {
+      margin: 24px 0 0;
+      border: 1px solid var(--line);
+      background: var(--panel);
+    }
+    .specimen-toolbar {
+      display: flex;
+      justify-content: space-between;
+      gap: 24px;
+      align-items: center;
+      padding: 18px 20px;
+      border-bottom: 1px solid var(--line);
+    }
+    .specimen-toolbar h2 {
+      margin: 0;
+      font: 24px Georgia, serif;
+      font-weight: 400;
+    }
+    .specimen-toolbar p { margin: 3px 0 0; color: var(--ivory-muted); font-size: 11px; }
+    .filters { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+    .filter {
+      padding: 7px 10px;
+      border: 1px solid var(--line);
+      color: var(--ivory-muted);
+      background: transparent;
+      cursor: pointer;
+      font-size: 9px;
+      letter-spacing: 1px;
+      text-transform: uppercase;
+    }
+    .filter:hover, .filter:focus, .filter.active {
+      border-color: var(--accent);
+      color: var(--ivory);
+      background: var(--primary);
+    }
+    .specimen-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+    .specimen-card {
+      min-height: 235px;
+      padding: 21px;
+      border: 0;
+      border-right: 1px solid var(--line);
+      border-bottom: 1px solid var(--line);
+      color: var(--ivory);
+      background: transparent;
+      cursor: pointer;
+      text-align: left;
+      transition: background .25s ease, box-shadow .25s ease, transform .25s ease;
+    }
+    .specimen-card:nth-child(4n) { border-right: 0; }
+    .specimen-card:hover, .specimen-card:focus-visible {
+      position: relative;
+      z-index: 1;
+      outline: 0;
+      background: rgba(100, 45, 66, .24);
+      box-shadow: inset 0 0 0 1px var(--accent), 0 16px 35px rgba(0, 0, 0, .22);
+      transform: translateY(-3px);
+    }
+    .specimen-card.active {
+      background:
+        linear-gradient(145deg, rgba(166, 77, 105, .2), transparent 64%),
+        var(--panel-raised);
+      box-shadow: inset 3px 0 0 var(--accent);
+    }
+    .specimen-card[hidden] { display: none; }
+    .specimen-top { display: flex; justify-content: space-between; gap: 10px; color: var(--accent); font-size: 9px; letter-spacing: 1.2px; text-transform: uppercase; }
+    .specimen-card h3 { min-height: 50px; margin: 18px 0 8px; font: 22px/1.08 Georgia, serif; font-weight: 400; }
+    .specimen-card p { margin: 0 0 15px; color: var(--ivory-muted); font-size: 11px; line-height: 1.5; }
+    .specimen-checks { display: flex; flex-wrap: wrap; gap: 5px; }
+    .specimen-checks span {
+      padding: 4px 6px;
+      border: 1px solid var(--line-soft);
+      color: rgba(232, 220, 225, .72);
+      font-size: 8px;
+      letter-spacing: .7px;
+      text-transform: uppercase;
+    }
+    .inspection {
+      display: grid;
+      grid-template-columns: 1fr 2fr;
+      gap: 28px;
+      padding: 20px;
+      border-top: 1px solid var(--line);
+      background: rgba(100, 45, 66, .12);
+    }
+    .inspection-label { color: var(--accent); font-size: 9px; letter-spacing: 1.5px; text-transform: uppercase; }
+    #inspection-title { margin: 4px 0 0; font: 22px Georgia, serif; font-weight: 400; }
+    #inspection-list {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+    #inspection-list li { padding: 9px 10px; border-left: 2px solid var(--accent); color: var(--ivory-muted); background: rgba(23, 20, 22, .46); font-size: 10px; }
+    label { display: block; }
+    label span {
+      display: block;
+      margin-bottom: 8px;
+      color: var(--gold);
+      font-size: 9px;
+      letter-spacing: 1.8px;
+      text-transform: uppercase;
+    }
+    select {
+      width: 100%;
+      height: 50px;
+      padding: 0 44px 0 15px;
+      border: 1px solid var(--gold-soft);
+      border-radius: 0;
+      outline: 0;
+      color: var(--ivory);
+      background: #171416;
+    }
+    select:focus { border-color: var(--gold); box-shadow: 0 0 0 1px var(--gold); }
+    select option, select optgroup { color: var(--ivory); background: var(--panel); }
+    .catalog-count { min-width: 122px; padding: 11px 14px; border-left: 1px solid var(--line); text-align: right; }
+    .catalog-count b { display: block; color: var(--ivory); font: 25px Georgia, serif; font-weight: 400; }
+    .catalog-count span { color: var(--ivory-muted); font-size: 9px; letter-spacing: 1px; text-transform: uppercase; }
+    .brief {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 24px;
+      align-items: center;
+      margin: 18px 0 28px;
+      padding: 17px 21px;
+      border-left: 3px solid var(--gold);
+      background: linear-gradient(90deg, rgba(100, 45, 66, .36), rgba(35, 27, 32, .86));
+    }
+    #summary { margin: 0; color: var(--ivory); font: 16px/1.45 Georgia, serif; }
+    .brief-meta { display: flex; gap: 8px; }
+    .pill {
+      padding: 5px 8px;
+      border: 1px solid var(--line);
+      color: var(--ivory-muted);
+      font-size: 9px;
+      letter-spacing: 1px;
+      text-transform: uppercase;
+    }
+    .pair {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 18px;
+    }
+    .pair.native-only { grid-template-columns: minmax(0, 1fr); }
+    .pair.native-only #webkit-pane { display: none; }
+    .viewer { min-width: 0; border: 1px solid var(--line); background: var(--panel); }
+    .viewer-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 14px 17px;
+      border-bottom: 1px solid var(--line);
+    }
+    .viewer h2 {
+      margin: 0;
+      color: var(--ivory);
+      font: 17px Georgia, serif;
+      font-weight: 400;
+    }
+    .viewer-kicker { display: block; margin-bottom: 2px; color: var(--gold); font: 8px Arial, sans-serif; letter-spacing: 1.5px; text-transform: uppercase; }
+    .viewer-head a {
+      color: var(--ivory-muted);
+      font-size: 10px;
+      letter-spacing: 1px;
+      text-decoration: none;
+      text-transform: uppercase;
+    }
+    iframe {
+      display: block;
+      width: 100%;
+      height: 76vh;
+      border: 0;
+      background: #E8DCE1;
+    }
+    .notes {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 22px;
+      margin: 28px 0 36px;
+      padding: 24px 0;
+      border-top: 1px solid var(--line);
+      border-bottom: 1px solid var(--line);
+    }
+    .notes p { margin: 0; color: var(--ivory-muted); font-size: 12px; }
+    .notes a { color: var(--gold); text-underline-offset: 3px; }
+    .capability-section, .contract-section {
+      padding: 56px 0;
+      border-bottom: 1px solid var(--line);
+    }
+    .section-heading {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(260px, .55fr);
+      gap: 32px;
+      align-items: end;
+      margin-bottom: 24px;
+    }
+    .section-heading h2 {
+      margin: 0;
+      font: 32px/1.1 Georgia, serif;
+      font-weight: 400;
+    }
+    .section-heading p { margin: 0; color: var(--ivory-muted); }
+    .capability-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      border-top: 1px solid var(--line);
+      border-left: 1px solid var(--line);
+    }
+    .capability {
+      min-height: 180px;
+      padding: 23px;
+      border-right: 1px solid var(--line);
+      border-bottom: 1px solid var(--line);
+      background: linear-gradient(145deg, rgba(166, 77, 105, .08), transparent 55%);
+    }
+    .capability-index { color: var(--accent); font: 22px Georgia, serif; }
+    .capability h3 {
+      margin: 15px 0 7px;
+      font: 19px Georgia, serif;
+      font-weight: 400;
+    }
+    .capability p { margin: 0; color: var(--ivory-muted); font-size: 12px; }
+    .api-section {
+      display: grid;
+      grid-template-columns: minmax(260px, .7fr) minmax(0, 1.3fr);
+      gap: 1px;
+      margin-top: 28px;
+      border: 1px solid var(--line);
+      background: var(--line);
+    }
+    .api-copy, .api-code { padding: 28px; background: var(--panel); }
+    .api-copy h2 { margin: 7px 0 14px; font: 30px/1.08 Georgia, serif; font-weight: 400; }
+    .api-copy p { color: var(--ivory-muted); }
+    .api-facts { display: grid; gap: 10px; margin-top: 20px; }
+    .api-facts span { padding: 9px 10px; border-left: 2px solid var(--accent); color: var(--ivory-muted); background: rgba(23, 20, 22, .46); font-size: 11px; }
+    .api-code { overflow: auto; background: #1b1719; }
+    .api-code header { display: flex; justify-content: space-between; padding-bottom: 14px; border-bottom: 1px solid var(--line); color: var(--ivory-muted); font-size: 9px; letter-spacing: 1.2px; text-transform: uppercase; }
+    .api-code pre { margin: 18px 0 0; color: var(--ivory); font: 12px/1.65 "Courier New", monospace; white-space: pre; }
+    .api-code .kw { color: #d48aaa; }
+    .api-code .fn { color: #e5b6c5; }
+    .api-code .str { color: #bfa8df; }
+    .api-code .num { color: #d8b57c; }
+    .contract-grid {
+      display: grid;
+      grid-template-columns: 1.05fr .95fr;
+      border: 1px solid var(--line);
+      background: var(--panel);
+    }
+    .contract-card { padding: 28px; }
+    .contract-card + .contract-card { border-left: 1px solid var(--line); }
+    .contract-card h2 { margin: 0 0 16px; font: 27px Georgia, serif; font-weight: 400; }
+    .contract-card ul { margin: 0; padding: 0; list-style: none; }
+    .contract-card li {
+      padding: 11px 0 11px 24px;
+      border-bottom: 1px solid var(--line-soft);
+      color: var(--ivory-muted);
+      position: relative;
+    }
+    .contract-card li:last-child { border-bottom: 0; }
+    .contract-card li::before {
+      position: absolute;
+      left: 0;
+      color: var(--accent);
+      content: "—";
+    }
+    .contract-card strong { color: var(--ivory); font-weight: 600; }
+    .never { background: linear-gradient(145deg, rgba(100, 45, 66, .34), transparent 72%); }
+    .trust-note {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 18px;
+      align-items: center;
+      margin-top: 18px;
+      padding: 17px 20px;
+      border: 1px solid var(--line);
+      color: var(--ivory-muted);
+      background: rgba(35, 27, 32, .72);
+    }
+    .trust-note b {
+      display: grid;
+      width: 42px;
+      height: 42px;
+      place-items: center;
+      border: 1px solid var(--accent);
+      color: var(--ivory);
+      font: 18px Georgia, serif;
+      font-weight: 400;
+    }
+    #catalog { scroll-margin-top: 20px; }
+    footer {
+      display: flex;
+      justify-content: space-between;
+      gap: 20px;
+      padding: 0 0 30px;
+      color: rgba(232, 220, 225, .52);
+      font-size: 9px;
+      letter-spacing: 1.3px;
+      text-transform: uppercase;
+    }
+    @media (max-width: 900px) {
+      .page { width: min(100% - 28px, 1480px); }
+      .masthead { grid-template-columns: 1fr; gap: 18px; }
+      .masthead .mark, .edition { justify-self: center; text-align: center; }
+      .intro, .pair, .notes { grid-template-columns: 1fr; }
+      .intro { min-height: 0; }
+      .render-lab { min-height: 390px; }
+      .section-heading, .capability-grid, .contract-grid { grid-template-columns: 1fr; }
+      .api-section { grid-template-columns: 1fr; }
+      .contract-card + .contract-card { border-left: 0; border-top: 1px solid var(--line); }
+      .specimen-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .specimen-card:nth-child(4n) { border-right: 1px solid var(--line); }
+      .specimen-card:nth-child(2n) { border-right: 0; }
+      .specimen-toolbar, .inspection { grid-template-columns: 1fr; }
+      .specimen-toolbar { align-items: flex-start; }
+      .filters { justify-content: flex-start; }
+      .selector-panel, .brief { grid-template-columns: 1fr; }
+      .catalog-count { border-left: 0; border-top: 1px solid var(--line); text-align: left; }
+      iframe { height: 68vh; }
+    }
+    @media (max-width: 560px) {
+      .topline span:last-child, .principle:nth-child(2) { display: none; }
+      .principles { grid-template-columns: 1fr 1fr; }
+      h1 { font-size: 35px; }
+      .brief-meta { flex-wrap: wrap; }
+      footer { display: block; }
+      .top-nav { gap: 12px; overflow-x: auto; justify-content: flex-start; }
+      h1 { font-size: 8.5vw; }
+      .intro { padding-top: 38px; }
+      .render-stage { grid-template-columns: .95fr 56px .95fr; padding: 28px 13px 18px; }
+      .pipeline-node { width: 52px; font-size: 7px; }
+      .source-code, .pdf-sheet { height: 205px; }
+      .pdf-sheet { padding: 18px 14px; }
+      .render-status { padding: 13px; }
+      .specimen-grid { grid-template-columns: 1fr; }
+      .specimen-card, .specimen-card:nth-child(2n), .specimen-card:nth-child(4n) { border-right: 0; }
+      #inspection-list { grid-template-columns: 1fr; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        scroll-behavior: auto !important;
+        animation-duration: .001ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: .001ms !important;
+      }
+    }
   </style>
 </head>
 <body>
-  <h1>Native renderer / WebKit</h1>
-  <p>Select a variant and compare the PDFs side by side. Open the links if your browser cannot embed local PDFs.</p>
-  <label>Configuration / language <select id="variant">
-    <optgroup label="Render options">{{OPTIONS}}</optgroup>
-    <optgroup label="Languages and scripts">{{LANGUAGES}}</optgroup>
-  </select></label>
-  <p><a href="languages.html">Open the language-only comparison gallery</a>.
-    Language samples use identical HTML, two pages and installed Noto fonts.
-    Arabic and Hebrew include RTL alignment and mixed Latin/number checks.
-    Both renderers mirror table columns for RTL.</p>
-  <p><a href="page-counters.html">Open the native page-counter test previews</a>
-    (current page, total pages, repeated headers/footers and scope checks).</p>
-  <p id="summary" aria-live="polite"></p>
-  <p>The WebKit samples reproduce visual options through HTML/CSS and GTK page setup.
-    Native metadata, compression, linearization and image-budget settings are not WebKit options.
-    Full-page margin backgrounds and fixed elements outside the printable area can differ.
-    Position deltas below compare document anchors, not every pixel.</p>
-  <div class="pair">
-    <section><h2><a id="native-link">Native PDF</a></h2><iframe id="native" title="Native PDF"></iframe></section>
-    <section><h2><a id="webkit-link">WebKit PDF</a></h2><iframe id="webkit" title="WebKit PDF"></iframe></section>
-  </div>
+  <main class="page">
+    <div class="topline">
+      <span>Document production · private collection</span>
+      <span>Native engine / WebKit reference</span>
+    </div>
+    <nav class="top-nav" aria-label="Page sections">
+      <a href="#capabilities">Capabilities</a>
+      <a href="#security">Security</a>
+      <a href="#boundaries">Boundaries</a>
+      <a href="#catalog">Print catalogue</a>
+    </nav>
+    <header class="masthead">
+      <div class="mark"><span class="monogram">Z</span><span>Native engine<br>print systems</span></div>
+      <div class="title">
+        <div class="title-kicker">The native print engine</div>
+        <h1>ZHTML<span class="accent-two">2</span>PDF</h1>
+      </div>
+      <div class="edition">Linux · Zig · C API<br>50 selected prints</div>
+    </header>
+
+    <section class="intro">
+      <div class="intro-copy">
+        <p class="section-label">Native HTML-to-PDF infrastructure</p>
+        <h2>Deterministic document production without shipping a browser.</h2>
+        <p>Loom renders a deliberately bounded HTML/CSS document profile with native text shaping, layout, pagination and PDF finalization. It is built for invoices, reports, proposals and other controlled templates—not for reproducing arbitrary web applications.</p>
+        <div class="hero-actions">
+          <a class="button" href="#catalog">Explore the catalogue</a>
+          <a class="button secondary" href="#security">Review the security model</a>
+        </div>
+      </div>
+      <div class="render-lab" aria-label="Animated document rendering pipeline">
+        <div class="lab-head">
+          <span>Live render sequence / no browser</span>
+          <span class="live-indicator">Worker active</span>
+        </div>
+        <div class="render-stage">
+          <div class="source-code" aria-hidden="true">
+            <div class="window-dots"><i></i><i></i><i></i></div>
+            <div class="code-line" style="--w:72%;--d:.1s"></div>
+            <div class="code-line" style="--w:92%;--d:.22s"></div>
+            <div class="code-line" style="--w:64%;--d:.34s"></div>
+            <div class="code-line" style="--w:82%;--d:.46s"></div>
+            <div class="code-line" style="--w:54%;--d:.58s"></div>
+            <div class="code-line" style="--w:88%;--d:.7s"></div>
+            <div class="code-line" style="--w:68%;--d:.82s"></div>
+          </div>
+          <div class="pipeline" aria-hidden="true">
+            <div class="pipeline-line"></div>
+            <div class="pipeline-node">Loom<br>worker</div>
+            <div class="pipeline-line"></div>
+          </div>
+          <div class="pdf-sheet" aria-hidden="true">
+            <div class="pdf-logo"></div>
+            <div class="pdf-title"></div>
+            <div class="pdf-subtitle"></div>
+            <div class="pdf-chart">
+              <i style="--h:32%"></i><i style="--h:58%"></i><i style="--h:43%"></i><i style="--h:82%"></i><i style="--h:66%"></i>
+            </div>
+            <div class="pdf-copy"></div>
+            <div class="pdf-copy" style="width:82%"></div>
+            <div class="pdf-copy" style="width:64%"></div>
+            <span class="pdf-badge">PDF</span>
+          </div>
+        </div>
+        <div class="render-status">
+          <span id="render-stage-label">Parsing document structure</span>
+          <span id="render-stage-index">01 / 05</span>
+          <div class="progress-track"><div class="progress-bar" id="render-progress"></div></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="capability-section" id="capabilities">
+      <div class="section-heading">
+        <div>
+          <p class="section-label">What the project provides</p>
+          <h2>Document primitives for production print workflows.</h2>
+        </div>
+        <p>A native Zig engine with a C API and language bindings. Static HTML enters an isolated worker; an independently owned raw PDF comes back.</p>
+      </div>
+      <div class="capability-grid">
+        <article class="capability"><span class="capability-index">01</span><h3>Native text and layout</h3><p>Pango shaping, Unicode and bidirectional text, flex, bounded grid, floats, lists, tables, inherited typography and repeated table headings.</p></article>
+        <article class="capability"><span class="capability-index">02</span><h3>Controlled pagination</h3><p>Paper and margins, explicit breaks, widow/orphan handling, automatic page flow, fixed furniture, page number and total page substitutions.</p></article>
+        <article class="capability"><span class="capability-index">03</span><h3>Print-ready assets</h3><p>Embedded PNG/JPEG, SVG, layered backgrounds, data fonts, vector output where supported, gradients, borders, opacity and flat transforms.</p></article>
+        <article class="capability"><span class="capability-index">04</span><h3>Real PDF features</h3><p>Metadata, PDF 1.4–2.0, compression, object streams, linearization, AES-256/R6 permissions, links, outlines and generated tables of contents.</p></article>
+        <article class="capability"><span class="capability-index">05</span><h3>Safe resource model</h3><p>Input, DOM, CSS, image, page, output and memory limits are explicit. Unsupported strict-mode CSS and missing-glyph failures are rejectable.</p></article>
+        <article class="capability"><span class="capability-index">06</span><h3>Production integrations</h3><p>Supervised C API plus Python, Node.js, PHP, Ruby, Go, Rust, Java and .NET bindings, cancellation, diagnostics and worker metrics.</p></article>
+      </div>
+    </section>
+
+    <section class="api-section" id="c-api">
+      <div class="api-copy">
+        <p class="section-label">From C to PDF</p>
+        <h2>A small ABI. Explicit ownership. No browser lifecycle.</h2>
+        <p>The public production API accepts UTF-8 HTML bytes and returns an independently owned raw PDF. Initialize sized structs, set only the policy owned by the application, then free the result after the bytes are copied.</p>
+        <div class="api-facts">
+          <span>`worker_path` is trusted application configuration</span>
+          <span>Cancellation is per task and sticky after use</span>
+          <span>Failed calls may return a null result; status is authoritative</span>
+        </div>
+      </div>
+      <div class="api-code">
+        <header><span>report.c · production path</span><span>C11 / raw PDF</span></header>
+        <pre><code>#include <span class="str">&lt;stdlib.h&gt;</span>
+#include <span class="str">&lt;string.h&gt;</span>
+#include <span class="str">&lt;zhtml2pdf.h&gt;</span>
+
+<span class="kw">int</span> <span class="fn">render_report</span>(<span class="kw">const unsigned char</span> *html, size_t size,
+                    <span class="kw">const char</span> *worker_path,
+                    <span class="kw">unsigned char</span> **pdf, size_t *pdf_size) {
+    zhtml2pdf_render_policy policy;
+    <span class="kw">if</span> (<span class="fn">zhtml2pdf_render_policy_init</span>(&amp;policy, <span class="kw">sizeof</span>(policy)) != ZHTML2PDF_OK)
+        <span class="kw">return</span> <span class="num">1</span>;
+    policy.worker_path = worker_path;
+    policy.timeout_ms = <span class="num">10000</span>;
+    policy.strict_css = <span class="num">1</span>;
+
+    zhtml2pdf_render_result *result = <span class="num">NULL</span>;
+    zhtml2pdf_status status = <span class="fn">zhtml2pdf_render</span>(
+        <span class="num">NULL</span>, html, size, <span class="num">NULL</span>, <span class="num">NULL</span>, &amp;policy, &amp;result);
+    <span class="kw">if</span> (status != ZHTML2PDF_OK || !result) {
+        <span class="fn">zhtml2pdf_result_free</span>(result);
+        <span class="kw">return</span> <span class="num">2</span>;
+    }
+
+    *pdf_size = <span class="fn">zhtml2pdf_result_pdf_size</span>(result);
+    <span class="kw">const unsigned char</span> *source = <span class="fn">zhtml2pdf_result_pdf</span>(result);
+    *pdf = <span class="fn">malloc</span>(*pdf_size);
+    <span class="kw">if</span> (*pdf &amp;&amp; *pdf_size &amp;&amp; source)
+        <span class="fn">memcpy</span>(*pdf, source, *pdf_size);
+    <span class="fn">zhtml2pdf_result_free</span>(result);
+    <span class="kw">return</span> *pdf != <span class="num">NULL</span> ? <span class="num">0</span> : <span class="num">3</span>;
+}</code></pre>
+      </div>
+    </section>
+
+    <section class="contract-section" id="security">
+      <div class="section-heading">
+        <div>
+          <p class="section-label">Security contract</p>
+          <h2>The worker fails closed. Isolation is not an optional flag.</h2>
+        </div>
+        <p>Each production render uses a private job and an owned Linux worker. The result contains a bounded diagnostic and an independent PDF buffer.</p>
+      </div>
+      <div class="contract-grid">
+        <article class="contract-card">
+          <h2>Mandatory containment</h2>
+          <ul>
+            <li><strong>Kernel boundaries:</strong> Landlock ABI 3+, seccomp, pidfds and <code>close_range</code>; the worker must run as a non-root Linux user.</li>
+            <li><strong>No document-controlled filesystem:</strong> production local images are disabled; CSS snapshots are explicit in-memory inputs.</li>
+            <li><strong>No network or child process:</strong> worker containment blocks networking and new executable/process launches.</li>
+            <li><strong>Bounded execution:</strong> wall deadline, virtual memory, output, node, depth, page and image budgets.</li>
+            <li><strong>Admission control:</strong> at most four active workers per library instance; excess calls return <code>BUSY</code>, never an unbounded internal queue.</li>
+            <li><strong>Explicit failure:</strong> no WebKit, in-process or unsandboxed fallback when the native worker or isolation is unavailable.</li>
+          </ul>
+        </article>
+        <article class="contract-card never" id="boundaries">
+          <h2>Never by design</h2>
+          <ul>
+            <li><strong>No JavaScript execution.</strong> HTML is static template input, not an interactive web page.</li>
+            <li><strong>No browser or web-platform emulation.</strong> Full HTML5, arbitrary JavaScript APIs, canvas applications and complete CSS parity are outside the renderer contract.</li>
+            <li><strong>No network resource fetching.</strong> Documents never gain remote stylesheet, font or image access through the worker.</li>
+            <li><strong>No sandbox bypass.</strong> Trusted templates do not turn off isolation, change the worker trust boundary or enable an automatic fallback.</li>
+          </ul>
+        </article>
+      </div>
+      <div class="trust-note">
+        <b>!</b>
+        <div><strong>Important boundary:</strong> the current project does not certify PDF/A or PDF/UA, does not emit tagged accessible PDF, does not implement digital signatures or AcroForm, and sandboxing is not a blanket proof that every native dependency or arbitrary input is safe.</div>
+      </div>
+    </section>
+
+    <section class="selector-panel" id="catalog">
+      <label>
+        <span>Select from the collection</span>
+        <select id="variant" aria-label="Select a PDF showcase document">
+          <optgroup label="Core print configurations">{{OPTIONS}}</optgroup>
+          <optgroup label="Feature documents">
+            <option value="feature-layout" data-file="preview-feature-layout.pdf" data-category="Layout systems" data-summary="A two-page operating brief combining grid, flex, float exclusion, analytical panels and a financial service ledger.">Extended layout document</option>
+            <option value="feature-painting" data-file="preview-feature-painting.pdf" data-category="Visual composition" data-summary="Gradients, borders, transforms, opacity, isolation and layered surfaces composed as one print specimen.">Painting and stacking</option>
+            <option value="feature-pagination" data-file="preview-feature-pagination.pdf" data-category="Pagination" data-summary="A four-page board report with repeated furniture, stable counters and a continued transaction ledger.">Pagination &amp; page furniture</option>
+            <option value="feature-navigation" data-file="preview-feature-navigation.pdf" data-native-only="true" data-category="PDF navigation" data-summary="Native-only navigation study with active links, hierarchical bookmarks and a resolved table of contents.">Links, bookmarks and table of contents</option>
+          </optgroup>
+          <optgroup label="Business documents">
+            <option value="annual-report" data-file="preview-annual-report.pdf" data-default="true" data-category="Corporate reporting" data-summary="Three-page annual report with executive narrative, finance tables, KPI blocks and closing decisions.">Annual report</option>
+            <option value="research-paper" data-file="preview-research-paper.pdf" data-category="Academic" data-summary="Two-page research paper with publication hierarchy, citations, equations and a disciplined reading measure.">Research paper</option>
+            <option value="technical-guide" data-file="preview-technical-guide.pdf" data-category="Technical" data-summary="Three-page technical guide with API material, code-oriented hierarchy, tables and implementation notes.">Technical guide</option>
+            <option value="product-brochure" data-file="preview-product-brochure.pdf" data-category="Commercial" data-summary="Two-page landscape brochure with embedded imagery, vector styling and a formal marketing composition.">Product brochure</option>
+            <option value="project-proposal" data-file="preview-project-proposal.pdf" data-category="Commercial" data-summary="Two-page US Letter proposal with scope, milestones, commercial summary and next steps.">Project proposal</option>
+            <option value="operations-dashboard" data-file="preview-operations-dashboard.pdf" data-category="Management" data-summary="Single-page landscape operations dashboard with KPI blocks, status bands and executive controls.">Operations dashboard</option>
+          </optgroup>
+          <optgroup label="Invoices and forms">
+            <option value="invoice-standard" data-file="preview-invoice-standard.pdf" data-category="Billing" data-summary="Standard invoice with counterparties, line items, tax calculation and payment terms.">Standard invoice</option>
+            <option value="invoice-modern" data-file="preview-invoice-modern.pdf" data-category="Billing" data-summary="Modern single-page invoice with a polished commercial hierarchy and branded totals.">Modern invoice</option>
+            <option value="invoice-multipage" data-file="preview-invoice-multipage.pdf" data-category="Billing" data-summary="Long invoice spanning pages with repeated column headings and a final settlement section.">Multi-page invoice</option>
+            <option value="claim-form" data-file="preview-claim-form.pdf" data-category="Forms" data-summary="Structured claim form with absolute legends, checkbox graphics, tables and a signature flow.">Claim form</option>
+            <option value="claim-form-qt" data-file="preview-claim-form-qt.pdf" data-native-only="true" data-category="Compatibility" data-summary="The claim form through the opt-in wkhtmltopdf compatibility print profile.">Claim form · legacy profile</option>
+          </optgroup>
+          <optgroup label="Pagination, furniture and typography">
+            <option value="branded-report" data-file="preview-branded-report.pdf" data-native-only="true" data-category="Corporate identity" data-summary="Four-page branded report with repeated PNG logo and 36 validated work packages.">Branded multi-page report</option>
+            <option value="page-counter-report" data-file="page-counters/report.pdf" data-native-only="true" data-category="Pagination" data-summary="Populated project report with repeated counters, vector chart, logo and long table.">Project report with page counters</option>
+            <option value="furniture-first-last" data-file="page-counters/furniture-report-first-last.pdf" data-native-only="true" data-category="Page furniture" data-summary="Professional report showing a header only on page one and a counter footer only on the final page.">First-page header / last-page footer</option>
+            <option value="furniture-automatic" data-file="page-counters/furniture-automatic.pdf" data-native-only="true" data-category="Page furniture" data-summary="Automatically paginated handover plan with first-page header and last-page footer.">Automatic pagination with furniture</option>
+            <option value="production-unicode" data-file="preview-production-unicode.pdf" data-native-only="true" data-category="Typography" data-summary="Unicode and bidirectional typography with strict missing-glyph verification.">Unicode and bidirectional typography</option>
+          </optgroup>
+          <optgroup label="Languages and scripts">{{LANGUAGES}}</optgroup>
+        </select>
+      </label>
+      <div class="catalog-count"><b>50</b><span>curated outputs</span></div>
+    </section>
+
+    <section class="specimen-lab" aria-labelledby="specimen-title">
+      <div class="specimen-toolbar">
+        <div>
+          <h2 id="specimen-title">Choose a capability to inspect</h2>
+          <p><span id="specimen-count">50</span> specimens expose the mechanisms behind every output in the complete catalogue.</p>
+        </div>
+        <div class="filters" role="group" aria-label="Filter capability specimens">
+          <button class="filter active" type="button" data-filter="all">All</button>
+          <button class="filter" type="button" data-filter="layout">Layout</button>
+          <button class="filter" type="button" data-filter="document">Documents</button>
+          <button class="filter" type="button" data-filter="pagination">Pagination</button>
+          <button class="filter" type="button" data-filter="pdf">PDF features</button>
+          <button class="filter" type="button" data-filter="international">International</button>
+        </div>
+      </div>
+      <div class="specimen-grid">
+        <button class="specimen-card active" type="button" data-pick="feature-layout" data-group="layout" data-title="Extended layout system" data-inspect="Flex rows and grid tracks|Float exclusion and wrapped text|Tables, spacing and consistent typography">
+          <span class="specimen-top"><span>01 / Layout</span><span>2 pages</span></span>
+          <h3>Extended layout system</h3>
+          <p>A production brief that combines the core box-model and layout paths in one document.</p>
+          <span class="specimen-checks"><span>flex</span><span>grid</span><span>float</span><span>table</span></span>
+        </button>
+        <button class="specimen-card" type="button" data-pick="feature-painting" data-group="layout" data-title="Paint and stacking model" data-inspect="Rounded borders and gradients|Transform and z-index layers|Opacity and isolation contexts">
+          <span class="specimen-top"><span>02 / Painting</span><span>1 page</span></span>
+          <h3>Paint and stacking model</h3>
+          <p>Inspect gradients, transformed surfaces, opacity groups and the order of positioned layers.</p>
+          <span class="specimen-checks"><span>stacking</span><span>opacity</span><span>transform</span></span>
+        </button>
+        <button class="specimen-card" type="button" data-pick="feature-pagination" data-group="pagination" data-title="Stable multi-page flow" data-inspect="Repeated running header and footer|Table headings on every continuation|Correct 1 of 4 through 4 of 4 counters">
+          <span class="specimen-top"><span>03 / Pagination</span><span>4 pages</span></span>
+          <h3>Stable multi-page flow</h3>
+          <p>Follow a board report through narrative pages and a long, naturally paginated transaction ledger.</p>
+          <span class="specimen-checks"><span>furniture</span><span>thead</span><span>counters</span></span>
+        </button>
+        <button class="specimen-card" type="button" data-pick="feature-navigation" data-group="pdf" data-title="Navigable PDF output" data-inspect="External and internal link annotations|Nested heading bookmarks|Generated TOC links with stable page numbers">
+          <span class="specimen-top"><span>04 / PDF</span><span>5 pages</span></span>
+          <h3>Navigable PDF output</h3>
+          <p>Open the viewer outline, select a generated contents entry and follow external or fragment links.</p>
+          <span class="specimen-checks"><span>links</span><span>outline</span><span>TOC</span></span>
+        </button>
+        <button class="specimen-card" type="button" data-pick="annual-report" data-group="document" data-title="Annual report structure" data-inspect="Executive hierarchy and section rhythm|KPI cards, narrative and finance tables|Closing recommendations and page integrity">
+          <span class="specimen-top"><span>05 / Report</span><span>3 pages</span></span>
+          <h3>Annual report structure</h3>
+          <p>A complete editorial report with finance, narrative, metrics and a controlled closing section.</p>
+          <span class="specimen-checks"><span>KPI</span><span>finance</span><span>narrative</span></span>
+        </button>
+        <button class="specimen-card" type="button" data-pick="invoice-multipage" data-group="document" data-title="Commercial multi-page document" data-inspect="Repeated invoice columns|Tax and settlement totals|Long line-item pagination without table drift">
+          <span class="specimen-top"><span>06 / Billing</span><span>multi-page</span></span>
+          <h3>Commercial invoice flow</h3>
+          <p>Test a practical billing document rather than a decorative layout-only example.</p>
+          <span class="specimen-checks"><span>invoice</span><span>totals</span><span>rows</span></span>
+        </button>
+        <button class="specimen-card" type="button" data-pick="claim-form" data-group="document" data-title="Complex form geometry" data-inspect="Absolute legends and percentage columns|Checkbox/background graphics|Signature and mixed border geometry">
+          <span class="specimen-top"><span>07 / Form</span><span>1 page</span></span>
+          <h3>Complex form geometry</h3>
+          <p>A real form-style specimen for precise coordinates, tables, checkboxes and signatures.</p>
+          <span class="specimen-checks"><span>absolute</span><span>checkbox</span><span>signature</span></span>
+        </button>
+        <button class="specimen-card" type="button" data-pick="branded-report" data-group="pagination" data-title="Repeated brand furniture" data-inspect="PNG logo embedded on every page|Header and footer positions remain stable|All 36 work-package markers stay in content bounds">
+          <span class="specimen-top"><span>08 / Brand</span><span>4 pages</span></span>
+          <h3>Repeated brand furniture</h3>
+          <p>Verify fixed branded assets across automatic pages, not only on a first-page cover.</p>
+          <span class="specimen-checks"><span>PNG</span><span>fixed</span><span>bounds</span></span>
+        </button>
+        <button class="specimen-card" type="button" data-pick="production-unicode" data-group="international" data-title="Unicode and direction" data-inspect="Unicode shaping and strict glyph checks|RTL/LTR alignment changes|Fallback fonts and embedded text extraction">
+          <span class="specimen-top"><span>09 / Typography</span><span>native</span></span>
+          <h3>Unicode and direction</h3>
+          <p>Exercise shaping, fallback, case conversion and directional layout with real extracted text.</p>
+          <span class="specimen-checks"><span>Unicode</span><span>RTL</span><span>fonts</span></span>
+        </button>
+        <button class="specimen-card" type="button" data-pick="language-arabic" data-group="international" data-title="Arabic script corpus" data-inspect="Mixed Arabic, Latin and numeric text|RTL table column order|Embedded Noto script font and extractability">
+          <span class="specimen-top"><span>10 / Arabic</span><span>2 pages</span></span>
+          <h3>Arabic script corpus</h3>
+          <p>A focused right-to-left specimen with mixed scripts and structured tables.</p>
+          <span class="specimen-checks"><span>Arabic</span><span>RTL</span><span>Noto</span></span>
+        </button>
+        <button class="specimen-card" type="button" data-pick="output-linearized-embedded-only" data-group="pdf" data-title="PDF output controls" data-inspect="Open pdfinfo for linearization and metadata|Confirm embedded-only image policy|Compare visible layout with the output baseline">
+          <span class="specimen-top"><span>11 / Output</span><span>optimized</span></span>
+          <h3>PDF output controls</h3>
+          <p>Check properties that do not change the visible page: version, streams, dates and linearization.</p>
+          <span class="specimen-checks"><span>pdfinfo</span><span>linearized</span><span>limits</span></span>
+        </button>
+        <button class="specimen-card" type="button" data-pick="product-brochure" data-group="document" data-title="Landscape visual composition" data-inspect="Landscape brochure geometry|Embedded raster imagery|Balanced marketing and technical composition">
+          <span class="specimen-top"><span>12 / Brochure</span><span>2 pages</span></span>
+          <h3>Landscape visual composition</h3>
+          <p>A commercial brochure that combines images, color, spacing and product storytelling.</p>
+          <span class="specimen-checks"><span>landscape</span><span>image</span><span>brand</span></span>
+        </button>
+      </div>
+      <div class="inspection" aria-live="polite">
+        <div>
+          <div class="inspection-label">Current inspection brief</div>
+          <h3 id="inspection-title">Extended layout system</h3>
+        </div>
+        <ul id="inspection-list">
+          <li>Flex rows and grid tracks</li>
+          <li>Float exclusion and wrapped text</li>
+          <li>Tables, spacing and consistent typography</li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="brief" aria-live="polite">
+      <p id="summary"></p>
+      <div class="brief-meta">
+        <span class="pill" id="category">Corporate reporting</span>
+        <span class="pill" id="comparison">Native / WebKit</span>
+      </div>
+    </section>
+
+    <section class="pair">
+      <article class="viewer">
+        <div class="viewer-head">
+          <h2><span class="viewer-kicker">Primary impression</span>Native PDF</h2>
+          <a id="native-link">Open PDF ↗</a>
+        </div>
+        <iframe id="native" title="Native PDF preview"></iframe>
+      </article>
+      <article class="viewer" id="webkit-pane">
+        <div class="viewer-head">
+          <h2><span class="viewer-kicker">Reference impression</span>WebKit PDF</h2>
+          <a id="webkit-link">Open PDF ↗</a>
+        </div>
+        <iframe id="webkit" title="WebKit PDF preview"></iframe>
+      </article>
+    </section>
+
+    <section class="notes">
+      <p><strong>Reference note.</strong> WebKit samples provide a comparison route, not a production fallback. Metadata, stream compression, linearization, image budgets and page furniture can be native-specific.</p>
+      <p><strong>Further collections.</strong> Open the <a href="languages.html">language-only gallery</a> for the script corpus or the <a href="page-counters.html">page-counter gallery</a> for counter scope and furniture variants.</p>
+    </section>
+    <footer>
+      <span>ZHTML2PDF · native HTML-to-PDF rendering</span>
+      <span>Fonts, paper, margins and page geometry are part of the impression</span>
+    </footer>
+  </main>
   <script>
+    const renderLab = document.querySelector('.render-lab');
+    const renderStages = [
+      ['Parsing document structure', 18],
+      ['Shaping text with native fonts', 36],
+      ['Resolving layout and page breaks', 58],
+      ['Painting vectors, images and furniture', 79],
+      ['Finalizing an isolated PDF', 100],
+    ];
+    const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let renderStage = 0;
+
+    function burst(x, y) {
+      if (reducedMotion || !renderLab) return;
+      const burst = document.createElement('span');
+      burst.className = 'burst';
+      burst.style.left = `${x}%`;
+      burst.style.top = `${y}%`;
+      for (let index = 0; index < 12; index++) {
+        const spark = document.createElement('i');
+        spark.style.setProperty('--r', `${index * 30}deg`);
+        burst.appendChild(spark);
+      }
+      renderLab.appendChild(burst);
+      setTimeout(() => burst.remove(), 1300);
+    }
+
+    function advanceRenderSequence() {
+      const [label, progress] = renderStages[renderStage];
+      document.getElementById('render-stage-label').textContent = label;
+      document.getElementById('render-stage-index').textContent = `${String(renderStage + 1).padStart(2, '0')} / ${String(renderStages.length).padStart(2, '0')}`;
+      document.getElementById('render-progress').style.width = `${progress}%`;
+      if (renderStage === renderStages.length - 1) {
+        burst(72, 36);
+        burst(29, 54);
+      }
+      renderStage = (renderStage + 1) % renderStages.length;
+    }
+    advanceRenderSequence();
+    if (!reducedMotion) setInterval(advanceRenderSequence, 1500);
+
     const selector = document.getElementById('variant');
+    const nativeOnly = option => option.dataset.nativeOnly === 'true';
+
+    function specimenGroup(option) {
+      const label = option.parentElement?.label || '';
+      if (label === 'Languages and scripts' || option.value.startsWith('language-')) return 'international';
+      if (option.value.startsWith('output-') || option.value.includes('navigation')) return 'pdf';
+      if (option.value.includes('pagination') || option.value.includes('furniture') ||
+          option.value.includes('branded-report') || option.value.includes('page-counter')) return 'pagination';
+      if (label === 'Business documents' || label === 'Invoices and forms') return 'document';
+      return 'layout';
+    }
+
+    function specimenChecks(option, group) {
+      const value = option.value;
+      if (group === 'international') return ['script shaping', 'embedded font', 'text extraction'];
+      if (group === 'pagination') return ['page count', 'furniture', 'continuation'];
+      if (group === 'pdf' && value.startsWith('output-')) return ['pdfinfo', 'stream mode', 'metadata'];
+      if (value.startsWith('paper-') || value === 'margins-narrow' || value.includes('margins-')) return ['page geometry', 'margins', 'orientation'];
+      if (value.startsWith('font-')) return ['font metrics', 'line height', 'fallback'];
+      if (value.startsWith('color-')) return ['page color', 'alpha', 'backgrounds'];
+      if (group === 'document') return ['structure', 'tables', 'page bounds'];
+      return ['layout', 'typography', 'PDF output'];
+    }
+
+    function specimenInspection(option, group) {
+      const value = option.value;
+      if (group === 'international') return 'Compare embedded script fonts, extracted text and directional alignment across the two pages.';
+      if (value.startsWith('output-')) return 'Inspect pdfinfo for version, linearization and dates; compare visible geometry with the selected stream mode.';
+      if (value.startsWith('paper-') || value.includes('margins')) return 'Verify final page dimensions, printable margins and anchor positions in both outputs.';
+      if (value.startsWith('font-')) return 'Compare font metrics, line spacing, wrapping width and glyph fallback at the same document anchors.';
+      if (value.startsWith('color-')) return 'Inspect full-page color, alpha, print-background behavior and CSS override precedence.';
+      if (group === 'pagination') return 'Check final page count, repeated furniture, continuation headings and the content bounds on every page.';
+      if (group === 'document') return 'Review hierarchy, table geometry, wrapped text, numeric alignment and every expected page marker.';
+      return 'Compare the visible result, page geometry and native diagnostics for this renderer configuration.';
+    }
+
+    function addMissingSpecimens() {
+      const grid = document.querySelector('.specimen-grid');
+      const existing = new Set([...grid.querySelectorAll('.specimen-card')].map(card => card.dataset.pick));
+      let index = existing.size;
+      for (const option of selector.options) {
+        if (existing.has(option.value)) continue;
+        index += 1;
+        const group = specimenGroup(option);
+        const checks = specimenChecks(option, group);
+        const card = document.createElement('button');
+        card.className = 'specimen-card';
+        card.type = 'button';
+        card.dataset.pick = option.value;
+        card.dataset.group = group;
+        card.dataset.title = option.textContent;
+        card.dataset.inspect = `${checks[0].replace(/\b\w/g, letter => letter.toUpperCase())}|${checks[1].replace(/\b\w/g, letter => letter.toUpperCase())}|${specimenInspection(option, group)}`;
+
+        const top = document.createElement('span');
+        top.className = 'specimen-top';
+        const kind = document.createElement('span');
+        kind.textContent = `${String(index).padStart(2, '0')} / ${option.parentElement.label || group}`;
+        const mode = document.createElement('span');
+        mode.textContent = nativeOnly(option) ? 'native' : 'compare';
+        top.append(kind, mode);
+
+        const title = document.createElement('h3');
+        title.textContent = option.textContent;
+        const description = document.createElement('p');
+        description.textContent = option.dataset.summary || specimenInspection(option, group);
+        const tags = document.createElement('span');
+        tags.className = 'specimen-checks';
+        for (const check of checks) {
+          const tag = document.createElement('span');
+          tag.textContent = check;
+          tags.appendChild(tag);
+        }
+        card.append(top, title, description, tags);
+        grid.appendChild(card);
+      }
+      document.getElementById('specimen-count').textContent = selector.options.length;
+    }
+
+    addMissingSpecimens();
+    const specimenCards = [...document.querySelectorAll('.specimen-card')];
+    const filterButtons = [...document.querySelectorAll('.filter')];
+    const initial = location.hash && [...selector.options].find(option => option.value === location.hash.slice(1));
+    selector.value = (initial || [...selector.options].find(option => option.dataset.default) || selector.options[0]).value;
+
+    function updateInspection(card) {
+      if (!card) return;
+      document.getElementById('inspection-title').textContent = card.dataset.title;
+      document.getElementById('inspection-list').innerHTML = '';
+      for (const text of card.dataset.inspect.split('|')) {
+        const item = document.createElement('li');
+        item.textContent = text;
+        document.getElementById('inspection-list').appendChild(item);
+      }
+      specimenCards.forEach(candidate => candidate.classList.toggle('active', candidate === card));
+    }
+
+    for (const card of specimenCards) {
+      card.addEventListener('click', () => {
+        const option = [...selector.options].find(candidate => candidate.value === card.dataset.pick);
+        if (!option) return;
+        selector.value = option.value;
+        selector.dispatchEvent(new Event('change'));
+        document.querySelector('.pair').scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'start' });
+      });
+    }
+    for (const filter of filterButtons) {
+      filter.addEventListener('click', () => {
+        const selected = filter.dataset.filter;
+        filterButtons.forEach(candidate => candidate.classList.toggle('active', candidate === filter));
+        specimenCards.forEach(card => {
+          card.hidden = selected !== 'all' && card.dataset.group !== selected;
+        });
+      });
+    }
+
     function update() {
       const option = selector.selectedOptions[0];
-      document.getElementById('summary').textContent = option.dataset.summary;
-      for (const backend of ['native', 'webkit']) {
-        const filename = option.dataset.file || ('preview-options-' + option.value + '.pdf');
-        const path = backend + '/' + filename;
-        document.getElementById(backend).src = path;
-        document.getElementById(backend + '-link').href = path;
+      const filename = option.dataset.file || `preview-options-${option.value}.pdf`;
+      const nativePath = `native/${filename}`;
+      document.getElementById('summary').textContent = option.dataset.summary || '';
+      document.getElementById('category').textContent = option.dataset.category || 'Print configuration';
+      document.getElementById('comparison').textContent = nativeOnly(option) ? 'Native only' : 'Native / WebKit';
+      document.querySelector('.pair').classList.toggle('native-only', nativeOnly(option));
+      document.getElementById('native').src = nativePath;
+      document.getElementById('native-link').href = nativePath;
+      if (nativeOnly(option)) {
+        document.getElementById('webkit').removeAttribute('src');
+        document.getElementById('webkit-link').removeAttribute('href');
+      } else {
+        const webkitPath = `webkit/${filename}`;
+        document.getElementById('webkit').src = webkitPath;
+        document.getElementById('webkit-link').href = webkitPath;
       }
+      const matchingCard = specimenCards.find(card => card.dataset.pick === option.value);
+      if (matchingCard) updateInspection(matchingCard);
+      else specimenCards.forEach(card => card.classList.remove('active'));
+      if (history.replaceState) history.replaceState(null, '', `#${option.value}`);
     }
     selector.addEventListener('change', update);
     update();

@@ -50,14 +50,15 @@ therefore also contribute to application memory consumption.
 
 Sentinel closes inherited non-stdio descriptors and installs restrictions before
 document rendering. Landlock permits private-job writes and approved font,
-font-configuration and native-library reads; unrelated paths and other jobs are
+font-configuration, shared MIME database and native-library reads; unrelated paths and other jobs are
 denied. Seccomp blocks networking, new executable launches, non-thread process
 creation and selected cross-process/bypass operations. Native threads remain
 allowed.
 
 The worker receives a minimal environment. Its credential-bearing request JSON
-is removed before rendering. HTML input is snapshotted and local image files are
-disabled; use data images or inline SVG.
+is removed before rendering. HTML input and explicitly supplied stylesheet,
+image and font resources are snapshotted. Local image files are disabled; use
+data images, inline SVG or the in-memory resource bundle API.
 
 Treat HTML, PDF contents, passwords and potentially sensitive diagnostics as
 application data. Do not log their contents indiscriminately.
@@ -83,8 +84,9 @@ mount/tmpfs, and container CPU/RAM/PID/storage budgets. File limits are not a
 whole-service disk budget. Do not mount secrets, application data directories or
 the Docker socket. The application owns transport/authentication/backpressure.
 
-The shared library still links the transitional WebKitGTK dependency;
-the standalone native worker does not.
+The default shared library and standalone worker neither require nor link
+WebKitGTK or JavaScriptCore. The legacy comparison C API is available only in an
+explicit `-Dwebkit=true` build; do not enable it for production.
 
 ## Reproducibility and monitoring
 
