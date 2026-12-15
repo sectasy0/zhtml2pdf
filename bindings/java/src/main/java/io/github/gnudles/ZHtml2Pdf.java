@@ -88,7 +88,7 @@ public final class ZHtml2Pdf implements AutoCloseable {
         private final byte[] bytes;
         public Resource(String name, String mediaType, byte[] bytes) {
             this.name = canonicalName(name, "resource name");
-            this.mediaType = mediaType(mediaType);
+            this.mediaType = ZHtml2Pdf.mediaType(mediaType);
             this.bytes = Objects.requireNonNull(bytes, "bytes").clone();
         }
         public String name() { return name; }
@@ -521,19 +521,19 @@ public final class ZHtml2Pdf implements AutoCloseable {
                     throw new IllegalArgumentException("font resource exceeds limits");
             }
         }
-        private static void validateImageBudgets(List<Resource> resources, PdfOptions options) {
-            long maxImage = options != null && options.maxImageBytes != null
-                    ? options.maxImageBytes : 8L * 1024 * 1024;
-            long maxTotal = options != null && options.maxTotalImageBytes != null
-                    ? options.maxTotalImageBytes : 32L * 1024 * 1024;
-            long total = 0;
-            for (var resource : resources) {
-                if (!resource.mediaType().toLowerCase(java.util.Locale.ROOT).startsWith("image/")) continue;
-                long length = resource.bytes().length;
-                total += length;
-                if (length == 0 || length >= maxImage || total > maxTotal)
-                    throw new IllegalArgumentException("image resource exceeds image limits or is empty");
-            }
+    }
+    private static void validateImageBudgets(List<Resource> resources, PdfOptions options) {
+        long maxImage = options != null && options.maxImageBytes != null
+                ? options.maxImageBytes : 8L * 1024 * 1024;
+        long maxTotal = options != null && options.maxTotalImageBytes != null
+                ? options.maxTotalImageBytes : 32L * 1024 * 1024;
+        long total = 0;
+        for (var resource : resources) {
+            if (!resource.mediaType().toLowerCase(java.util.Locale.ROOT).startsWith("image/")) continue;
+            long length = resource.bytes().length;
+            total += length;
+            if (length == 0 || length >= maxImage || total > maxTotal)
+                throw new IllegalArgumentException("image resource exceeds image limits or is empty");
         }
     }
     private static Memory terminated(byte[] bytes) {

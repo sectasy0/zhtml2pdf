@@ -155,25 +155,25 @@ class ZHtml2PdfTest {
             assertEquals(1234, backend.policy.max_nodes.longValue());
             assertEquals(1, backend.policy.strict_css);
         }
+    }
 
-        @Test
-        void resourceSnapshotsAreMarshaledAndValidated() {
-            var backend = new FakeBackend();
-            try (var converter = new ZHtml2Pdf(backend, null)) {
-                var resource = new ZHtml2Pdf.Resource("assets/logo.png", "image/png",
-                        new byte[] {0, 1, (byte) 255});
-                assertArrayEquals(PDF, converter.convert("<img src='assets/logo.png'>", List.of(),
-                        List.of(resource), null, null, null));
-                assertThrows(IllegalArgumentException.class,
-                        () -> new ZHtml2Pdf.Resource("../escape.png", "image/png", new byte[] {1}));
-                assertThrows(IllegalArgumentException.class,
-                        () -> new ZHtml2Pdf.Resource("asset.png", "image", new byte[] {1}));
-                assertThrows(IllegalArgumentException.class,
-                        () -> new ZHtml2Pdf.RenderRequest("<p/>", List.of(),
-                                List.of(new ZHtml2Pdf.Resource("empty.png", "image/png", new byte[0]))));
-                assertThrows(IllegalArgumentException.class,
-                        () -> new ZHtml2Pdf.RenderRequest("<p/>", List.of(), List.of(resource, resource)));
-            }
+    @Test
+    void resourceSnapshotsAreMarshaledAndValidated() {
+        var backend = new FakeBackend();
+        try (var converter = new ZHtml2Pdf(backend, null)) {
+            var resource = new ZHtml2Pdf.Resource("assets/logo.png", "image/png",
+                    new byte[] {0, 1, (byte) 255});
+            assertArrayEquals(PDF, converter.convert("<img src='assets/logo.png'>", List.of(),
+                    List.of(resource), null, null, null));
+            assertThrows(IllegalArgumentException.class,
+                    () -> new ZHtml2Pdf.Resource("../escape.png", "image/png", new byte[] {1}));
+            assertThrows(IllegalArgumentException.class,
+                    () -> new ZHtml2Pdf.Resource("asset.png", "image", new byte[] {1}));
+            assertThrows(IllegalArgumentException.class,
+                    () -> new ZHtml2Pdf.RenderRequest("<p/>", List.of(),
+                            List.of(new ZHtml2Pdf.Resource("empty.png", "image/png", new byte[0]))));
+            assertThrows(IllegalArgumentException.class,
+                    () -> new ZHtml2Pdf.RenderRequest("<p/>", List.of(), List.of(resource, resource)));
         }
     }
 

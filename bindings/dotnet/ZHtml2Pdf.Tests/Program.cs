@@ -27,7 +27,7 @@ Check(backend.Request.Policy == policy && backend.Request.Stylesheets[0] == styl
 var resource = new Resource("assets/logo.png", "image/png", [0, 1, 255]);
 converter.Convert(html, [stylesheet], [resource], options, features, policy);
 Check(backend.Request!.Resources[0] == resource &&
-      backend.Request.Resources[0].Data.Span.SequenceEqual([0, 1, 255]u8), "resources were not forwarded");
+      backend.Request.Resources[0].Data.Span.SequenceEqual(new byte[] { 0, 1, 255 }), "resources were not forwarded");
 foreach (var makeInvalid in new Action[]
 {
     () => new Resource("../escape.png", "image/png", [1]),

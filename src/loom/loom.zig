@@ -4013,6 +4013,8 @@ const Renderer = struct {
         href: ?[:0]const u8,
         destination: ?[:0]const u8,
     ) !void {
+        const line_start: usize = @intCast(c.pango_layout_line_get_start_index(line));
+        const line_end = line_start + @as(usize, @intCast(c.pango_layout_line_get_length(line)));
         var first: c.PangoRectangle = undefined;
         var last: c.PangoRectangle = undefined;
         c.pango_layout_index_to_pos(layout, @intCast(start), &first);
@@ -4046,19 +4048,65 @@ const Renderer = struct {
                 .destination = active_destination,
             });
         }
+        if (start == line_start and end == line_end) {
+            c.cairo_save(self.context);
+            defer c.cairo_restore(self.context);
+            if (!self.recording_enabled and !self.counting_pages) {
+                if (active_destination) |destination_name| {
+                    try self.paintPdfDestination(
+                        self.context,
+                        destination_name,
+                        left,
+                        line_top,
+                        width,
+                        line_height,
+                    );
+                }
+                try self.beginNavigationTags(self.context, null, href);
+            }
+            c.cairo_move_to(self.context, paint_x, paint_y);
+            c.pango_cairo_show_layout_line(self.context, line);
+            if (!self.recording_enabled and !self.counting_pages) {
+                self.endNavigationTags(self.context, null, href);
+            }
+            return;
+        }
         c.cairo_save(self.context);
         defer c.cairo_restore(self.context);
         c.cairo_new_path(self.context);
         c.cairo_rectangle(self.context, left, line_top, width, @max(0.01, line_height));
         c.cairo_clip(self.context);
         if (!self.recording_enabled and !self.counting_pages) {
-            try self.beginNavigationTags(self.context, active_destination, href);
+            if (active_destination) |destination_name| {
+                try self.paintPdfDestination(self.context, destination_name, left, line_top, width, line_height);
+            }
+            try self.beginNavigationTags(self.context, null, href);
         }
         c.cairo_move_to(self.context, paint_x, paint_y);
         c.pango_cairo_show_layout_line(self.context, line);
         if (!self.recording_enabled and !self.counting_pages) {
-            self.endNavigationTags(self.context, active_destination, href);
+            self.endNavigationTags(self.context, null, href);
         }
+    }
+
+    fn paintPdfDestination(
+        self: *Renderer,
+        context: *c.cairo_t,
+        name: [:0]const u8,
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+    ) !void {
+        c.cairo_save(context);
+        defer c.cairo_restore(context);
+        c.cairo_new_path(context);
+        c.cairo_rectangle(context, x, y, @max(0.01, width), @max(0.01, height));
+        const attribute = try self.tagAttribute("name", name);
+        c.cairo_tag_begin(context, c.CAIRO_TAG_DEST, attribute.ptr);
+        c.cairo_set_source_rgba(context, 0, 0, 0, 0);
+        c.cairo_fill(context);
+        c.cairo_tag_end(context, c.CAIRO_TAG_DEST);
     }
 
     fn paintBox(self: *Renderer, box: *Box, original_x: f64, original_y: f64, paginate: bool) anyerror!void {
