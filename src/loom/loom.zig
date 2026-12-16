@@ -1852,7 +1852,12 @@ const Renderer = struct {
             if (family.len == 0) continue;
             if (result.items.len > 0) try result.append(self.arena.allocator(), ',');
             const alias = try normalizedFontFamily(self.arena.allocator(), family);
-            try result.appendSlice(self.arena.allocator(), self.font_aliases.get(alias) orelse family);
+            const resolved = if (std.ascii.eqlIgnoreCase(family, "Arial") or
+                std.ascii.eqlIgnoreCase(family, "Helvetica"))
+                "Nimbus Sans"
+            else
+                self.font_aliases.get(alias) orelse family;
+            try result.appendSlice(self.arena.allocator(), resolved);
         }
         if (result.items.len == 0) try result.appendSlice(self.arena.allocator(), "serif");
         const normalized = try result.toOwnedSliceSentinel(self.arena.allocator(), 0);

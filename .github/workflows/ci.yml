@@ -51,7 +51,7 @@ jobs:
   unit-debian:
     name: Unit tests (Debian Bookworm)
     runs-on: ubuntu-latest
-    container: debian:bookworm
+    container: public.ecr.aws/docker/library/debian:bookworm
 
     steps:
       - name: Install base tools
@@ -155,20 +155,22 @@ jobs:
 
       - name: Install Windows native dependencies
         if: runner.os == 'Windows'
-        uses: msys2/setup-msys2@v2
-        with:
-          msystem: UCRT64
-          update: true
-          path-type: inherit
-          install: >-
-            mingw-w64-ucrt-x86_64-pkgconf
-            mingw-w64-ucrt-x86_64-gtk3
-            mingw-w64-ucrt-x86_64-libxml2
-            mingw-w64-ucrt-x86_64-librsvg
-            mingw-w64-ucrt-x86_64-qpdf
-            mingw-w64-ucrt-x86_64-pango
-            mingw-w64-ucrt-x86_64-cairo
-            mingw-w64-ucrt-x86_64-fontconfig
+        shell: pwsh
+        run: |
+          $candidates = @("$env:RUNNER_TEMP\msys64", "C:\msys64")
+          $msysRoot = $candidates | Where-Object {
+            Test-Path (Join-Path $_ "usr\bin\bash.exe")
+          } | Select-Object -First 1
+          if (-not $msysRoot) {
+            throw "MSYS2 is not preinstalled on this Windows runner"
+          }
+          & (Join-Path $msysRoot "usr\bin\bash.exe") -lc `
+            'pacman -Sy --needed --noconfirm mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-gtk3 mingw-w64-ucrt-x86_64-libxml2 mingw-w64-ucrt-x86_64-librsvg mingw-w64-ucrt-x86_64-qpdf mingw-w64-ucrt-x86_64-pango mingw-w64-ucrt-x86_64-cairo mingw-w64-ucrt-x86_64-fontconfig'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "MSYS2_ROOT=$msysRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
+          (Join-Path $msysRoot "ucrt64\bin") | Out-File -FilePath $env:GITHUB_PATH -Append
+          "PKG_CONFIG_PATH=$(Join-Path $msysRoot 'ucrt64\lib\pkgconfig')" |
+            Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Build and run portable Zig unit tests
         run: zig build test
@@ -202,8 +204,8 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $env:PATH = "C:\msys64\ucrt64\bin;$env:PATH"
-          $env:PKG_CONFIG_PATH = "C:\msys64\ucrt64\lib\pkgconfig"
+          $env:PATH = "$env:MSYS2_ROOT\ucrt64\bin;$env:PATH"
+          $env:PKG_CONFIG_PATH = "$env:MSYS2_ROOT\ucrt64\lib\pkgconfig"
           zig build install -Dtarget=x86_64-windows-gnu -Doptimize=ReleaseSafe -Dcpu=baseline
 
       - name: Smoke test native Windows Python binding
@@ -212,7 +214,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force .zig-cache/native-smoke | Out-Null
           Remove-Item -Force .\zig-out\bin\zhtml2pdf.exe
-          $env:PATH = "C:\msys64\ucrt64\bin;$env:PATH"
+          $env:PATH = "$env:MSYS2_ROOT\ucrt64\bin;$env:PATH"
           $env:ZHTML2PDF_LIBRARY = "$PWD\zig-out\bin\zhtml2pdf.dll"
           $env:ZHTML2PDF_FIXTURE = "$PWD\bindings\tests\page-counters.html"
           $env:ZHTML2PDF_OUTPUT = "$PWD\.zig-cache\native-smoke"
