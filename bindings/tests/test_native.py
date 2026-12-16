@@ -4,6 +4,7 @@ import argparse
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -22,6 +23,21 @@ RUNNERS = (
 )
 
 
+def host_command(command):
+    executable = shutil.which(command[0])
+    if executable is None:
+        raise FileNotFoundError(f"binding test command is not on PATH: {command[0]}")
+    if sys.platform == "win32" and Path(executable).suffix.lower() in (".bat", ".cmd"):
+        return (
+            os.environ.get("COMSPEC", "cmd.exe"),
+            "/d",
+            "/s",
+            "/c",
+            subprocess.list2cmdline((executable, *command[1:])),
+        )
+    return (executable, *command[1:])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fake", action="store_true", help="run portable fake-backend binding tests")
@@ -32,7 +48,7 @@ def main():
     if args.fake:
         for name, cwd, command in RUNNERS:
             print(f"\n=== {name}: fake backend ===", flush=True)
-            subprocess.run(command, cwd=cwd, check=True)
+            subprocess.run(host_command(command), cwd=cwd, check=True)
         print("\nAll eight bindings passed portable fake-backend tests.")
         return
     if sys.platform == "darwin":
@@ -66,7 +82,7 @@ def main():
             print(f"\n=== {name}: supervised renderer ===", flush=True)
             if name == "dotnet" and args.dotnet_dll:
                 command = ("dotnet", str(args.dotnet_dll.resolve()))
-            subprocess.run(command, cwd=cwd, env=env, check=True)
+            subprocess.run(host_command(command), cwd=cwd, env=env, check=True)
             pdf = Path(directory) / f"{name}.pdf"
             if not pdf.is_file() or not pdf.read_bytes().startswith(b"%PDF-"):
                 raise AssertionError(f"{name}: did not produce raw PDF bytes")
