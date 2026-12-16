@@ -190,12 +190,10 @@ pub const Job = struct {
             environment.get("TEMP") orelse environment.get("TMP") orelse null
         else
             environment.get("TMPDIR") orelse environment.get("TMP") orelse null;
-        const cwd_path = if (configured_root == null)
-            try std.Io.Dir.cwd().realPathFileAlloc(io, ".", allocator)
+        const root = configured_root orelse if (builtin.os.tag == .windows)
+            return error.TemporaryDirectoryUnavailable
         else
-            null;
-        defer if (cwd_path) |cwd| allocator.free(cwd);
-        const root = configured_root orelse cwd_path.?;
+            "/tmp";
 
         var random_bytes: [16]u8 = undefined;
         var attempts: usize = 0;

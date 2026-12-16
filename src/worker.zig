@@ -47,7 +47,12 @@ pub fn report(allocator: std.mem.Allocator, directory: [:0]const u8) !void {
         .message = try std.fmt.allocPrint(allocator, "{s}: {s}", .{ @errorName(err), log_buffer[0..log_length] }),
     };
     const json = try std.json.Stringify.valueAlloc(allocator, outcome, .{});
-    try file_io.writeFileAbsolute(report_path, json);
+    file_io.writeFileAbsolute(report_path, json) catch |err| {
+        const name = @errorName(err);
+        _ = c.write(2, name.ptr, name.len);
+        _ = c.write(2, "\n", 1);
+        return err;
+    };
 }
 
 pub fn run(allocator: std.mem.Allocator, directory: [:0]const u8, enforce_isolation: bool) !maestro.Report {
