@@ -200,6 +200,28 @@ pub struct Converter {
 }
 
 impl Converter {
+    pub fn default_library_path() -> &'static str {
+        if cfg!(target_os = "windows") {
+            "zhtml2pdf.dll"
+        } else if cfg!(target_os = "macos") {
+            "libzhtml2pdf.dylib"
+        } else {
+            "libzhtml2pdf.so"
+        }
+    }
+
+    pub fn default_worker_path() -> &'static str {
+        if cfg!(target_os = "windows") {
+            "zhtml2pdf.exe"
+        } else {
+            "zhtml2pdf"
+        }
+    }
+
+    pub fn new() -> Result<Self, String> {
+        Self::open(Self::default_library_path())
+    }
+
     pub fn open(path: impl AsRef<Path>) -> Result<Self, String> {
         Self::open_with_worker(path, None)
     }
@@ -1505,8 +1527,8 @@ mod tests {
         let Ok(library) = std::env::var("ZHTML2PDF_LIBRARY") else {
             return;
         };
-        let worker = std::env::var("ZHTML2PDF_WORKER").unwrap();
-        let converter = Converter::open_with_worker(library, Some(&worker)).unwrap();
+        let worker = std::env::var("ZHTML2PDF_WORKER").ok();
+        let converter = Converter::open_with_worker(library, worker.as_deref()).unwrap();
         let html = std::fs::read_to_string(std::env::var("ZHTML2PDF_FIXTURE").unwrap()).unwrap();
         let pdf = converter.convert(&html).unwrap();
         assert!(pdf.starts_with(b"%PDF-"));
@@ -1517,7 +1539,7 @@ mod tests {
         let features = converter.default_pdf_features().unwrap();
         assert_ne!(features.struct_size, 0);
         let policy = converter.default_render_policy().unwrap();
-        assert!(!policy.worker_path.is_empty());
+        assert!(policy.worker_path.is_empty());
         let settings = ConversionSettings {
             options: Some(options),
             features: Some(features),

@@ -23,16 +23,23 @@ that use this project.
 
 ## Requirements
 
-- **Linux (x86_64 or aarch64)** for building and running the renderer. On macOS or Windows, use a
-  Linux container; portable unit tests can run locally.
+- **Linux (x86_64 or aarch64), macOS, and Windows** can build and run the
+  supervised renderer with matching native dependencies. Linux provides the
+  strongest containment (Landlock, seccomp and pidfds). macOS uses Seatbelt
+  plus POSIX resource limits. Windows uses Job Objects and process supervision,
+  and starts inside an AppContainer with no capabilities. The AppContainer
+  receives write access only to the private job directory; dependency modules
+  and runtime data are read/execute-only.
 - **Zig 0.17.1** and a C compiler for your application.
 - **pkg-config**, libxml2, Pango/PangoCairo, Cairo, GdkPixbuf/GTK 3, Fontconfig,
   librsvg and QPDF, including development headers when building.
 - Fonts covering the scripts used in your documents.
-- The native C API requires a non-root worker and Linux Landlock ABI 3+,
-  seccomp, pidfds and `close_range` (normally Linux 6.2+).
+- On Linux, the native C API requires a non-root worker, Landlock ABI 3+,
+  seccomp, pidfds and `close_range` (normally Linux 6.2+). macOS runs the
+  Seatbelt-confined non-root worker. Windows rejects elevated workers and
+  assigns them to a mandatory Job Object.
 
-For Ubuntu 24.04:
+### Linux (Ubuntu 24.04)
 
 ```sh
 sudo apt-get update
@@ -42,8 +49,45 @@ sudo apt-get install --yes build-essential pkg-config \
 zig build -Doptimize=ReleaseSafe -Dcpu=baseline
 ```
 
-Install Zig separately. The build produces `zig-out/lib/libzhtml2pdf.so`,
-`zig-out/include/zhtml2pdf.h` and `zig-out/bin/zhtml2pdf`.
+Install Zig separately. The install output includes the public header and the
+self-contained shared library under `zig-out/lib`. A standalone worker remains
+under `zig-out/bin` for explicit override and diagnostics; normal bindings do
+not need to locate or package it. The library starts the worker image embedded
+in itself as an isolated child process on every supported operating system.
+
+### macOS
+
+For portable unit and binding tests, install Zig 0.17.1 and the language
+toolchains you use. Native dependency development uses Homebrew:
+
+```sh
+brew install pkgconf gtk+3 libxml2 librsvg qpdf pango cairo fontconfig
+```
+
+Build with the same `zig build` command used on Linux. The binding default names
+are `libzhtml2pdf.dylib` and `zhtml2pdf`. The worker is confined by Seatbelt;
+address-space limiting is not enforced because macOS rejects `RLIMIT_AS`, while
+CPU, output-file, open-descriptor and core-dump limits remain active.
+
+### Windows
+
+Install Zig 0.17.1 and the desired language toolchains. For UCRT64 native
+dependency development with MSYS2, use:
+
+```sh
+pacman -S --needed mingw-w64-ucrt-x86_64-pkgconf \
+  mingw-w64-ucrt-x86_64-gtk3 mingw-w64-ucrt-x86_64-libxml2 \
+  mingw-w64-ucrt-x86_64-librsvg mingw-w64-ucrt-x86_64-qpdf \
+  mingw-w64-ucrt-x86_64-pango mingw-w64-ucrt-x86_64-cairo \
+  mingw-w64-ucrt-x86_64-fontconfig
+```
+
+Use an MSYS2 UCRT64 shell for native dependencies, then build Zig with
+`-Dtarget=x86_64-windows-gnu`. The binding default names are `zhtml2pdf.dll`
+and `zhtml2pdf.exe`. A mandatory Job Object limits worker lifetime, memory,
+CPU and child creation. Windows also launches the worker in an AppContainer
+without capabilities, adding filesystem write and network isolation while
+allowing only read/execute access required by native dependencies.
 
 **Transition note:** The default shared library and worker do not require or link
 WebKitGTK or JavaScriptCore. Legacy WebKit C exports are omitted by default.
@@ -63,19 +107,12 @@ Isolation is mandatory; it cannot be disabled or silently bypassed.
 #include <stdio.h>
 #include "zhtml2pdf.h"
 
-int main(int argc, char** argv) {
-    if (argc != 2) {
-      fprintf(stderr, "Usage: %s /absolute/path/zhtml2pdf\n", argv[0]);
-      return 1;
-    }
-
+int main(void) {
     zhtml2pdf_render_policy policy;
     if (zhtml2pdf_render_policy_init(&policy, sizeof(policy)) != ZHTML2PDF_OK) {
       fprintf(stderr, "Incompatible render policy ABI\n");
       return 1;
     }
-
-    policy.worker_path = argv[1];
 
     const unsigned char html[] = "<h1>Native report</h1><p>Rendered by Loom.</p>";
     zhtml2pdf_render_result* result = NULL;
@@ -105,7 +142,7 @@ Save this as `example.c`, then compile and run on Linux:
 ```sh
 cc -std=c11 -Izig-out/include example.c -Lzig-out/lib -lzhtml2pdf -o example
 export LD_LIBRARY_PATH="$PWD/zig-out/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-./example "$PWD/zig-out/bin/zhtml2pdf" > output.pdf
+./example > output.pdf
 ```
 
 Results remain valid across other calls until `zhtml2pdf_result_free()`.

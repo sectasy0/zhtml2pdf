@@ -1,8 +1,11 @@
 # Python binding
 
 Install with `python3 -m pip install ./bindings/python`. Requires Python 3.6+
-and the native [Linux library/worker](../README.md#runtime-requirements).
+and the native [library](../README.md#runtime-requirements).
 No third-party runtime dependencies are required.
+Omitted paths use `libzhtml2pdf.so`/`libzhtml2pdf.dylib`/`zhtml2pdf.dll`.
+Worker code is started from the library; only an explicit worker override is
+preserved separately.
 
 ```python
 from pathlib import Path

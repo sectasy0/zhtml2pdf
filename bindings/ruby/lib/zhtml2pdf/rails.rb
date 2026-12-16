@@ -20,7 +20,7 @@ module ZHtml2Pdf
         settings = ::Rails.application.config.x.zhtml2pdf
         converter = ZHtml2Pdf::Converter.new(
           ZHtml2Pdf.native(settings.library_path || ZHtml2Pdf.native_library_path),
-          worker_path: settings.worker_path || ZHtml2Pdf.native_worker_path
+          worker_path: settings.worker_path
         )
         converter.timeout_ms = settings.timeout_ms if settings.timeout_ms
 

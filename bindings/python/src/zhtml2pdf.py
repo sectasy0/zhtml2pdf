@@ -1,4 +1,5 @@
 import ctypes
+import sys
 import math
 import threading
 import weakref
@@ -241,12 +242,24 @@ def _text(value, field, keep):
 
 
 class ZHtml2Pdf:
-    def __init__(self, lib_path="libzhtml2pdf.so", worker_path=None):
+    @staticmethod
+    def default_library_path():
+        if sys.platform == "win32":
+            return "zhtml2pdf.dll"
+        if sys.platform == "darwin":
+            return "libzhtml2pdf.dylib"
+        return "libzhtml2pdf.so"
+
+    @staticmethod
+    def default_worker_path():
+        return "zhtml2pdf.exe" if sys.platform == "win32" else "zhtml2pdf"
+
+    def __init__(self, lib_path=None, worker_path=None):
         self._closed = True
         self._task = None
         self._lock = threading.Lock()
         self._task_lock = threading.Lock()
-        self.lib = ctypes.CDLL(lib_path)
+        self.lib = ctypes.CDLL(lib_path or self.default_library_path())
         signatures = {
             "zhtml2pdf_pdf_options_init": ([ctypes.POINTER(_NativePdfOptions)], None),
             "zhtml2pdf_pdf_features_init":

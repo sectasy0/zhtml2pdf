@@ -1,15 +1,17 @@
 # Java binding
 
 Requires Java 17+, Maven/JNA and the native
-[Linux library/worker](../README.md#runtime-requirements).
+[library](../README.md#runtime-requirements).
+`new ZHtml2Pdf()` uses the host-specific library extension. Worker code is
+started from that library; the two-argument constructor only overrides worker
+selection for controlled deployments.
 
 ```java
 import io.github.gnudles.ZHtml2Pdf;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
-try (var converter = new ZHtml2Pdf(
-        "/opt/zhtml2pdf/lib/libzhtml2pdf.so", "/opt/zhtml2pdf/bin/zhtml2pdf")) {
+try (var converter = new ZHtml2Pdf("/opt/zhtml2pdf/lib/libzhtml2pdf.so")) {
     converter.setTimeoutMs(5000);
     String html = Files.readString(Path.of("report.html"));
     var options = new ZHtml2Pdf.PdfOptions();

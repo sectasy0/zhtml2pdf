@@ -16,22 +16,28 @@ the legacy WebKit route:
 ## Supervised rendering
 
 `zhtml2pdf_render()` renders through the same Loom engine in an isolated worker.
-Linux must support the [required isolation mechanisms](deployment.md).
+The host must support the [required isolation mechanisms](deployment.md).
 It returns raw PDF bytes, so **do not Base64-decode its result**.
 Native calls need no GTK initialization. `require_sandbox` must be 1; disabling
 isolation is rejected. Neither trusted templates nor a missing worker trigger
 an in-process fallback.
 
-The following complete example renders a small embedded HTML document. The
-worker executable path is trusted application configuration:
+Applications normally provide only the shared library. It contains the matching
+worker image and starts it in an isolated child process using only a private
+temporary executable file owned by the job.
+`worker_path` may override that behavior for controlled deployments. Linux uses
+Landlock/seccomp, macOS uses Seatbelt, and Windows uses AppContainer plus Job
+Objects; their confinement guarantees are not equivalent.
+
+The following complete example renders a small embedded HTML document:
 
 ```c
 #include <stdio.h>
 #include "zhtml2pdf.h"
 
 int main(int argc, char** argv) {
-    if (argc != 3) {
-        fprintf(stderr, "Usage: %s /absolute/path/zhtml2pdf output.pdf\n", argv[0]);
+    if (argc != 2) {
+        fprintf(stderr, "Usage: %s output.pdf\n", argv[0]);
         return 1;
     }
     zhtml2pdf_render_policy policy;
@@ -39,7 +45,6 @@ int main(int argc, char** argv) {
         fprintf(stderr, "Incompatible render policy ABI\n");
         return 1;
     }
-    policy.worker_path = argv[1];
     policy.timeout_ms = 5000;
     const unsigned char html[] =
         "<html><head><title>Native report</title></head>"
@@ -52,7 +57,7 @@ int main(int argc, char** argv) {
         zhtml2pdf_result_free(result);
         return 1;
     }
-    FILE* output = fopen(argv[2], "wb");
+    FILE* output = fopen(argv[1], "wb");
     if (output == NULL) {
         perror("Cannot open output");
         zhtml2pdf_result_free(result);
@@ -77,14 +82,15 @@ After the [shared-library build](../README.md#requirements), save this as
 ```sh
 cc -std=c11 -Izig-out/include supervised.c -Lzig-out/lib -lzhtml2pdf -o supervised
 export LD_LIBRARY_PATH="$PWD/zig-out/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-./supervised "$PWD/zig-out/bin/zhtml2pdf" output.pdf
+./supervised output.pdf
 ```
 
 Input is copied for the duration of the job. Images may be inline SVG/data
 images or supplied through the resource-bundle route below. Local image files
 remain disabled even if legacy options request them.
-Null options/features/policy select defaults. Prefer a trusted absolute
-`worker_path` over the default executable-name lookup.
+Null options/features/policy select defaults. A null `worker_path` starts the
+matching worker image embedded in the shared library. Use a trusted absolute
+override only for controlled packaging or diagnostics.
 
 ### Local stylesheet snapshots
 

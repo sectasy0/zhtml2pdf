@@ -1,7 +1,11 @@
 # C# binding
 
-Requires .NET 8+ and the native [Linux library/worker](../README.md#runtime-requirements).
+Requires .NET 8+ and the native [library](../README.md#runtime-requirements).
 No additional managed runtime package is needed.
+Omitted paths use `Converter.DefaultLibraryPath` and
+Only `Converter.DefaultLibraryPath` is needed by default; the library starts
+worker code directly. `DefaultWorkerPath` remains available for explicit
+overrides.
 
 ```csharp
 using var converter = new ZHtml2Pdf.Converter(

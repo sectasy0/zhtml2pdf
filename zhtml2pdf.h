@@ -169,7 +169,9 @@ typedef struct zhtml2pdf_render_task zhtml2pdf_render_task;
  * Landlock/seccomp and a non-root worker; isolation cannot be disabled.
  * Failure is explicit, never an in-process or unsandboxed fallback.
  * At most four workers run per library instance; excess calls return BUSY.
- * worker_path is trusted application configuration, not document input.
+ * A null worker_path starts the matching worker embedded in this library in an
+ * isolated process. No external worker executable path is required.
+ * A non-null override is trusted application configuration, not document input.
  * Results are independent raw PDF buffers, not the legacy shared Base64 buffer.
  * A task may be cancelled from another thread. Free it only after render returns;
  * each task supports one active call and cancellation is sticky. */

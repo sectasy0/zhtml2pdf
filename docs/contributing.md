@@ -289,8 +289,9 @@ is not pixel parity and must not replace own-renderer regression checks.
 
 ## Mutation and soak workloads
 
-These exercise the supervised C API and require installed library/worker
-artifacts. Generate the corpus first; workload warmup verifies its fixtures.
+These exercise the supervised C API and require the installed library (the
+worker is embedded). Generate the corpus first; workload warmup verifies its
+fixtures.
 
 ```sh
 docker run --rm -v "$PWD:/workspace" --entrypoint sh zhtml2pdf-test -c '
@@ -426,6 +427,18 @@ Dependency worker-lifetime regressions run under both strict Memcheck and TSan.
 | Java/Maven | `make binding-test-java` |
 | .NET SDK | `make binding-test-dotnet` |
 
+On Linux, macOS, or Windows, run all fake-backend suites together with:
+
+```sh
+make binding-test-fake
+```
+
+The equivalent direct command is
+`python bindings/tests/test_native.py --fake`. It does not load a native
+library, create the worker, or validate sandbox behavior. CI runs this portable path plus `zig build test` on macOS and Windows, then
+builds native artifacts and smoke-tests the real Python binding. macOS also
+runs the confinement probe.
+
 Install only the toolchain/dependencies needed for the selected wrapper, following
 its documentation under [bindings/](../bindings/).
 Wrapper tests do not replace actual native PDF/ABI checks.
@@ -434,15 +447,16 @@ For Node.js, install the locked dependencies first:
 `npm ci --prefix bindings/nodejs`. Ruby requires the `ffi` gem. Java tests
 resolve JNA/JUnit through Maven; Rust tests resolve `libloading` through Cargo.
 
-On a supported Linux host with all eight toolchains, run as a non-root user:
+On a supported host with all eight toolchains, run:
 
 ```sh
 npm ci --prefix bindings/nodejs
 make binding-test-native ZIG_TEST_FLAGS=-Dwebkit-package=webkit2gtk-4.1
 ```
 
-This builds the current library/worker and runs every binding suite against
-them. [The native runner](../bindings/tests/test_native.py) verifies raw PDF
+This builds the current library and runs every binding suite against it.
+The standalone worker exists for explicit overrides, but is not required by the
+runner. [The native runner](../bindings/tests/test_native.py) verifies raw PDF
 bytes, preserved UTF-8 text, sticky task cancellation and a two-page
 [shared HTML fixture](../bindings/tests/page-counters.html). `pdftotext` checks
 current/total counters in the header and both footer occurrences on each page.
@@ -451,14 +465,21 @@ It requires Poppler utilities and never disables worker isolation.
 For two-stage/container builds, `.NET` tests can be built separately with
 `dotnet build bindings/dotnet/ZHtml2Pdf.Tests -o /path/to/tests`. Then pass
 `--dotnet-dll /path/to/tests/ZHtml2Pdf.Tests.dll` to the native runner; it runs
-the compiled tests using the runtime without SDK initialization. Actual rendering
-must still run as a non-root user.
+the compiled tests using the runtime without SDK initialization. Actual rendering must run as a non-root user on Linux/macOS and as a
+non-elevated user on Windows.
 
 Individual suites enable their native cases when `ZHTML2PDF_LIBRARY`,
-`ZHTML2PDF_WORKER`, `ZHTML2PDF_FIXTURE` and `ZHTML2PDF_OUTPUT` point to the
-library, worker, fixture and writable output directory. Without those variables
+`ZHTML2PDF_FIXTURE` and `ZHTML2PDF_OUTPUT` point to the library, fixture and
+writable output directory. `ZHTML2PDF_WORKER` is optional and exists only for
+testing an explicit standalone-worker override. Without the required variables
 the portable wrapper cases still run; the native runner always configures them.
 See [binding migration and examples](../bindings/README.md).
+
+Portable fake-backend execution is intentionally not equivalent to native
+rendering. Linux remains responsible for the full WebKit comparison and
+Landlock/seccomp diagnostics. macOS CI performs a real render and Seatbelt
+probe; Windows CI performs a real render with AppContainer and Job Object
+supervision.
 
 ## Changes and CI
 

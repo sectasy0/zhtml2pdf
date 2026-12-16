@@ -183,8 +183,20 @@ class LocalResource {
 
 class_alias(LocalResource::class, 'Resource');
 
-function default_zhtml2pdf_library(string $path = 'libzhtml2pdf.so') {
-  return FFI::cdef(ZHTML2PDF_CDEF, $path);
+function default_zhtml2pdf_library_path(): string {
+  return match (PHP_OS_FAMILY) {
+    'Windows' => 'zhtml2pdf.dll',
+    'Darwin' => 'libzhtml2pdf.dylib',
+    default => 'libzhtml2pdf.so',
+  };
+}
+
+function default_zhtml2pdf_worker_path(): string {
+  return PHP_OS_FAMILY === 'Windows' ? 'zhtml2pdf.exe' : 'zhtml2pdf';
+}
+
+function default_zhtml2pdf_library(?string $path = null) {
+  return FFI::cdef(ZHTML2PDF_CDEF, $path ?? default_zhtml2pdf_library_path());
 }
 
 class RenderException extends RuntimeException {

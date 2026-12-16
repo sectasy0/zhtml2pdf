@@ -21,6 +21,17 @@ Isolation failures are explicit. There is no automatic unsandboxed or WebKit
 fallback. `require_sandbox=0` is rejected; the flag must remain 1.
 Never configure Prism as the production worker.
 
+The Linux guarantees below do not transfer unchanged to the other operating
+systems. macOS uses a self-installed Seatbelt policy, closes inherited
+descriptors, and enforces CPU/file/descriptor limits; it does not enforce
+`RLIMIT_AS`. Windows rejects elevated workers and assigns each worker to a Job
+Object with memory, CPU, lifetime and one-process limits. The worker is launched
+as an AppContainer with no capabilities. Its package SID receives read/execute
+access to the loaded native dependency modules and their runtime package root,
+and full access only to the private job directory. With no networking
+capabilities, the worker cannot establish network connections. The package
+profile is stable so dependency ACL entries do not accumulate per render.
+
 ## Default policy
 
 Initialize with `zhtml2pdf_render_policy_init(&policy, sizeof(policy))`.
@@ -28,14 +39,14 @@ Initialize with `zhtml2pdf_render_policy_init(&policy, sizeof(policy))`.
 | Field | Default |
 | --- | --- |
 | `timeout_ms` | 60000 |
-| `max_memory_bytes` | 2 GiB virtual address space, not RSS |
+| `max_memory_bytes` | 2 GiB virtual address space on Linux and process memory on Windows; policy/input limits only on macOS |
 | `max_output_bytes` | 64 MiB file/final-output budget |
 | `max_nodes` | 100000; DOM/layout-box/CSS-rule checks |
 | `max_depth` | 128; DOM and nested stylesheet checks |
 | `max_pages` | 1000 |
 | `strict_css`, `strict_fonts` | 0; diagnostics without strict rejection |
 | `require_sandbox` | 1; cannot be disabled |
-| `worker_path` | null executable-name lookup; set a trusted absolute path |
+| `worker_path` | null executable-name lookup (`zhtml2pdf`); bindings use `zhtml2pdf.exe` on Windows |
 
 OS CPU, file-size, open-file and core-dump limits supplement renderer checks.
 The hard deadline covers worker execution, not all caller validation, allocation
@@ -53,7 +64,10 @@ document rendering. Landlock permits private-job writes and approved font,
 font-configuration, shared MIME database and native-library reads; unrelated paths and other jobs are
 denied. Seccomp blocks networking, new executable launches, non-thread process
 creation and selected cross-process/bypass operations. Native threads remain
-allowed.
+allowed. On Windows, the AppContainer SID is part of the process token and
+creation fails explicitly if AppContainer launch is unavailable. The worker
+rechecks that its token is non-elevated and `TokenIsAppContainer` before joining
+the mandatory Job Object.
 
 The worker receives a minimal environment. Its credential-bearing request JSON
 is removed before rendering. HTML input and explicitly supplied stylesheet,

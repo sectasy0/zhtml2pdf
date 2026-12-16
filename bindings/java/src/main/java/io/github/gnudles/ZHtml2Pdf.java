@@ -22,6 +22,18 @@ public final class ZHtml2Pdf implements AutoCloseable {
     public enum Encryption { NONE, AES_256 }
     public enum Printing { FULL, LOW_RESOLUTION, NONE }
 
+    public static String defaultLibraryName() {
+        String os = System.getProperty("os.name").toLowerCase(java.util.Locale.ROOT);
+        if (os.contains("win")) return "zhtml2pdf.dll";
+        if (os.contains("mac")) return "libzhtml2pdf.dylib";
+        return "libzhtml2pdf.so";
+    }
+
+    public static String defaultWorkerName() {
+        return System.getProperty("os.name").toLowerCase(java.util.Locale.ROOT).contains("win")
+            ? "zhtml2pdf.exe" : "zhtml2pdf";
+    }
+
     public static final class PdfOptions {
         public Paper paper;
         public Orientation orientation;
@@ -220,9 +232,12 @@ public final class ZHtml2Pdf implements AutoCloseable {
     private NativeRenderPolicy basePolicy = new NativeRenderPolicy();
     private boolean closed;
 
+    public ZHtml2Pdf() { this(defaultLibraryName(), null); }
     public ZHtml2Pdf(String libraryName) { this(libraryName, null); }
     public ZHtml2Pdf(String libraryName, String workerPath) {
-        this(Native.load(libraryName, NativeBackend.class), workerPath);
+        this(Native.load(libraryName == null ? defaultLibraryName() : libraryName,
+                         NativeBackend.class),
+             workerPath);
     }
     ZHtml2Pdf(Backend backend, String worker) {
         this.backend = Objects.requireNonNull(backend, "backend");

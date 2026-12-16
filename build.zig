@@ -81,25 +81,6 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&run_css_syntax_tests.step);
     test_step.dependOn(&run_media_tests.step);
 
-    if (target.result.os.tag == .macos or target.result.os.tag == .windows) {
-        const unsupported = "Native worker isolation currently requires Linux. Run renderer builds and integration tests on Linux.";
-        b.getInstallStep().dependOn(&b.addFail(unsupported).step);
-        b.step("integration-test", "Requires WebKitGTK on Linux")
-            .dependOn(&b.addFail(unsupported).step);
-        return;
-    }
-
-    const production_modules = rendererModules(b, target, optimize, sanitize_thread, enable_webkit, webkit_package);
-    const lib_module = production_modules.api;
-
-    const library = b.addLibrary(.{
-        .name = "zhtml2pdf",
-        .root_module = lib_module,
-        .linkage = .dynamic,
-    });
-    b.installArtifact(library);
-    b.installFile("zhtml2pdf.h", "include/zhtml2pdf.h");
-
     const native_bindings = b.addTranslateC(.{
         .root_source_file = b.path("src/native.h"),
         .target = target,
@@ -119,9 +100,38 @@ pub fn build(b: *std.Build) void {
         worker_module.linkSystemLibrary(package, .{ .use_pkg_config = .yes });
     }
     const worker = b.addExecutable(.{ .name = "zhtml2pdf", .root_module = worker_module });
+    addNativeCompatibilitySource(b, worker_module, target);
     b.installArtifact(worker);
     b.step("zhtml2pdf", "Build and install the browser-free isolated native renderer")
         .dependOn(&b.addInstallArtifact(worker, .{}).step);
+    const embedded_worker_files = b.addWriteFiles();
+    _ = embedded_worker_files.addCopyFile(
+        worker.getEmittedBin(),
+        if (target.result.os.tag == .windows) "zhtml2pdf.exe" else "zhtml2pdf",
+    );
+    const embedded_worker_source = embedded_worker_files.add(
+        "embedded_worker.zig",
+        if (target.result.os.tag == .windows)
+            "pub const bytes = @embedFile(\"zhtml2pdf.exe\");\n"
+        else
+            "pub const bytes = @embedFile(\"zhtml2pdf\");\n",
+    );
+
+    const production_modules = rendererModules(b, target, optimize, sanitize_thread, enable_webkit, webkit_package);
+    const lib_module = production_modules.api;
+    lib_module.addAnonymousImport("embedded_worker", .{
+        .root_source_file = embedded_worker_source,
+        .target = target,
+        .optimize = optimize,
+    });
+    const library = b.addLibrary(.{
+        .name = "zhtml2pdf",
+        .root_module = lib_module,
+        .linkage = .dynamic,
+    });
+    library.step.dependOn(&embedded_worker_files.step);
+    b.installArtifact(library);
+    b.installFile("zhtml2pdf.h", "include/zhtml2pdf.h");
     const prism_module = b.createModule(.{
         .root_source_file = b.path("src/prism.zig"),
         .target = target,
@@ -134,6 +144,7 @@ pub fn build(b: *std.Build) void {
         prism_module.linkSystemLibrary(package, .{ .use_pkg_config = .yes });
     }
     const prism = b.addExecutable(.{ .name = "zhtml2pdf-prism", .root_module = prism_module });
+    addNativeCompatibilitySource(b, prism_module, target);
     prism.rdynamic = sanitize_thread;
     if (tsan_library_path) |path| {
         prism_module.addLibraryPath(.{ .cwd_relative = path });
@@ -146,6 +157,11 @@ pub fn build(b: *std.Build) void {
 
     // Comparison tests opt in independently of the installed production library.
     const comparison_modules = rendererModules(b, target, optimize, sanitize_thread, true, webkit_package);
+    comparison_modules.api.addAnonymousImport("embedded_worker", .{
+        .root_source_file = embedded_worker_source,
+        .target = target,
+        .optimize = optimize,
+    });
     const integration_module = b.createModule(.{
         .root_source_file = b.path("tests/integration.zig"),
         .target = target,
@@ -170,6 +186,7 @@ pub fn build(b: *std.Build) void {
         .root_module = integration_module,
         .filters = if (b.option([]const u8, "integration-test-filter", "Run only integration tests whose names contain this text")) |filter| &.{filter} else &.{},
     });
+    integration_tests.step.dependOn(&embedded_worker_files.step);
     integration_tests.rdynamic = sanitize_thread;
     if (tsan_library_path) |path| {
         integration_module.addLibraryPath(.{ .cwd_relative = path });
@@ -200,14 +217,20 @@ pub fn build(b: *std.Build) void {
         },
     });
     const probe = b.addExecutable(.{ .name = "zhtml2pdf-security-probe", .root_module = probe_module });
+    if (target.result.os.tag == .linux or target.result.os.tag == .macos)
+        b.installArtifact(probe);
     run_integration_tests.step.dependOn(&b.addInstallArtifact(probe, .{}).step);
     run_integration_tests.stdio = .inherit;
 
     const integration_step = b.step(
         "integration-test",
-        "Run the WebKitGTK HTML-to-PDF integration test",
+        "Run the WebKitGTK HTML-to-PDF integration test (runtime requires native host libraries)",
     );
-    integration_step.dependOn(&run_integration_tests.step);
+    if (target.result.os.tag == .linux) {
+        integration_step.dependOn(&run_integration_tests.step);
+    } else {
+        integration_step.dependOn(&integration_tests.step);
+    }
 
     const valgrind = b.addSystemCommand(&.{
         "valgrind",
@@ -223,7 +246,7 @@ pub fn build(b: *std.Build) void {
         "integration-valgrind",
         "Run WebKitGTK integration tests under Valgrind",
     );
-    valgrind_step.dependOn(&valgrind.step);
+    if (target.result.os.tag == .linux) valgrind_step.dependOn(&valgrind.step);
     const memory_tests = b.addTest(.{ .test_runner = test_runner, .root_module = integration_module, .filters = &.{"production worker"} });
     const memory_check = b.addSystemCommand(&.{
         "valgrind", "--error-exitcode=99", "--leak-check=full", "--show-leak-kinds=definite",
@@ -232,8 +255,8 @@ pub fn build(b: *std.Build) void {
     if (test_verbose) memory_check.addArg("--verbose");
     memory_check.step.dependOn(b.getInstallStep());
     memory_check.step.dependOn(&b.addInstallArtifact(probe, .{}).step);
-    b.step("production-valgrind", "Check all supervised API memory paths, including deadlines and cancellation")
-        .dependOn(&memory_check.step);
+    const production_valgrind_step = b.step("production-valgrind", "Check all supervised API memory paths, including deadlines and cancellation");
+    if (target.result.os.tag == .linux) production_valgrind_step.dependOn(&memory_check.step);
 }
 
 fn rendererModules(
@@ -261,6 +284,7 @@ fn rendererModules(
         .imports = &.{.{ .name = "c", .module = c_module }},
     });
     api.addOptions("build_options", options);
+    addNativeCompatibilitySource(b, api, target);
     inline for (.{ "libxml-2.0", "pangocairo", "pangoft2", "cairo", "libqpdf", "librsvg-2.0", "gtk+-3.0", "fontconfig" }) |package| {
         bindings.linkSystemLibrary(package, .{ .use_pkg_config = .yes });
         api.linkSystemLibrary(package, .{ .use_pkg_config = .yes });
@@ -270,4 +294,27 @@ fn rendererModules(
         api.linkSystemLibrary(webkit_package, .{ .use_pkg_config = .yes });
     }
     return .{ .api = api, .c = c_module };
+}
+
+fn addNativeCompatibilitySource(b: *std.Build, module: *std.Build.Module, target: std.Build.ResolvedTarget) void {
+    if (target.result.os.tag == .linux) return;
+    const generated = b.addWriteFiles();
+    const source = generated.add(
+        "native_compat.c",
+        "#define ZHTML2PDF_COMPAT_IMPLEMENTATION 1\n#include \"native.h\"\n",
+    );
+    module.addIncludePath(b.path("src"));
+    module.addCSourceFile(.{
+        .file = source,
+        .flags = &.{"-std=c11"},
+    });
+    if (target.result.os.tag == .windows) {
+        module.addCSourceFile(.{
+            .file = b.path("src/appcontainer.c"),
+            .flags = &.{ "-std=c11", "-D_WIN32_WINNT=0x0A00" },
+        });
+        module.linkSystemLibrary("userenv", .{ .use_pkg_config = .no });
+        module.linkSystemLibrary("advapi32", .{ .use_pkg_config = .no });
+        module.linkSystemLibrary("psapi", .{ .use_pkg_config = .no });
+    }
 }

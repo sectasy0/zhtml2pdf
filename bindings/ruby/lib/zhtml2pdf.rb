@@ -1,7 +1,20 @@
 require 'ffi'
+require 'rbconfig'
 require 'thread'
 
 module ZHtml2Pdf
+  def self.default_library_name
+    host = RbConfig::CONFIG['host_os']
+    return 'zhtml2pdf.dll' if host =~ /(mswin|mingw|cygwin)/
+    return 'libzhtml2pdf.dylib' if host.include?('darwin')
+
+    'libzhtml2pdf.so'
+  end
+
+  def self.default_worker_name
+    RbConfig::CONFIG['host_os'] =~ /(mswin|mingw|cygwin)/ ? 'zhtml2pdf.exe' : 'zhtml2pdf'
+  end
+
   module Paper
     AUTO = 0
     A4 = 1
@@ -153,21 +166,23 @@ module ZHtml2Pdf
   end
 
   def self.native_library_path
+    library_name = default_library_name
     spec = Gem.loaded_specs['zhtml2pdf'] if defined?(Gem)
     if spec && !spec.extensions.empty?
-      return File.join(spec.extension_dir, 'zhtml2pdf', 'native', 'libzhtml2pdf.so')
+      return File.join(spec.extension_dir, 'zhtml2pdf', 'native', library_name)
     end
 
-    File.expand_path('../../../zig-out/lib/libzhtml2pdf.so', __dir__)
+    File.expand_path("../../../zig-out/lib/#{library_name}", __dir__)
   end
 
   def self.native_worker_path
+    worker_name = default_worker_name
     spec = Gem.loaded_specs['zhtml2pdf'] if defined?(Gem)
     if spec && !spec.extensions.empty?
-      return File.join(spec.extension_dir, 'zhtml2pdf', 'native', 'zhtml2pdf')
+      return File.join(spec.extension_dir, 'zhtml2pdf', 'native', worker_name)
     end
 
-    File.expand_path('../../../zig-out/bin/zhtml2pdf', __dir__)
+    File.expand_path("../../../zig-out/bin/#{worker_name}", __dir__)
   end
 
   def self.native(path = native_library_path)
@@ -225,7 +240,7 @@ module ZHtml2Pdf
       creation_date modification_date user_password owner_password worker_path
     ].freeze
 
-    def initialize(library = ZHtml2Pdf.native, worker_path: ZHtml2Pdf.native_worker_path,
+    def initialize(library = ZHtml2Pdf.native, worker_path: nil,
                    options: nil, features: nil, policy: nil)
       @library = library
       @lock = Mutex.new

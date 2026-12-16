@@ -23,7 +23,7 @@ extern fn zhtml2pdf_test_options_from_c(html: [*]const u8, size: usize, output: 
 extern fn zhtml2pdf_test_pdf_features_from_c(html: [*]const u8, size: usize, output: [*:0]const u8) callconv(.c) c_int;
 extern fn zhtml2pdf_test_production_from_c() callconv(.c) c_int;
 
-const worker_policy: api.RenderPolicy = .{ .worker_path = "./zig-out/bin/zhtml2pdf" };
+const worker_policy: api.RenderPolicy = .{};
 
 test "job cleanup removes nested worker cache files" {
     const job = try api.maestro.Job.init(std.testing.allocator);

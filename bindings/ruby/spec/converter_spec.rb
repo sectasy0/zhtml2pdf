@@ -280,7 +280,7 @@ class ConverterTest < Minitest::Test
   def test_native_page_counter_pdf_and_sticky_cancellation
     skip 'native Linux library not configured' unless ENV['ZHTML2PDF_LIBRARY']
     converter = ZHtml2Pdf::Converter.new(
-      ZHtml2Pdf.native(ENV.fetch('ZHTML2PDF_LIBRARY')), worker_path: ENV.fetch('ZHTML2PDF_WORKER')
+      ZHtml2Pdf.native(ENV.fetch('ZHTML2PDF_LIBRARY')), worker_path: ENV['ZHTML2PDF_WORKER']
     )
     begin
       html = File.read(ENV.fetch('ZHTML2PDF_FIXTURE'), encoding: 'UTF-8')
@@ -298,7 +298,7 @@ class ConverterTest < Minitest::Test
   def test_native_local_stylesheet_snapshots
     skip 'native Linux library not configured' unless ENV['ZHTML2PDF_LIBRARY']
     converter = ZHtml2Pdf::Converter.new(
-      ZHtml2Pdf.native(ENV.fetch('ZHTML2PDF_LIBRARY')), worker_path: ENV.fetch('ZHTML2PDF_WORKER')
+      ZHtml2Pdf.native(ENV.fetch('ZHTML2PDF_LIBRARY')), worker_path: ENV['ZHTML2PDF_WORKER']
     )
     begin
       html = '<link rel="stylesheet" href="css/report.css"><p class="hidden">HiddenLocal</p><p>VisibleLocal</p>'

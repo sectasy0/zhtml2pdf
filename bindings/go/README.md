@@ -1,12 +1,14 @@
 # Go binding
 
 Requires Go with cgo enabled, a C compiler and the native
-[Linux library/worker](../README.md#runtime-requirements).
+[library](../README.md#runtime-requirements).
 The binding dynamically loads the library; no link-time native library path is needed.
+`DefaultLibraryPath()` selects the host's `.so`, `.dylib`, or `.dll`. The library
+contains the worker code, so normal construction requires no external
+executable.
 
 ```go
-converter, err := zhtml2pdf.NewWithWorker(
-    "/opt/zhtml2pdf/lib/libzhtml2pdf.so", "/opt/zhtml2pdf/bin/zhtml2pdf")
+converter, err := zhtml2pdf.New("/opt/zhtml2pdf/lib/libzhtml2pdf.so")
 if err != nil {
     return err
 }

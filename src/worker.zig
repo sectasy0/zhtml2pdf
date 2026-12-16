@@ -31,10 +31,12 @@ fn captureLog(comptime _: std.log.Level, comptime _: @EnumLiteral(), comptime fo
 pub fn main(init: std.process.Init) !void {
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     if (args.len != 2) return error.InvalidWorkerArguments;
-    const allocator = init.arena.allocator();
-    const directory = args[1];
-    const report_path = try std.fmt.allocPrintSentinel(allocator, "{s}/report.json", .{directory}, 0);
-    const report = run(allocator, directory, true) catch |err| maestro.Report{
+    try report(init.arena.allocator(), args[1]);
+}
+
+pub fn report(allocator: std.mem.Allocator, directory: [:0]const u8) !void {
+    const report_path = try std.fs.path.joinZ(allocator, &.{ directory, "report.json" });
+    const outcome = run(allocator, directory, true) catch |err| maestro.Report{
         .status = switch (err) {
             error.SandboxUnavailable => .sandbox_unavailable,
             error.ResourceLimit, error.ImageTooLarge, error.StreamTooLong, error.OutOfMemory => .resource_limit,
@@ -44,14 +46,16 @@ pub fn main(init: std.process.Init) !void {
         },
         .message = try std.fmt.allocPrint(allocator, "{s}: {s}", .{ @errorName(err), log_buffer[0..log_length] }),
     };
-    const json = try std.json.Stringify.valueAlloc(allocator, report, .{});
+    const json = try std.json.Stringify.valueAlloc(allocator, outcome, .{});
     try file_io.writeFileAbsolute(report_path, json);
 }
 
 pub fn run(allocator: std.mem.Allocator, directory: [:0]const u8, enforce_isolation: bool) !maestro.Report {
-    if (enforce_isolation and sentinel.zhtml2pdf_worker_close_inherited_fds() != 0) return error.SandboxUnavailable;
-    if (enforce_isolation and sentinel.zhtml2pdf_worker_limits(8 * 1024 * 1024 * 1024, 256 * 1024 * 1024, 3600) != 0) return error.ResourceLimit;
-    const request_path = try std.fmt.allocPrintSentinel(allocator, "{s}/request.json", .{directory}, 0);
+    if (enforce_isolation) {
+        if (sentinel.zhtml2pdf_worker_close_inherited_fds() != 0) return error.SandboxUnavailable;
+        if (sentinel.zhtml2pdf_worker_limits(8 * 1024 * 1024 * 1024, 256 * 1024 * 1024, 3600) != 0) return error.ResourceLimit;
+    }
+    const request_path = try std.fs.path.joinZ(allocator, &.{ directory, "request.json" });
     const bytes = try file_io.readFileAlloc(allocator, request_path, 192 * 1024 * 1024);
     try file_io.deleteFileAbsolute(request_path);
     const parsed = try std.json.parseFromSlice(maestro.Wire, allocator, bytes, .{ .allocate = .alloc_always });
@@ -79,18 +83,18 @@ pub fn run(allocator: std.mem.Allocator, directory: [:0]const u8, enforce_isolat
         return error.SandboxUnavailable;
     // The snapshot has no caller-controlled filesystem resources.
     options.allow_local_images = 0;
-    const input_path = try std.fmt.allocPrintSentinel(allocator, "{s}/input.html", .{directory}, 0);
+    const input_path = try std.fs.path.joinZ(allocator, &.{ directory, "input.html" });
     try file_io.writeFileAbsolute(input_path, request.html);
     const uri = c.g_filename_to_uri(input_path.ptr, null, null) orelse return error.InvalidFileUri;
     defer c.g_free(uri);
-    const raw_path = try std.fmt.allocPrintSentinel(allocator, "{s}/raw.pdf", .{directory}, 0);
+    const raw_path = try std.fs.path.joinZ(allocator, &.{ directory, "raw.pdf" });
     const diagnostics = try loom.renderFileToPdfWithPolicy(uri, options, raw_path, policy, request.stylesheets, resources);
     const raw = try file_io.readFileAlloc(allocator, raw_path, policy.max_output_bytes + 1);
     var write_options = options.pdfWriteOptions();
     write_options.features = features;
     const pdf = try metadata.finalize(allocator, raw, write_options);
     if (pdf.len > policy.max_output_bytes) return error.ResourceLimit;
-    const output = try std.fmt.allocPrintSentinel(allocator, "{s}/output.pdf", .{directory}, 0);
+    const output = try std.fs.path.joinZ(allocator, &.{ directory, "output.pdf" });
     try file_io.writeFileAbsolute(output, pdf);
     return .{ .status = .ok, .message = try std.fmt.allocPrint(allocator, "pages={d}; unsupported_css={d}; missing_glyphs={d}; omitted={s}", .{
         diagnostics.pages, diagnostics.unsupported_css, diagnostics.missing_glyphs, diagnostics.details[0..diagnostics.details_len],

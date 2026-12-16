@@ -201,6 +201,12 @@ public sealed class RenderException(int status, string message)
 
 public sealed class Converter : IDisposable
 {
+    public static string DefaultLibraryPath =>
+        OperatingSystem.IsWindows() ? "zhtml2pdf.dll" :
+        OperatingSystem.IsMacOS() ? "libzhtml2pdf.dylib" : "libzhtml2pdf.so";
+    public static string DefaultWorkerPath =>
+        OperatingSystem.IsWindows() ? "zhtml2pdf.exe" : "zhtml2pdf";
+
     private readonly IBackend backend;
     private readonly object renderLock = new();
     private readonly object taskLock = new();
@@ -424,7 +430,7 @@ public sealed class Converter : IDisposable
 
         public NativeBackend(string? libraryPath, string? workerPath)
         {
-            handle = NativeLibrary.Load(libraryPath ?? "libzhtml2pdf.so");
+            handle = NativeLibrary.Load(libraryPath ?? DefaultLibraryPath);
             try
             {
                 var init = Load<PolicyDelegate>("zhtml2pdf_render_policy_init");

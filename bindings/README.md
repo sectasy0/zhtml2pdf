@@ -30,14 +30,29 @@ causes a browser or in-process fallback.
 
 ## Runtime requirements
 
-Build/install both `libzhtml2pdf.so` and the `zhtml2pdf` worker from the same
-revision. Run as a **non-root Linux user** with Landlock ABI 3+, seccomp, pidfds,
-and `close_range` (normally Linux 6.2+). No display server is required.
+Binding defaults use the host library name:
+
+| Host | Library |
+| --- | --- |
+| Linux | `libzhtml2pdf.so` |
+| macOS | `libzhtml2pdf.dylib` |
+| Windows | `zhtml2pdf.dll` |
+
+The production library contains its matching worker image. The library
+materializes that image in a private job directory and starts it as an isolated
+child. Applications deploy only the shared library plus its ordinary system
+runtime dependencies.
+An explicit worker path remains available for controlled packaging/diagnostics.
+On Linux, run as a **non-root user** with Landlock ABI 3+, seccomp,
+pidfds, and `close_range` (normally Linux 6.2+). macOS uses Seatbelt; Windows
+uses a mandatory Job Object and runs each worker in an AppContainer with no
+capabilities.
+No display server is required.
 See [build requirements](../README.md#requirements) and
 [deployment](../docs/deployment.md).
 
-Configure the worker's absolute path using trusted application configuration,
-not document/user-controlled input. Library and worker paths are separate.
+Configure an override worker path using trusted application configuration only,
+never document/user-controlled input.
 All wrappers expose PDF options, PDF features, local stylesheet snapshots,
 binary resource snapshots and every render-policy field; see each language's
 README for its idiomatic request type. Resources carry a canonical relative

@@ -577,7 +577,7 @@ and no zero/unlimited budget values.
 | `strict_css` | `0` | `0` reports detected unsupported/omitted CSS in result diagnostics; `1` rejects it with `ZHTML2PDF_UNSUPPORTED`. Not an exhaustive CSS conformance check. |
 | `strict_fonts` | `0` | `0` reports missing glyphs; `1` rejects them with `ZHTML2PDF_UNSUPPORTED`. Font substitution alone is not rejected. |
 | `require_sandbox` | `1` | Mandatory Landlock/seccomp isolation and a non-root worker. `0` is invalid, not a fallback or diagnostic mode; unavailable isolation yields `ZHTML2PDF_SANDBOX_UNAVAILABLE`. |
-| `worker_path` | `NULL` | `NULL` selects the executable name `zhtml2pdf`. Prefer a trusted absolute executable path in deployments. Borrowed NUL-terminated string; application configuration only, never HTML/user-controlled document data. |
+| `worker_path` | `NULL` | `NULL` selects the native name `zhtml2pdf`. The language bindings set `zhtml2pdf.exe` on Windows and `zhtml2pdf` on Linux/macOS. Prefer a trusted absolute executable path in deployments. Borrowed NUL-terminated string; application configuration only, never HTML/user-controlled document data. |
 
 Budget exhaustion is reported explicitly, generally as `ZHTML2PDF_RESOURCE_LIMIT`;
 the supervisor deadline returns `ZHTML2PDF_TIMEOUT`. Inspect the returned status
@@ -650,11 +650,7 @@ zhtml2pdf_pdf_options report_options(void)
     return options;
 }
 
-int main(int argc, char** argv) {
-  if (argc != 2) {
-    fprintf(stderr, "Usage: %s /absolute/path/zhtml2pdf\n", argv[0]);
-    return 1;
-  }
+int main(void) {
 
   zhtml2pdf_pdf_options options = report_options();
   zhtml2pdf_pdf_features features;
@@ -667,7 +663,6 @@ int main(int argc, char** argv) {
     return 1;
   }
 
-  policy.worker_path = argv[1];
   policy.timeout_ms = 5000;
   policy.max_memory_bytes = 512 * 1024 * 1024;
   policy.max_output_bytes = 4 * 1024 * 1024;
@@ -705,13 +700,13 @@ int main(int argc, char** argv) {
 }
 ```
 
-Save as `custom-report.c`, build the [shared library and worker](../README.md#requirements),
+Save as `custom-report.c`, build the [shared library](../README.md#requirements),
 and run on Linux as a non-root user:
 
 ```sh
 cc -std=c11 -Izig-out/include custom-report.c -Lzig-out/lib -lzhtml2pdf -o custom-report
 export LD_LIBRARY_PATH="$PWD/zig-out/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-./custom-report "$PWD/zig-out/bin/zhtml2pdf" > report.pdf
+./custom-report > report.pdf
 pdfinfo report.pdf
 ```
 

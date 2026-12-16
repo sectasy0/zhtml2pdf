@@ -322,7 +322,9 @@ class ZHtml2PdfTests(unittest.TestCase):
 class NativeRendererTests(unittest.TestCase):
     def test_page_counter_document_and_sticky_cancellation(self):
         html = Path(os.environ["ZHTML2PDF_FIXTURE"]).read_text(encoding="utf-8")
-        with MODULE.ZHtml2Pdf(os.environ["ZHTML2PDF_LIBRARY"], os.environ["ZHTML2PDF_WORKER"]) as converter:
+        with MODULE.ZHtml2Pdf(
+            os.environ["ZHTML2PDF_LIBRARY"], os.environ.get("ZHTML2PDF_WORKER")
+        ) as converter:
             pdf = converter.convert(html)
             self.assertTrue(pdf.startswith(b"%PDF-"))
             (Path(os.environ["ZHTML2PDF_OUTPUT"]) / "python.pdf").write_bytes(pdf)

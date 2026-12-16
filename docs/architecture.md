@@ -14,7 +14,7 @@ The default public C API exposes supervised rendering. A comparison build
 
 ```text
 Supervised HTML byte span
-  C API -> Maestro -> private job -> worker process
+  C API -> Maestro -> private job + embedded worker image -> worker process
                                   -> Sentinel limits/isolation
                                   -> Loom -> Cairo PDF -> QPDF
          <- independent raw PDF, status, diagnostics and metrics
@@ -31,7 +31,7 @@ test builds, are not exported to C, and cannot be used by production callers.
 
 | Module | Responsibility |
 | --- | --- |
-| [main.zig](../src/main.zig) | Native C exports and ABI guards. WebKit's legacy exports and shared result/lock/cancellation state are compiled only in comparison builds; native task/result handles remain independent. Direct native regression helpers are test-only. |
+| [main.zig](../src/main.zig) | Native C exports and ABI guards. The production library embeds the matching worker artifact. WebKit's legacy exports and shared result/lock/cancellation state are compiled only in comparison builds; native task/result handles remain independent. Direct native regression helpers are test-only. |
 | [loom/loom.zig](../src/loom/loom.zig) | Render orchestration, stylesheet collection and cascade order, document layout, text shaping, pagination and painting. Owns per-render state and policy diagnostics. |
 | [loom/style.zig](../src/loom/style.zig) | Internal computed style, page, geometry and decoration value types, including inheritance and length resolution. |
 | [loom/css.zig](../src/loom/css.zig) | CSS declaration iteration, validation and application, including page settings and supported value parsers. |

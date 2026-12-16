@@ -11,7 +11,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 RUNNERS = (
-    ("python", ROOT, ("python3", "-m", "unittest", "discover", "-s", "bindings/python/tests", "-v")),
+    ("python", ROOT, (sys.executable, "-m", "unittest", "discover", "-s", "bindings/python/tests", "-v")),
     ("node", ROOT, ("node", "--test", "bindings/nodejs/zhtml2pdf.test.js")),
     ("php", ROOT, ("php", "bindings/php/tests/zhtml2pdf.php")),
     ("ruby", ROOT, ("ruby", "bindings/ruby/spec/converter_spec.rb")),
@@ -24,26 +24,44 @@ RUNNERS = (
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--library", type=Path, default=ROOT / "zig-out/lib/libzhtml2pdf.so")
-    parser.add_argument("--worker", type=Path, default=ROOT / "zig-out/bin/zhtml2pdf")
+    parser.add_argument("--fake", action="store_true", help="run portable fake-backend binding tests")
+    parser.add_argument("--library", type=Path)
+    parser.add_argument("--worker", type=Path)
     parser.add_argument("--dotnet-dll", type=Path, help="run prebuilt .NET tests instead of invoking the SDK")
     args = parser.parse_args()
-    if sys.platform != "linux":
-        parser.error("the supervised renderer requires Linux")
-    paths = (args.library, args.worker) + ((args.dotnet_dll,) if args.dotnet_dll else ())
+    if args.fake:
+        for name, cwd, command in RUNNERS:
+            print(f"\n=== {name}: fake backend ===", flush=True)
+            subprocess.run(command, cwd=cwd, check=True)
+        print("\nAll eight bindings passed portable fake-backend tests.")
+        return
+    if sys.platform == "darwin":
+        default_library = ROOT / "zig-out/lib/libzhtml2pdf.dylib"
+    elif sys.platform == "win32":
+        default_library = ROOT / "zig-out/bin/zhtml2pdf.dll"
+    else:
+        default_library = ROOT / "zig-out/lib/libzhtml2pdf.so"
+    args.library = args.library or default_library
+    paths = (args.library,) + ((args.worker,) if args.worker else ()) + (
+        (args.dotnet_dll,) if args.dotnet_dll else ()
+    )
     for path in paths:
         if not path.is_file():
             parser.error(f"missing native executable/library: {path}")
-    with tempfile.TemporaryDirectory(prefix="zhtml2pdf-bindings-") as directory:
+    cache = ROOT / ".zig-cache"
+    cache.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="zhtml2pdf-bindings-", dir=cache) as directory:
         env = {
             **os.environ,
             "ZHTML2PDF_LIBRARY": str(args.library.resolve()),
-            "ZHTML2PDF_WORKER": str(args.worker.resolve()),
             "ZHTML2PDF_FIXTURE": str(ROOT / "bindings/tests/page-counters.html"),
             "ZHTML2PDF_OUTPUT": directory,
             "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
             "DOTNET_SKIP_FIRST_TIME_EXPERIENCE": "1",
         }
+        env.pop("ZHTML2PDF_WORKER", None)
+        if args.worker:
+            env["ZHTML2PDF_WORKER"] = str(args.worker.resolve())
         for name, cwd, command in RUNNERS:
             print(f"\n=== {name}: supervised renderer ===", flush=True)
             if name == "dotnet" and args.dotnet_dll:

@@ -1,10 +1,49 @@
 package zhtml2pdf
 
 /*
-#cgo LDFLAGS: -ldl
+#cgo !windows LDFLAGS: -ldl
+#ifdef _WIN32
+#include <windows.h>
+#else
 #include <dlfcn.h>
+#endif
 #include <stdlib.h>
 #include <stdint.h>
+#include <stdio.h>
+
+static void *library_open(const char *path) {
+#ifdef _WIN32
+	return (void *)LoadLibraryA(path);
+#else
+	return dlopen(path, RTLD_NOW | RTLD_LOCAL);
+#endif
+}
+
+static void *library_symbol(void *handle, const char *name) {
+#ifdef _WIN32
+	return (void *)GetProcAddress((HMODULE)handle, name);
+#else
+	return dlsym(handle, name);
+#endif
+}
+
+static int library_close(void *handle) {
+#ifdef _WIN32
+	return FreeLibrary((HMODULE)handle) ? 0 : -1;
+#else
+	return dlclose(handle);
+#endif
+}
+
+static const char *library_error(void) {
+#ifdef _WIN32
+	static char buffer[32];
+	snprintf(buffer, sizeof(buffer), "system error %lu", (unsigned long)GetLastError());
+	return buffer;
+#else
+	return dlerror();
+#endif
+}
 
 typedef struct {
 	size_t struct_size; unsigned int abi_version; int paper; int orientation;
@@ -92,6 +131,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"runtime"
 	"strings"
 	"sync"
 	"unsafe"
@@ -265,11 +305,33 @@ type Converter struct {
 
 func New(libraryPath string) (*Converter, error) { return NewWithWorker(libraryPath, "") }
 
+func DefaultLibraryPath() string {
+	switch runtime.GOOS {
+	case "windows":
+		return "zhtml2pdf.dll"
+	case "darwin":
+		return "libzhtml2pdf.dylib"
+	default:
+		return "libzhtml2pdf.so"
+	}
+}
+
+func DefaultWorkerPath() string {
+	if runtime.GOOS == "windows" {
+		return "zhtml2pdf.exe"
+	}
+	return "zhtml2pdf"
+}
+
 func NewWithWorker(libraryPath, workerPath string) (*Converter, error) {
+	if libraryPath == "" {
+		libraryPath = DefaultLibraryPath()
+	}
 	native, err := openNative(libraryPath, workerPath)
 	if err != nil {
 		return nil, err
 	}
+
 	return &Converter{backend: native}, nil
 }
 
@@ -419,9 +481,9 @@ func openNative(path, workerPath string) (*nativeBackend, error) {
 	}
 	cPath := C.CString(path)
 	defer C.free(unsafe.Pointer(cPath))
-	handle := C.dlopen(cPath, C.RTLD_NOW|C.RTLD_LOCAL)
+	handle := C.library_open(cPath)
 	if handle == nil {
-		return nil, fmt.Errorf("open %s: %s", path, C.GoString(C.dlerror()))
+		return nil, fmt.Errorf("open %s: %s", path, C.GoString(C.library_error()))
 	}
 	native := &nativeBackend{handle: handle}
 	symbols := []struct {
@@ -443,20 +505,20 @@ func openNative(path, workerPath string) (*nativeBackend, error) {
 	}
 	for _, symbol := range symbols {
 		name := C.CString(symbol.name)
-		*symbol.dst = C.dlsym(handle, name)
+		*symbol.dst = C.library_symbol(handle, name)
 		C.free(unsafe.Pointer(name))
 		if *symbol.dst == nil {
-			message := C.GoString(C.dlerror())
-			C.dlclose(handle)
+			message := C.GoString(C.library_error())
+			C.library_close(handle)
 			return nil, fmt.Errorf("resolve %s: %s", symbol.name, message)
 		}
 	}
 	symbol := C.CString("zhtml2pdf_render_with_resources")
-	native.renderResources = C.dlsym(handle, symbol)
+	native.renderResources = C.library_symbol(handle, symbol)
 	C.free(unsafe.Pointer(symbol))
 	status := int(C.init_policy(native.initPolicy, &native.policy))
 	if status != 0 {
-		C.dlclose(handle)
+		C.library_close(handle)
 		return nil, &RenderError{status, "incompatible render policy ABI"}
 	}
 	if workerPath != "" {
@@ -466,7 +528,7 @@ func openNative(path, workerPath string) (*nativeBackend, error) {
 	native.task = C.create_task(native.create)
 	if native.task == nil {
 		C.free(native.workerPath)
-		C.dlclose(handle)
+		C.library_close(handle)
 		return nil, errors.New("could not allocate render task")
 	}
 	return native, nil
@@ -916,8 +978,8 @@ func (n *nativeBackend) Close() error {
 	}
 	C.free(n.workerPath)
 	n.workerPath = nil
-	if C.dlclose(n.handle) != 0 {
-		return fmt.Errorf("close library: %s", C.GoString(C.dlerror()))
+	if C.library_close(n.handle) != 0 {
+		return fmt.Errorf("close library: %s", C.GoString(C.library_error()))
 	}
 	return nil
 }

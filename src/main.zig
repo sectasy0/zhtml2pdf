@@ -1,5 +1,6 @@
 const std = @import("std");
 const build_options = @import("build_options");
+const embedded_worker = @import("embedded_worker");
 const base64 = @import("base64.zig");
 pub const file_io = @import("file_io.zig");
 const temporary = @import("temporary.zig");
@@ -192,6 +193,7 @@ fn renderWithResources(
         if (features) |value| value.* else .{},
         if (policy) |value| value.* else .{},
         if (task) |value| &value.cancelled else null,
+        embedded_worker.bytes,
     ) catch |err| {
         std.log.warn("zhtml2pdf: supervised rendering failed: {s}", .{@errorName(err)});
         return switch (err) {

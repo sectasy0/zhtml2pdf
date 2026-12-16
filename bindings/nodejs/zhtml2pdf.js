@@ -67,6 +67,16 @@ class Resource {
 }
 const LocalResource = Resource;
 
+function defaultLibraryPath() {
+  if (process.platform === 'win32') return 'zhtml2pdf.dll';
+  if (process.platform === 'darwin') return 'libzhtml2pdf.dylib';
+  return 'libzhtml2pdf.so';
+}
+
+function defaultWorkerPath() {
+  return process.platform === 'win32' ? 'zhtml2pdf.exe' : 'zhtml2pdf';
+}
+
 const PdfOptionsNative = koffi.struct({
   struct_size: 'size_t', abi_version: 'uint', paper: 'int', orientation: 'int',
   page_width_mm: 'double', page_height_mm: 'double',
@@ -172,7 +182,9 @@ function utf8(value, field, buffers) {
 }
 
 class Converter {
-  constructor({ libraryPath = 'libzhtml2pdf.so', workerPath = null, library = null } = {}) {
+  constructor({
+    libraryPath = defaultLibraryPath(), workerPath = null, library = null,
+  } = {}) {
     this.library = library || loadLibrary(libraryPath);
     this.policy = {};
     const status = this.library.zhtml2pdf_render_policy_init(this.policy, koffi.sizeof(PolicyNative));
@@ -581,4 +593,5 @@ module.exports = {
   Converter, RenderError, PdfOptions, PdfFeatures, RenderPolicy, LocalStylesheet,
   Resource, LocalResource,
   Paper, Orientation, PdfVersion, Compression, ObjectStreams, Encryption, Printing,
+  defaultLibraryPath, defaultWorkerPath,
 };

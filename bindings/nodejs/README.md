@@ -2,7 +2,10 @@
 
 Run `npm ci --prefix bindings/nodejs` to install Koffi.
 Koffi replaces `ffi-napi`, which does not build with current Node.js releases.
-The native renderer still requires the [Linux library/worker](../README.md#runtime-requirements).
+The native renderer requires the [shared library](../README.md#runtime-requirements);
+it starts the worker code without an external executable path.
+Omitted paths follow the host OS: `.so` on Linux, `.dylib` on macOS, and `.dll`
+on Windows.
 
 ```javascript
 const fs = require('node:fs');
@@ -11,7 +14,6 @@ const { Converter, PdfOptions, PdfVersion, Resource } = require('./zhtml2pdf');
 async function main() {
   const converter = new Converter({
     libraryPath: '/opt/zhtml2pdf/lib/libzhtml2pdf.so',
-    workerPath: '/opt/zhtml2pdf/bin/zhtml2pdf',
   });
   try {
     converter.setTimeoutMs(5000);

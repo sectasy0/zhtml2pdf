@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const c = @import("c");
 const stencil = @import("stencil.zig");
 const file_io = @import("file_io.zig");
@@ -180,14 +181,52 @@ pub const Job = struct {
     allocator: std.mem.Allocator,
 
     pub fn init(allocator: std.mem.Allocator) !Job {
-        const template = try allocator.dupeSentinel(u8, "/tmp/zhtml2pdf-job-XXXXXX", 0);
-        errdefer allocator.free(template);
-        if (c.mkdtemp(template.ptr) == null) return error.TemporaryDirectoryFailed;
-        return .{ .directory = template, .allocator = allocator };
+        var threaded = std.Io.Threaded.init(allocator, .{ .environ = processEnvironment() });
+        defer threaded.deinit();
+        const io = threaded.io();
+        var environment = try processEnvironment().createMap(allocator);
+        defer environment.deinit();
+        const configured_root = if (builtin.os.tag == .windows)
+            environment.get("TEMP") orelse environment.get("TMP") orelse null
+        else
+            environment.get("TMPDIR") orelse environment.get("TMP") orelse null;
+        const cwd_path = if (configured_root == null)
+            try std.Io.Dir.cwd().realPathFileAlloc(io, ".", allocator)
+        else
+            null;
+        defer if (cwd_path) |cwd| allocator.free(cwd);
+        const root = configured_root orelse cwd_path.?;
+
+        var random_bytes: [16]u8 = undefined;
+        var attempts: usize = 0;
+        while (attempts < 128) : (attempts += 1) {
+            try io.randomSecure(&random_bytes);
+            const name = try std.fmt.allocPrint(allocator, "zhtml2pdf-job-{x}", .{random_bytes});
+            defer allocator.free(name);
+            const candidate = try std.fs.path.joinZ(allocator, &.{ root, name });
+            std.Io.Dir.cwd().createDir(io, candidate, .default_dir) catch |err| switch (err) {
+                error.PathAlreadyExists => {
+                    allocator.free(candidate);
+                    continue;
+                },
+                else => {
+                    allocator.free(candidate);
+                    return err;
+                },
+            };
+            const canonical = std.Io.Dir.cwd().realPathFileAlloc(io, candidate, allocator) catch |err| {
+                std.Io.Dir.cwd().deleteTree(io, candidate) catch {};
+                allocator.free(candidate);
+                return err;
+            };
+            allocator.free(candidate);
+            return .{ .directory = canonical, .allocator = allocator };
+        }
+        return error.TemporaryDirectoryFailed;
     }
 
     pub fn path(self: Job, name: []const u8) ![:0]u8 {
-        return std.fmt.allocPrintSentinel(self.allocator, "{s}/{s}", .{ self.directory, name }, 0);
+        return std.fs.path.joinZ(self.allocator, &.{ self.directory, name });
     }
 
     pub fn deinit(self: Job) void {
@@ -230,12 +269,49 @@ pub fn stats() Stats {
     };
 }
 
+fn processEnvironment() std.process.Environ {
+    if (builtin.os.tag == .windows) return .{ .block = .global };
+    const environ = std.c.environ;
+    var len: usize = 0;
+    while (environ[len] != null) : (len += 1) {}
+    return .{ .block = .{ .slice = environ[0..len :null] } };
+}
+
 fn terminateWorker(pidfd: c_long) !void {
+    if (builtin.os.tag != .linux) @compileError("pidfd supervision is Linux-only");
     if (c.syscall(c.SYS_pidfd_send_signal, pidfd, @as(c_int, c.SIGKILL), @as(?*anyopaque, null), @as(c_uint, 0)) != 0 and c.__errno_location()[0] != c.ESRCH)
         return error.WorkerTerminationFailed;
 }
 
-pub fn render(html: []const u8, stylesheets: []const Stylesheet, resources: []const Resource, options: stencil.Options, features: stencil.PdfFeatures, policy: Policy, cancel: ?*const std.atomic.Value(bool)) !*Result {
+extern "kernel32" fn DuplicateHandle(
+    std.os.windows.HANDLE,
+    std.os.windows.HANDLE,
+    std.os.windows.HANDLE,
+    *std.os.windows.HANDLE,
+    std.os.windows.DWORD,
+    std.os.windows.BOOL,
+    std.os.windows.DWORD,
+) callconv(.winapi) std.os.windows.BOOL;
+
+fn duplicateWindowsProcessHandle(handle: std.os.windows.HANDLE) !std.os.windows.HANDLE {
+    const windows = std.os.windows;
+    var duplicate: windows.HANDLE = undefined;
+    const current = windows.GetCurrentProcess();
+    if (DuplicateHandle(current, handle, current, &duplicate, 0, .FALSE, 2) == .FALSE)
+        return error.ProcessSupervisionUnavailable;
+    return duplicate;
+}
+
+pub fn render(
+    html: []const u8,
+    stylesheets: []const Stylesheet,
+    resources: []const Resource,
+    options: stencil.Options,
+    features: stencil.PdfFeatures,
+    policy: Policy,
+    cancel: ?*const std.atomic.Value(bool),
+    embedded_worker: []const u8,
+) !*Result {
     const allocator = std.heap.page_allocator;
     try options.validate();
     try features.validate(options.pdf_version);
@@ -309,33 +385,81 @@ pub fn render(html: []const u8, stylesheets: []const Stylesheet, resources: []co
     defer allocator.free(request);
     if (request.len > 192 * 1024 * 1024) return error.ResourceLimit;
     try file_io.writeFileAbsolute(request_path, request);
-    var threaded = std.Io.Threaded.init(allocator, .{});
+    var threaded = std.Io.Threaded.init(allocator, .{ .environ = processEnvironment() });
     defer threaded.deinit();
     const io = threaded.io();
-    var environment = std.process.Environ.Map.init(allocator);
+    var environment = try processEnvironment().createMap(allocator);
     defer environment.deinit();
     try environment.put("LANG", "C.UTF-8");
     try environment.put("HOME", job.directory);
     try environment.put("TMPDIR", job.directory);
-    const worker = if (policy.worker_path) |path| std.mem.span(path) else "zhtml2pdf";
-    var child = std.process.spawn(io, .{
-        .argv = &.{ worker, job.directory },
-        .expand_arg0 = .expand,
-        .environ_map = &environment,
-        .stdin = .ignore,
-        .stdout = .ignore,
-        .stderr = .ignore,
-        .request_resource_usage_statistics = true,
-    }) catch |err| {
-        result.status = .worker_failed;
-        try result.setMessage(@errorName(err));
-        returned = true;
-        return result;
-    };
-    defer child.kill(io);
-    const pidfd = c.syscall(c.SYS_pidfd_open, child.id.?, @as(c_uint, 0));
-    if (pidfd < 0) return error.ProcessSupervisionUnavailable;
-    defer _ = c.close(@intCast(pidfd));
+    const materialized_worker = if (policy.worker_path == null) blk: {
+        const name = if (builtin.os.tag == .windows) "zhtml2pdf-worker.exe" else "zhtml2pdf-worker";
+        const path = try job.path(name);
+        errdefer allocator.free(path);
+        try std.Io.Dir.writeFile(.cwd(), io, .{
+            .sub_path = path,
+            .flags = .{
+                .exclusive = true,
+                .permissions = .executable_file,
+            },
+            .data = embedded_worker,
+        });
+        break :blk path;
+    } else null;
+    defer if (materialized_worker) |path| allocator.free(path);
+    const worker = if (policy.worker_path) |path|
+        std.mem.span(path)
+    else
+        materialized_worker.?;
+    var child: std.process.Child = undefined;
+    var appcontainer_context: if (builtin.os.tag == .windows) ?*anyopaque else void =
+        if (builtin.os.tag == .windows) null else {};
+    if (builtin.os.tag == .windows) {
+        if (c.zhtml2pdf_appcontainer_start(worker.ptr, job.directory.ptr, &appcontainer_context) == 0) {
+            result.status = .sandbox_unavailable;
+            try result.setMessage("AppContainer worker launch failed");
+            returned = true;
+            return result;
+        }
+    } else {
+        child = std.process.spawn(io, .{
+            .argv = &.{ worker, job.directory },
+            .expand_arg0 = .expand,
+            .environ_map = &environment,
+            .stdin = .ignore,
+            .stdout = .ignore,
+            .stderr = .ignore,
+            .request_resource_usage_statistics = true,
+        }) catch |err| {
+            result.status = .worker_failed;
+            try result.setMessage(@errorName(err));
+            returned = true;
+            return result;
+        };
+    }
+    defer {
+        if (builtin.os.tag == .windows)
+            c.zhtml2pdf_appcontainer_close(appcontainer_context.?)
+        else
+            child.kill(io);
+    }
+    const owned_process_id = if (builtin.os.tag == .windows)
+        @as(std.os.windows.HANDLE, @ptrCast(c.zhtml2pdf_appcontainer_process(appcontainer_context.?)))
+    else
+        child.id.?;
+    const pidfd: if (builtin.os.tag == .linux) c_long else void = if (builtin.os.tag == .linux) blk: {
+        const descriptor = c.syscall(c.SYS_pidfd_open, child.id.?, @as(c_uint, 0));
+        if (descriptor < 0) return error.ProcessSupervisionUnavailable;
+        break :blk descriptor;
+    } else {};
+    defer {
+        if (builtin.os.tag == .linux) _ = c.close(@intCast(pidfd));
+    }
+    const windows_termination_handle: if (builtin.os.tag == .windows) std.os.windows.HANDLE else void = if (builtin.os.tag == .windows)
+        try duplicateWindowsProcessHandle(owned_process_id)
+    else {};
+    defer if (builtin.os.tag == .windows) std.os.windows.CloseHandle(windows_termination_handle);
     var term: ?std.process.Child.Term = null;
     var wait_error: ?anyerror = null;
     var finished: std.atomic.Value(bool) = .init(false);
@@ -350,22 +474,69 @@ pub fn render(html: []const u8, stylesheets: []const Stylesheet, resources: []co
             done.store(true, .release);
         }
     };
+    const WindowsWaiter = struct {
+        fn run(context: *anyopaque, outcome: *?std.process.Child.Term, err: *?anyerror, done: *std.atomic.Value(bool)) void {
+            if (c.zhtml2pdf_appcontainer_wait(context, 0xffffffff) != 1) {
+                err.* = error.WorkerWaitFailed;
+                done.store(true, .release);
+                return;
+            }
+            var exit_code: c_ulong = 0;
+            if (c.zhtml2pdf_appcontainer_exit_code(context, &exit_code) == 0) {
+                err.* = error.WorkerWaitFailed;
+                done.store(true, .release);
+                return;
+            }
+            outcome.* = .{ .exited = std.math.cast(u8, exit_code) orelse 255 };
+            done.store(true, .release);
+        }
+    };
     const start = std.Io.Clock.awake.now(io);
-    const waiter = try std.Thread.spawn(.{}, Waiter.run, .{ &child, io, &term, &wait_error, &finished });
+    const waiter = if (builtin.os.tag == .windows)
+        try std.Thread.spawn(.{}, WindowsWaiter.run, .{ appcontainer_context.?, &term, &wait_error, &finished })
+    else
+        try std.Thread.spawn(.{}, Waiter.run, .{ &child, io, &term, &wait_error, &finished });
     while (!finished.load(.acquire)) {
         const elapsed = start.durationTo(std.Io.Clock.awake.now(io)).toMilliseconds();
         if (elapsed >= policy.timeout_ms or (if (cancel) |flag| flag.load(.acquire) else false)) {
             result.status = if (elapsed >= policy.timeout_ms) .timeout else .cancelled;
-            // The wait thread owns reaping; signal only this owned child.
-            terminateWorker(pidfd) catch {
-                termination_failed = true;
-            };
+            if (builtin.os.tag == .linux) {
+                terminateWorker(pidfd) catch {
+                    termination_failed = true;
+                };
+            } else if (builtin.os.tag == .windows) {
+                const windows = std.os.windows;
+                const status = windows.ntdll.NtTerminateProcess(windows_termination_handle, @fromBackingInt(1));
+                switch (status) {
+                    .SUCCESS, .PROCESS_IS_TERMINATING => {},
+                    else => termination_failed = true,
+                }
+            } else {
+                std.posix.kill(owned_process_id, .KILL) catch |err| switch (err) {
+                    error.ProcessNotFound => {},
+                    else => {
+                        termination_failed = true;
+                    },
+                };
+            }
             break;
         }
         std.Io.sleep(io, .fromMilliseconds(2), .awake) catch |err| {
-            terminateWorker(pidfd) catch {
-                termination_failed = true;
-            };
+            if (builtin.os.tag == .linux) {
+                terminateWorker(pidfd) catch {
+                    termination_failed = true;
+                };
+            } else if (builtin.os.tag == .windows) {
+                const windows = std.os.windows;
+                switch (windows.ntdll.NtTerminateProcess(windows_termination_handle, @fromBackingInt(1))) {
+                    .SUCCESS, .PROCESS_IS_TERMINATING => {},
+                    else => termination_failed = true,
+                }
+            } else {
+                std.posix.kill(owned_process_id, .KILL) catch {
+                    termination_failed = true;
+                };
+            }
             waiter.join();
             if (termination_failed) return error.WorkerTerminationFailed;
             return err;
@@ -374,7 +545,10 @@ pub fn render(html: []const u8, stylesheets: []const Stylesheet, resources: []co
     waiter.join();
     if (termination_failed) return error.WorkerTerminationFailed;
     result.duration_ms = @intCast(@max(0, start.durationTo(std.Io.Clock.awake.now(io)).toMilliseconds()));
-    result.peak_rss_bytes = child.resource_usage_statistics.getMaxRss() orelse 0;
+    result.peak_rss_bytes = if (builtin.os.tag == .windows)
+        @intCast(c.zhtml2pdf_appcontainer_peak_rss(appcontainer_context.?))
+    else
+        child.resource_usage_statistics.getMaxRss() orelse 0;
     if (result.status == .timeout or result.status == .cancelled) {
         try result.setMessage(@tagName(result.status));
         returned = true;

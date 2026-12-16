@@ -221,7 +221,7 @@ func TestNativePageCounterPDFAndStickyCancellation(t *testing.T) {
 		t.Fatalf("native PDF feature defaults: %+v, %v", features, err)
 	}
 	policy, err := converter.DefaultRenderPolicy()
-	if err != nil || policy.WorkerPath == "" {
+	if err != nil || policy.WorkerPath != "" {
 		t.Fatalf("native policy defaults: %+v, %v", policy, err)
 	}
 	styled, err := converter.ConvertWithSettings(

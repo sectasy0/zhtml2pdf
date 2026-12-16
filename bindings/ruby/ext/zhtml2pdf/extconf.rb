@@ -2,12 +2,13 @@ require 'fileutils'
 require 'rbconfig'
 require 'tmpdir'
 
-unless RbConfig::CONFIG['host_os'].include?('linux')
-  abort 'zhtml2pdf requires Linux to build its native renderer'
-end
-
-unless %w[x86_64 aarch64].include?(RbConfig::CONFIG['host_cpu'])
-  abort "Unsupported Linux architecture: #{RbConfig::CONFIG['host_cpu']}"
+host_os = RbConfig::CONFIG['host_os']
+library_name, library_dir = if host_os.include?('darwin')
+  ['libzhtml2pdf.dylib', 'lib']
+elsif host_os =~ /(mswin|mingw|cygwin)/
+  ['zhtml2pdf.dll', 'bin']
+else
+  ['libzhtml2pdf.so', 'lib']
 end
 
 source_dir = File.join(__dir__, 'native-source')
@@ -29,13 +30,15 @@ Dir.mktmpdir('zhtml2pdf-build') do |build_dir|
 
   native_dir = File.join(__dir__, 'native')
   FileUtils.mkdir_p(native_dir)
-  FileUtils.cp(File.join(prefix, 'lib', 'libzhtml2pdf.so'), native_dir)
-  worker = File.join(native_dir, 'zhtml2pdf')
-  FileUtils.cp(File.join(prefix, 'bin', 'zhtml2pdf'), worker)
-  FileUtils.chmod(0o755, worker)
+  FileUtils.cp(File.join(prefix, library_dir, library_name), native_dir)
 end
 
+source_dir_name = __dir__.gsub('\\', '/')
+ruby = RbConfig.ruby.gsub('\\', '/')
 File.write('Makefile', <<~MAKEFILE)
+  RUBY = "#{ruby}"
+  srcdir = "#{source_dir_name}"
+
   all:
   	@true
 
@@ -43,6 +46,5 @@ File.write('Makefile', <<~MAKEFILE)
   	@true
 
   install:
-  	mkdir -p "$(sitearchdir)/zhtml2pdf/native"
-  	cp native/libzhtml2pdf.so native/zhtml2pdf "$(sitearchdir)/zhtml2pdf/native/"
+  \t"$(RUBY)" "$(srcdir)/install.rb" "$(sitearchdir)"
 MAKEFILE

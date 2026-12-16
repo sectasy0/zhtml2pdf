@@ -1,9 +1,89 @@
+const std = @import("std");
 const builtin = @import("builtin");
 const c = @import("c");
 
-fn limitResource(resource: c.__rlimit_resource_t, value: u64) c_int {
-    const limit: c.struct_rlimit = .{ .rlim_cur = value, .rlim_max = value };
-    return c.setrlimit(resource, &limit);
+const Capability = enum(u32) {
+    resource_limits = 1 << 0,
+    inherited_handle_close = 1 << 1,
+    filesystem_confinement = 1 << 2,
+    network_denial = 1 << 3,
+    process_creation_denial = 1 << 4,
+    linux_landlock_seccomp = 1 << 5,
+    macos_seatbelt = 1 << 6,
+    windows_job_object = 1 << 7,
+    windows_appcontainer = 1 << 8,
+};
+
+pub export fn zhtml2pdf_worker_capabilities() u32 {
+    return switch (builtin.os.tag) {
+        .linux => (1 << 0) | (1 << 1) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5),
+        .macos => (1 << 0) | (1 << 1) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 6),
+        .windows => (1 << 0) | (1 << 1) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 7) | (1 << 8),
+        else => 0,
+    };
+}
+
+pub export fn zhtml2pdf_worker_limits(memory: u64, output: u64, cpu_seconds: u64) c_int {
+    if (memory == 0 or output == 0 or cpu_seconds == 0) return 1;
+    return switch (builtin.os.tag) {
+        .linux, .macos => posixLimits(memory, output, cpu_seconds),
+        .windows => windowsLimits(memory, cpu_seconds),
+        else => 1,
+    };
+}
+
+pub export fn zhtml2pdf_worker_close_inherited_fds() c_int {
+    return switch (builtin.os.tag) {
+        .linux => linuxCloseInheritedFds(),
+        .macos => posixCloseInheritedFds(),
+        .windows => windowsCloseInheritedHandles(),
+        else => 1,
+    };
+}
+
+pub export fn zhtml2pdf_worker_isolate(directory: [*:0]const u8) c_int {
+    return switch (builtin.os.tag) {
+        .linux => linuxIsolate(directory),
+        .macos => macosIsolate(directory),
+        .windows => windowsIsolate(directory),
+        else => 1,
+    };
+}
+
+fn posixLimits(memory: u64, output: u64, cpu_seconds: u64) c_int {
+    if (builtin.os.tag == .linux) {
+        const limit: c.struct_rlimit = .{ .rlim_cur = memory, .rlim_max = memory };
+        if (c.setrlimit(c.RLIMIT_AS, &limit) != 0) return 1;
+    }
+    const limits = .{
+        .{ .resource = c.RLIMIT_FSIZE, .value = output },
+        .{ .resource = c.RLIMIT_CPU, .value = cpu_seconds },
+        .{ .resource = c.RLIMIT_CORE, .value = 0 },
+        .{ .resource = c.RLIMIT_NOFILE, .value = 128 },
+    };
+    inline for (limits) |item| {
+        const limit: c.struct_rlimit = .{ .rlim_cur = item.value, .rlim_max = item.value };
+        if (c.setrlimit(item.resource, &limit) != 0) return 1;
+    }
+    return 0;
+}
+
+fn posixCloseInheritedFds() c_int {
+    var limit: c.struct_rlimit = undefined;
+    if (c.getrlimit(c.RLIMIT_NOFILE, &limit) != 0) return 1;
+    const maximum: usize = @intCast(@min(limit.rlim_cur, @as(@TypeOf(limit.rlim_cur), 65_536)));
+    var fd: c_int = 3;
+    while (@as(usize, @intCast(fd)) < maximum) : (fd += 1) _ = c.close(fd);
+    return 0;
+}
+
+fn linuxCloseInheritedFds() c_int {
+    return if (c.syscall(
+        c.SYS_close_range,
+        @as(c_uint, 3),
+        @as(c_uint, 0xffffffff),
+        @as(c_uint, 0),
+    ) == 0) 0 else posixCloseInheritedFds();
 }
 
 fn allowPath(ruleset: c_int, path: [*:0]const u8, requested_rights: u64) c_int {
@@ -38,24 +118,7 @@ fn deny(number: u32) [2]c.struct_sock_filter {
     };
 }
 
-pub export fn zhtml2pdf_worker_limits(memory: u64, output: u64, cpu_seconds: u64) c_int {
-    return @intFromBool(limitResource(c.RLIMIT_AS, memory) != 0 or
-        limitResource(c.RLIMIT_FSIZE, output) != 0 or
-        limitResource(c.RLIMIT_CPU, cpu_seconds) != 0 or
-        limitResource(c.RLIMIT_CORE, 0) != 0 or
-        limitResource(c.RLIMIT_NOFILE, 128) != 0);
-}
-
-pub export fn zhtml2pdf_worker_close_inherited_fds() c_int {
-    return @intCast(c.syscall(
-        c.SYS_close_range,
-        @as(c_uint, 3),
-        @as(c_uint, 0xffffffff),
-        @as(c_uint, 0),
-    ));
-}
-
-pub export fn zhtml2pdf_worker_isolate(directory: [*:0]const u8) c_int {
+fn linuxIsolate(directory: [*:0]const u8) c_int {
     if (c.syscall(c.SYS_landlock_create_ruleset, @as(?*anyopaque, null), @as(usize, 0), c.LANDLOCK_CREATE_RULESET_VERSION) < 3) return -1;
     const read: u64 = c.LANDLOCK_ACCESS_FS_READ_FILE | c.LANDLOCK_ACCESS_FS_READ_DIR;
     const all: u64 = read | c.LANDLOCK_ACCESS_FS_EXECUTE | c.LANDLOCK_ACCESS_FS_WRITE_FILE |
@@ -111,4 +174,183 @@ pub export fn zhtml2pdf_worker_isolate(directory: [*:0]const u8) c_int {
 
     var program: c.struct_sock_fprog = .{ .len = filter.len, .filter = &filter };
     return c.prctl(c.PR_SET_SECCOMP, @as(c_ulong, c.SECCOMP_MODE_FILTER), &program);
+}
+
+fn macosIsolate(directory: [*:0]const u8) c_int {
+    var resolved_storage: [4096:0]u8 = undefined;
+    const resolved = c.realpath(directory, &resolved_storage) orelse return 1;
+    if (c.chdir(resolved) != 0) return 1;
+    var profile: [16384]u8 = undefined;
+    var stream = std.Io.Writer.fixed(&profile);
+    const dir = std.mem.span(resolved);
+    stream.writeAll("(version 1)\n(deny default)\n") catch return 1;
+    stream.writeAll("(allow file-read* (subpath \"/System/Library\") (subpath \"/Library/Fonts\") (subpath \"/usr/lib\") (subpath \"/usr/share\") (subpath \"/usr/local\") (subpath \"/opt/homebrew\") (literal \"/dev/null\") (literal \"/dev/random\") (literal \"/dev/urandom\")") catch return 1;
+    stream.writeAll(" (subpath \"") catch return 1;
+    appendSeatbeltString(&stream, dir) catch return 1;
+    stream.writeAll("\"))\n") catch return 1;
+    stream.writeAll("(allow file-read-metadata)\n") catch return 1;
+    stream.writeAll("(allow file-write* file-write-create file-write-unlink (subpath \"") catch return 1;
+    appendSeatbeltString(&stream, dir) catch return 1;
+    stream.writeAll("\"))\n(allow sysctl-read mach-lookup process-info*)\n(deny network*)\n(deny process-exec process-fork)\n\x00") catch return 1;
+    var error_message: ?[*]u8 = null;
+    if (c.sandbox_init(@ptrCast(profile[0..stream.end].ptr), @as(u64, 0), &error_message) != 0) {
+        if (error_message) |message| c.sandbox_free_error(message);
+        return 1;
+    }
+
+    // A successful policy installation is only accepted after a denied
+    // operation proves that this process, rather than a launcher, is confined.
+    const outside = c.open("/etc/passwd", c.O_RDONLY);
+    if (outside >= 0) {
+        _ = c.close(outside);
+        return 1;
+    }
+    return 0;
+}
+
+fn appendSeatbeltString(stream: *std.Io.Writer, value: []const u8) !void {
+    for (value) |byte| {
+        switch (byte) {
+            '\\', '"' => try stream.writeByte('\\'),
+            else => {},
+        }
+        if (byte == 0) return error.InvalidPath;
+        try stream.writeByte(byte);
+    }
+}
+
+const windows = std.os.windows;
+const HANDLE = if (builtin.os.tag == .windows) windows.HANDLE else ?*anyopaque;
+const BOOL = i32;
+const DWORD = u32;
+
+const JobBasicLimitInformation = extern struct {
+    per_process_user_time_limit: i64 = 0,
+    per_job_user_time_limit: i64 = 0,
+    limit_flags: DWORD = 0,
+    minimum_working_set_size: usize = 0,
+    maximum_working_set_size: usize = 0,
+    active_process_limit: DWORD = 0,
+    affinity: usize = 0,
+    priority_class: DWORD = 0,
+    scheduling_class: DWORD = 0,
+};
+
+const IoCounters = extern struct {
+    read_operation_count: u64 = 0,
+    write_operation_count: u64 = 0,
+    other_operation_count: u64 = 0,
+    read_transfer_count: u64 = 0,
+    write_transfer_count: u64 = 0,
+    other_transfer_count: u64 = 0,
+};
+
+const JobExtendedLimitInformation = extern struct {
+    basic_limit_information: JobBasicLimitInformation = .{},
+    io_info: IoCounters = .{},
+    process_memory_limit: usize = 0,
+    job_memory_limit: usize = 0,
+    peak_process_memory_used: usize = 0,
+    peak_job_memory_used: usize = 0,
+};
+
+const JobObjectExtendedLimitInformation: i32 = 9;
+const JobObjectLimitKillOnJobClose: DWORD = 0x00002000;
+const JobObjectLimitProcessMemory: DWORD = 0x00000100;
+const JobObjectLimitActiveProcess: DWORD = 0x00000008;
+const JobObjectLimitProcessTime: DWORD = 0x00000004;
+const HandleFlagInherit: DWORD = 0x00000001;
+
+var windows_job: if (builtin.os.tag == .windows) ?HANDLE else void = if (builtin.os.tag == .windows) null else {};
+var windows_limits: JobExtendedLimitInformation = .{};
+
+fn windowsLimits(memory: u64, cpu_seconds: u64) c_int {
+    if (builtin.os.tag != .windows) return 1;
+    const kernel32 = struct {
+        extern "kernel32" fn CreateJobObjectW(?*anyopaque, ?[*:0]const u16) callconv(.winapi) ?HANDLE;
+        extern "kernel32" fn SetInformationJobObject(HANDLE, i32, *const anyopaque, DWORD) callconv(.winapi) BOOL;
+        extern "kernel32" fn CloseHandle(HANDLE) callconv(.winapi) BOOL;
+    };
+    if (windows_job == null) windows_job = kernel32.CreateJobObjectW(null, null);
+    const job = windows_job orelse return 1;
+    windows_limits.basic_limit_information.limit_flags |=
+        JobObjectLimitKillOnJobClose | JobObjectLimitProcessMemory |
+        JobObjectLimitActiveProcess | JobObjectLimitProcessTime;
+    windows_limits.basic_limit_information.active_process_limit = 1;
+    const cpu_intervals = std.math.mul(u64, cpu_seconds, 10_000_000) catch return 1;
+    windows_limits.basic_limit_information.per_process_user_time_limit = std.math.cast(i64, cpu_intervals) orelse {
+        _ = kernel32.CloseHandle(job);
+        windows_job = null;
+        return 1;
+    };
+    windows_limits.process_memory_limit = std.math.cast(usize, memory) orelse return 1;
+    return if (kernel32.SetInformationJobObject(
+        job,
+        JobObjectExtendedLimitInformation,
+        &windows_limits,
+        @sizeOf(JobExtendedLimitInformation),
+    ) != 0) 0 else 1;
+}
+
+fn windowsCloseInheritedHandles() c_int {
+    if (builtin.os.tag != .windows) return 1;
+    const kernel32 = struct {
+        extern "kernel32" fn GetHandleInformation(HANDLE, *DWORD) callconv(.winapi) BOOL;
+        extern "kernel32" fn CloseHandle(HANDLE) callconv(.winapi) BOOL;
+    };
+    // Windows handles are process-local numeric values in increments of four.
+    // Closing only HANDLE_FLAG_INHERIT entries preserves the worker's own
+    // lazily-created handles while eliminating descriptors received at spawn.
+    var raw: usize = 4;
+    while (raw <= 0x10000) : (raw += 4) {
+        const handle: HANDLE = @ptrFromInt(raw);
+        var flags: DWORD = 0;
+        if (kernel32.GetHandleInformation(handle, &flags) != 0 and (flags & HandleFlagInherit) != 0)
+            _ = kernel32.CloseHandle(handle);
+    }
+    return 0;
+}
+
+fn windowsIsolate(directory: [*:0]const u8) c_int {
+    if (builtin.os.tag != .windows) return 1;
+    const kernel32 = struct {
+        extern "kernel32" fn GetCurrentProcess() callconv(.winapi) HANDLE;
+        extern "kernel32" fn AssignProcessToJobObject(HANDLE, HANDLE) callconv(.winapi) BOOL;
+        extern "kernel32" fn IsProcessInJob(HANDLE, ?HANDLE, *BOOL) callconv(.winapi) BOOL;
+        extern "kernel32" fn SetCurrentDirectoryA([*:0]const u8) callconv(.winapi) BOOL;
+        extern "kernel32" fn GetCurrentDirectoryA(DWORD, ?[*]u8) callconv(.winapi) DWORD;
+        extern "kernel32" fn CloseHandle(HANDLE) callconv(.winapi) BOOL;
+    };
+    const advapi32 = struct {
+        extern "advapi32" fn OpenProcessToken(HANDLE, DWORD, *HANDLE) callconv(.winapi) BOOL;
+        extern "advapi32" fn GetTokenInformation(HANDLE, i32, ?*anyopaque, DWORD, *DWORD) callconv(.winapi) BOOL;
+    };
+    const process = kernel32.GetCurrentProcess();
+    var token: HANDLE = undefined;
+    if (advapi32.OpenProcessToken(process, 0x0008, &token) == 0) return 1;
+    defer _ = kernel32.CloseHandle(token);
+    var elevation: DWORD = 0;
+    var token_length: DWORD = 0;
+    if (advapi32.GetTokenInformation(token, 20, &elevation, @sizeOf(DWORD), &token_length) == 0 or elevation != 0)
+        return 1;
+    var app_container: DWORD = 0;
+    if (advapi32.GetTokenInformation(token, 29, &app_container, @sizeOf(DWORD), &token_length) == 0 or app_container == 0)
+        return 1;
+
+    if (kernel32.SetCurrentDirectoryA(directory) == 0) return 1;
+    var current: [32768]u8 = undefined;
+    const len = kernel32.GetCurrentDirectoryA(current.len, &current);
+    if (len == 0 or len >= current.len) return 1;
+    const expected = std.mem.span(directory);
+    const actual = current[0..len];
+    if (!std.mem.eql(u8, std.mem.trimEnd(u8, expected, "\\/"), std.mem.trimEnd(u8, actual, "\\/"))) return 1;
+
+    // The supervisor launches this process in an AppContainer with no
+    // capabilities. Job assignment complements that filesystem/network
+    // boundary with a one-process, memory and CPU ceiling.
+    const job = windows_job orelse return 1;
+    if (kernel32.AssignProcessToJobObject(job, process) == 0) return 1;
+    var in_job: BOOL = 0;
+    if (kernel32.IsProcessInJob(process, job, &in_job) == 0 or in_job == 0) return 1;
+    return 0;
 }

@@ -283,7 +283,8 @@ if (class_exists('Resource')) {
 }
 
 if (getenv('ZHTML2PDF_LIBRARY')) {
-  $converter = new Converter(default_zhtml2pdf_library(getenv('ZHTML2PDF_LIBRARY')), getenv('ZHTML2PDF_WORKER'));
+  $worker = getenv('ZHTML2PDF_WORKER');
+  $converter = new Converter(default_zhtml2pdf_library(getenv('ZHTML2PDF_LIBRARY')), $worker === false ? null : $worker);
   try {
     $html = file_get_contents(getenv('ZHTML2PDF_FIXTURE'));
     check($html !== false, 'could not read native fixture');

@@ -80,6 +80,144 @@ jobs:
       - name: Run Zig unit tests
         run: zig build test
 
+  portable-native:
+    name: Portable native and binding tests (${{ matrix.os }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macOS
+            runner: macos-latest
+          - os: Windows
+            runner: windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install Zig
+        uses: mlugg/setup-zig@v2
+        with:
+          version: ${{ env.ZIG_VERSION }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: bindings/nodejs/package-lock.json
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          extensions: ffi
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3"
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+          cache-dependency-path: bindings/java/pom.xml
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install binding dependencies
+        run: |
+          npm ci --prefix bindings/nodejs
+          gem install ffi
+
+      - name: Install macOS native dependencies
+        if: runner.os == 'macOS'
+        run: brew install pkgconf gtk+3 libxml2 librsvg qpdf pango cairo fontconfig
+
+      - name: Install Windows native dependencies
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          path-type: inherit
+          install: >-
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-gtk3
+            mingw-w64-ucrt-x86_64-libxml2
+            mingw-w64-ucrt-x86_64-librsvg
+            mingw-w64-ucrt-x86_64-qpdf
+            mingw-w64-ucrt-x86_64-pango
+            mingw-w64-ucrt-x86_64-cairo
+            mingw-w64-ucrt-x86_64-fontconfig
+
+      - name: Build and run portable Zig unit tests
+        run: zig build test
+
+      - name: Run portable binding fake tests
+        run: python bindings/tests/test_native.py --fake
+
+      - name: Build native macOS library and worker
+        if: runner.os == 'macOS'
+        run: zig build install -Doptimize=ReleaseSafe -Dcpu=baseline
+
+      - name: Smoke test native macOS Python binding
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p .zig-cache/native-smoke
+          ZHTML2PDF_LIBRARY="$PWD/zig-out/lib/libzhtml2pdf.dylib" \
+          ZHTML2PDF_FIXTURE="$PWD/bindings/tests/page-counters.html" \
+          ZHTML2PDF_OUTPUT="$PWD/.zig-cache/native-smoke" \
+            python3 -m unittest discover -s bindings/python/tests -v
+
+      - name: Verify macOS Seatbelt confinement
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p .zig-cache/security-probe/job
+          echo confidential >.zig-cache/security-probe/outside.txt
+          zig-out/bin/zhtml2pdf-security-probe \
+            "$PWD/.zig-cache/security-probe/job" \
+            "$PWD/.zig-cache/security-probe/outside.txt"
+
+      - name: Build native Windows library and worker
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:PATH = "C:\msys64\ucrt64\bin;$env:PATH"
+          $env:PKG_CONFIG_PATH = "C:\msys64\ucrt64\lib\pkgconfig"
+          zig build install -Dtarget=x86_64-windows-gnu -Doptimize=ReleaseSafe -Dcpu=baseline
+
+      - name: Smoke test native Windows Python binding
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force .zig-cache/native-smoke | Out-Null
+          Remove-Item -Force .\zig-out\bin\zhtml2pdf.exe
+          $env:PATH = "C:\msys64\ucrt64\bin;$env:PATH"
+          $env:ZHTML2PDF_LIBRARY = "$PWD\zig-out\bin\zhtml2pdf.dll"
+          $env:ZHTML2PDF_FIXTURE = "$PWD\bindings\tests\page-counters.html"
+          $env:ZHTML2PDF_OUTPUT = "$PWD\.zig-cache\native-smoke"
+          python -m unittest discover -s bindings/python/tests -v
+
   native:
     name: Native library and worker without WebKit
     runs-on: ubuntu-latest
@@ -112,7 +250,6 @@ jobs:
         run: |
           mkdir -p .zig-cache/native-smoke
           ZHTML2PDF_LIBRARY="$PWD/zig-out/lib/libzhtml2pdf.so" \
-          ZHTML2PDF_WORKER="$PWD/zig-out/bin/zhtml2pdf" \
           ZHTML2PDF_FIXTURE="$PWD/bindings/tests/page-counters.html" \
           ZHTML2PDF_OUTPUT="$PWD/.zig-cache/native-smoke" \
             python3 -m unittest discover -s bindings/python/tests -v

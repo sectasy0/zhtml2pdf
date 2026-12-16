@@ -2,15 +2,16 @@
 
 Requires Ruby 2.6+, Zig 0.17.1, the `ffi` gem, and the Linux development
 dependencies listed in the [build requirements](../../README.md#requirements).
-The gem compiles its native library and worker when installed.
+The gem compiles and installs the host-specific library with worker code for
+library-originated child processes.
+macOS and Windows use the platform default library name. macOS uses
+Seatbelt confinement; Windows combines AppContainer isolation with no
+capabilities and mandatory Job Object supervision.
 
 ```ruby
 require 'zhtml2pdf'
 
-converter = ZHtml2Pdf::Converter.new(
-  ZHtml2Pdf.native,
-  worker_path: ZHtml2Pdf.native_worker_path
-)
+converter = ZHtml2Pdf::Converter.new(ZHtml2Pdf.native)
 begin
   converter.timeout_ms = 5000
   html = File.read('report.html', encoding: 'UTF-8')
@@ -110,13 +111,14 @@ rake package
 gem install zhtml2pdf-0.0.1.gem
 ```
 
-Gem installation compiles the library and worker for the current Linux
+Gem installation compiles the library and its worker support for the current
 architecture. It requires Zig 0.17.1, a C toolchain, `pkg-config`, and the
 native development packages used by the project build. `ZIG` selects a
 non-default Zig executable. WebKitGTK is not required: gem installation explicitly
-builds the native-only library and worker. The compiled files are installed in the
-gem's native extension directory; `ZHtml2Pdf.native` and
-`ZHtml2Pdf.native_worker_path` locate them automatically. The host still needs
+builds the native-only library. The compiled files are installed in the gem's
+native extension directory; `ZHtml2Pdf.native` locates the library. The optional
+`ZHtml2Pdf.native_worker_path` remains for explicit standalone-worker overrides.
+The host still needs
 the renderer's runtime libraries, fonts, and Linux isolation features described
 in the [runtime requirements](../README.md#runtime-requirements).
 

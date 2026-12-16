@@ -1,7 +1,10 @@
 # PHP binding
 
 Requires PHP 8.1+ with the FFI extension enabled and the native
-[Linux library/worker](../README.md#runtime-requirements).
+[native library](../README.md#runtime-requirements).
+`default_zhtml2pdf_library_path()` selects the host-specific
+`.so`/`.dylib`/`.dll`. Worker code is started from the library and no executable
+path is needed unless an explicit override is desired.
 
 ```php
 <?php

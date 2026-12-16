@@ -1,7 +1,10 @@
 # Rust binding
 
-Requires Cargo and the native [Linux library/worker](../README.md#runtime-requirements).
+Requires Cargo and the native [library](../README.md#runtime-requirements).
+The library starts its worker code without requiring an external executable.
 The binding dynamically loads the library with `libloading`.
+`Converter::new()` and `Converter::open()` use host-specific defaults;
+`open_with_worker` preserves an explicitly supplied custom path.
 
 ```rust
 let converter = zhtml2pdf::Converter::open_with_worker(
