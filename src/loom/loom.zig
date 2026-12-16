@@ -5024,6 +5024,7 @@ pub fn renderFileToPdfWithPolicy(input_uri: [*:0]const u8, options: stencil.Opti
     const doc = c.htmlReadMemory(source.ptr, @intCast(source.len), input_uri, if (policy != null) "UTF-8" else null, c.HTML_PARSE_NONET | c.HTML_PARSE_NOERROR | c.HTML_PARSE_NOWARNING | c.HTML_PARSE_RECOVER) orelse return error.HtmlParseFailed;
     defer c.xmlFreeDoc(doc);
     const typed_doc: *c.xmlDoc = @ptrCast(doc);
+    if (policy) |limits| try checkDocument(typed_doc.children, limits);
     var renderer = try Renderer.init(output_path, options);
     defer renderer.deinit();
     errdefer if (renderer.diagnostics.details_len != 0) {
@@ -5033,7 +5034,6 @@ pub fn renderFileToPdfWithPolicy(input_uri: [*:0]const u8, options: stencil.Opti
     renderer.stylesheets = stylesheets;
     renderer.resources = resources;
     _ = try renderer.expandTableOfContents(typed_doc);
-    if (policy) |limits| try checkDocument(typed_doc.children, limits);
     renderer.images = try image_io.Images.init(renderer.arena.allocator(), input_uri, cString(path), options.imageLimits(), resources);
     try renderer.setMetadata(typed_doc);
     renderer.preparing_media = true;
@@ -5055,6 +5055,7 @@ pub fn renderFileToPdfWithPolicy(input_uri: [*:0]const u8, options: stencil.Opti
 }
 
 fn checkDocument(nodes: ?*c.xmlNode, policy: maestro.Policy) !void {
+    const max_layout_depth = @min(policy.max_depth, @as(usize, 64));
     var stack: [257]?*c.xmlNode = @splat(null);
     stack[0] = nodes;
     var depth: usize = 0;
@@ -5062,10 +5063,10 @@ fn checkDocument(nodes: ?*c.xmlNode, policy: maestro.Policy) !void {
     while (true) {
         if (stack[depth]) |node| {
             count += 1;
-            if (count > policy.max_nodes or depth > policy.max_depth) return error.ResourceLimit;
+            if (count > policy.max_nodes or depth > max_layout_depth) return error.ResourceLimit;
             stack[depth] = node.next;
             if (node.children != null) {
-                if (depth >= policy.max_depth) return error.ResourceLimit;
+                if (depth >= max_layout_depth) return error.ResourceLimit;
                 depth += 1;
                 stack[depth] = node.children;
             }

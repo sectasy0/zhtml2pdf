@@ -10,6 +10,7 @@ pub const Fit = enum { fill, contain, cover, none, scale_down };
 pub const Image = struct {
     raster: ?*c.GdkPixbuf = null,
     svg: ?*c.RsvgHandle = null,
+    surface: ?*c.cairo_surface_t = null,
     width: f64,
     height: f64,
 
@@ -38,6 +39,15 @@ pub const Image = struct {
             c.cairo_translate(cr, dx, dy);
             c.cairo_scale(cr, draw_width / @as(f64, @floatFromInt(c.gdk_pixbuf_get_width(raster))), draw_height / @as(f64, @floatFromInt(c.gdk_pixbuf_get_height(raster))));
             c.gdk_cairo_set_source_pixbuf(cr, raster, 0, 0);
+            c.cairo_paint(cr);
+        } else if (self.surface) |surface| {
+            c.cairo_translate(cr, dx, dy);
+            c.cairo_scale(
+                cr,
+                draw_width / @as(f64, @floatFromInt(c.cairo_image_surface_get_width(surface))),
+                draw_height / @as(f64, @floatFromInt(c.cairo_image_surface_get_height(surface))),
+            );
+            c.cairo_set_source_surface(cr, surface, 0, 0);
             c.cairo_paint(cr);
         } else if (self.svg) |svg| {
             const viewport: c.RsvgRectangle = .{ .x = dx, .y = dy, .width = draw_width, .height = draw_height };
@@ -77,6 +87,7 @@ pub const Images = struct {
         while (values.next()) |image| {
             if (image.*.raster) |raster| c.g_object_unref(raster);
             if (image.*.svg) |svg| c.g_object_unref(svg);
+            if (image.*.surface) |surface| c.cairo_surface_destroy(surface);
         }
     }
 
@@ -164,7 +175,29 @@ pub const Images = struct {
             return error.ImageTooLarge;
         const image = try self.allocator.create(Image);
         const start = std.mem.trimStart(u8, data, " \t\r\n");
-        if (std.mem.startsWith(u8, start, "<svg") or std.mem.startsWith(u8, start, "<?xml")) {
+        if (isPNG(data)) {
+            var reader = PNGReader{ .data = data };
+            const surface = c.cairo_image_surface_create_from_png_stream(readPng, &reader) orelse
+                return error.ImageDecodeFailed;
+            errdefer c.cairo_surface_destroy(surface);
+            if (c.cairo_surface_status(surface) != c.CAIRO_STATUS_SUCCESS)
+                return error.ImageDecodeFailed;
+            const pixel_width = c.cairo_image_surface_get_width(surface);
+            const pixel_height = c.cairo_image_surface_get_height(surface);
+            if (pixel_width <= 0 or pixel_height <= 0 or
+                @as(usize, @intCast(pixel_width)) * @as(usize, @intCast(pixel_height)) >
+                    @min(self.limits.pixels, self.limits.total_pixels - self.pixels) or
+                pixel_width > @as(c_int, @intCast(self.limits.dimension)) or
+                pixel_height > @as(c_int, @intCast(self.limits.dimension)))
+                return error.ImageTooLarge;
+            image.* = .{
+                .surface = surface,
+                .width = @as(f64, @floatFromInt(pixel_width)) * 0.75,
+                .height = @as(f64, @floatFromInt(pixel_height)) * 0.75,
+            };
+            try self.cache.put(self.allocator, try self.allocator.dupe(u8, key), image);
+            self.pixels += @as(usize, @intCast(pixel_width)) * @as(usize, @intCast(pixel_height));
+        } else if (std.mem.startsWith(u8, start, "<svg") or std.mem.startsWith(u8, start, "<?xml")) {
             var err: ?*c.GError = null;
             defer reportError(err);
             const svg = c.rsvg_handle_new_from_data(data.ptr, data.len, &err) orelse return error.InvalidImageSource;
@@ -209,6 +242,22 @@ pub const Images = struct {
         return image;
     }
 };
+
+const PNGReader = struct { data: []const u8, offset: usize = 0 };
+
+fn isPNG(data: []const u8) bool {
+    return data.len >= 8 and std.mem.eql(u8, data[0..8], "\x89PNG\r\n\x1a\n");
+}
+
+fn readPng(closure: ?*anyopaque, destination: ?[*]u8, length: c_uint) callconv(.c) c.cairo_status_t {
+    const reader: *PNGReader = @ptrCast(@alignCast(closure orelse return c.CAIRO_STATUS_READ_ERROR));
+    const size: usize = length;
+    if (reader.offset + size > reader.data.len) return c.CAIRO_STATUS_READ_ERROR;
+    const output = destination orelse return c.CAIRO_STATUS_READ_ERROR;
+    @memcpy(output[0..size], reader.data[reader.offset..][0..size]);
+    reader.offset += size;
+    return c.CAIRO_STATUS_SUCCESS;
+}
 
 const SizeGuard = struct { valid: bool = false, pixels: usize = 0, max_pixels: usize, max_dimension: c_uint };
 

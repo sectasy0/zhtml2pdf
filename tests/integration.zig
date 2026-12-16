@@ -204,6 +204,17 @@ test "production resource snapshots report missing image resources" {
     try std.testing.expect(std.mem.indexOf(u8, rendered.message, "FileNotFound") != null);
 }
 
+test "production worker rejects deeply nested layout without crashing" {
+    var html: std.ArrayList(u8) = .empty;
+    defer html.deinit(std.testing.allocator);
+    for (0..80) |_| try html.appendSlice(std.testing.allocator, "<div>");
+    try html.appendSlice(std.testing.allocator, "<p>DeepLayout</p>");
+    for (0..80) |_| try html.appendSlice(std.testing.allocator, "</div>");
+    const result = try supervised(html.items, worker_policy);
+    defer api.zhtml2pdf_result_free(result);
+    try std.testing.expectEqual(api.RenderStatus.resource_limit, result.status);
+}
+
 test "production worker renders percent-encoded base64 images" {
     const image = try dataImage("image/png", @embedFile("fixtures/document-logo.png"));
     defer std.testing.allocator.free(image);
