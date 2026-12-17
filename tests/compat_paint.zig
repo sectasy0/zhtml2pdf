@@ -510,9 +510,11 @@ test "compatibility ignores hidden fixed stacking descendants" {
 }
 
 test "compatibility substitutes counters in single-page fixed stacking" {
-    const text = try inspect("<html><head><style>@page{size:120pt 120pt;margin:0}body{margin:0}header{position:fixed;top:0;z-index:1}</style></head><body><header>Page <span class='page-number'>8</span> of <span class='page-count'>9</span></header><div>Body</div></body></html>", false);
+    const text = try inspect("<html><head><style>@page{size:120pt 120pt;margin:0}body{margin:0}header{position:fixed;top:25pt;z-index:1}</style></head><body><header>Page <span class='page-number'>8</span> of <span class='page-count'>9</span></header><div>Body</div></body></html>", false);
     defer std.testing.allocator.free(text);
+    if (std.mem.indexOf(u8, text, "Page 1 of 1") == null) std.log.warn("extracted single-page counter text: {s}", .{text});
     try std.testing.expect(std.mem.indexOf(u8, text, "Page 1 of 1") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "Body") != null);
 }
 
 test "compatibility preserves fixed page counters with buffered stacking" {

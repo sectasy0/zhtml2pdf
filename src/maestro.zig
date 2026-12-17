@@ -556,7 +556,7 @@ pub fn render(
     const report_path = try job.path("report.json");
     defer allocator.free(report_path);
     const raw_report = file_io.readFileAlloc(allocator, report_path, 64 * 1024) catch |err| {
-        result.status = switch (term.?) {
+        result.status = if (builtin.os.tag == .windows) .worker_failed else switch (term.?) {
             .signal => |signal| switch (signal) {
                 .KILL, .XCPU, .XFSZ => .resource_limit,
                 else => .worker_failed,

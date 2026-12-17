@@ -49,7 +49,7 @@ pub fn report(allocator: std.mem.Allocator, directory: [:0]const u8) !void {
     const json = try std.json.Stringify.valueAlloc(allocator, outcome, .{});
     file_io.writeFileAbsolute(report_path, json) catch |err| {
         const name = @errorName(err);
-        _ = c.write(2, name.ptr, name.len);
+        _ = c.write(2, name.ptr, @intCast(name.len));
         _ = c.write(2, "\n", 1);
         return err;
     };

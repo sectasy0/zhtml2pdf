@@ -5203,7 +5203,8 @@ fn createMemoryFont(bytes: []const u8) !c_int {
     errdefer _ = c.close(descriptor);
     var offset: usize = 0;
     while (offset < bytes.len) {
-        const written = c.write(descriptor, bytes.ptr + offset, bytes.len - offset);
+        const chunk: c_uint = @intCast(@min(bytes.len - offset, std.math.maxInt(c_int)));
+        const written = c.write(descriptor, bytes.ptr + offset, chunk);
         if (written <= 0) return error.EmbeddedFontStorageFailed;
         offset += @intCast(written);
     }
