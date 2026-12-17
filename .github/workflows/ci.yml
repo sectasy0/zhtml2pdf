@@ -48,6 +48,9 @@ jobs:
       - name: Check quality and test reporting
         run: python3 tests/test_production_quality.py
 
+      - name: Test Windows DLL import diagnostics
+        run: python3 -m unittest discover -s tests -p test_windows_dll_probe.py -v
+
   unit-debian:
     name: Unit tests (Debian Bookworm)
     runs-on: ubuntu-latest
@@ -227,10 +230,12 @@ jobs:
           zig build install -Dtarget=x86_64-windows-gnu -Doptimize=ReleaseSafe -Dcpu=baseline
 
       - name: Smoke test native Windows Python binding
+        id: windows_smoke
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force .zig-cache/native-smoke | Out-Null
+          Copy-Item .\zig-out\bin\zhtml2pdf.exe .\.zig-cache\native-smoke\render-worker.exe
           Remove-Item -Force .\zig-out\bin\zhtml2pdf.exe
           zig cc -target x86_64-windows-gnu tests/windows_worker_exit.c -o .zig-cache/native-smoke/worker-exit.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -240,6 +245,32 @@ jobs:
           $env:ZHTML2PDF_OUTPUT = "$PWD\.zig-cache\native-smoke"
           $env:ZHTML2PDF_EXIT_WORKER = "$PWD\.zig-cache\native-smoke\worker-exit.exe"
           python -m unittest discover -s bindings/python/tests -v
+
+      - name: Diagnose Windows worker DLL loading
+        if: ${{ failure() && runner.os == 'Windows' && steps.windows_smoke.outcome == 'failure' }}
+        shell: pwsh
+        run: |
+          $worker = "$PWD\.zig-cache\native-smoke\render-worker.exe"
+          if (-not (Test-Path $worker)) { throw "Renderer worker was not saved before the smoke test" }
+          zig cc -target x86_64-windows-gnu tests/windows_dll_probe.c -o .zig-cache/native-smoke/dll-probe.exe -luserenv -ladvapi32 -lpsapi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tests/windows_dll_probe.py $worker "$env:MSYS2_ROOT\ucrt64\bin" "$PWD\.zig-cache\native-smoke"
+          if ($LASTEXITCODE -ne 0) { Write-Host "DLL probe failed; continuing with the ACL experiment." }
+          # This runs only on the disposable CI runner, after the original failure.
+          & .\.zig-cache\native-smoke\dll-probe.exe --grant-runtime "$env:MSYS2_ROOT\ucrt64"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:ZHTML2PDF_LIBRARY = "$PWD\zig-out\bin\zhtml2pdf.dll"
+          $env:ZHTML2PDF_FIXTURE = "$PWD\bindings\tests\page-counters.html"
+          $env:ZHTML2PDF_OUTPUT = "$PWD\.zig-cache\native-smoke"
+          $env:ZHTML2PDF_EXIT_WORKER = "$PWD\.zig-cache\native-smoke\worker-exit.exe"
+          Write-Host "Retrying the original Python smoke tests after the runtime ACL change."
+          python -m unittest discover -s bindings/python/tests -v
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "The smoke tests passed after the runtime ACL change."
+          } else {
+            Write-Host "The runtime ACL change did not fix the smoke tests."
+            exit $LASTEXITCODE
+          }
 
   native:
     name: Native library and worker without WebKit

@@ -73,6 +73,14 @@ the mandatory Job Object.
 AppContainer launch failures include the failed setup stage and its Windows
 error code in the render diagnostic. If a Windows worker exits before reporting,
 the diagnostic includes its full 32-bit process exit code.
+If the Windows CI Python smoke test fails, the subsequent DLL diagnostic inspects
+the worker's static imports and probes their runtime DLLs in an AppContainer.
+It logs file-access and `LoadLibrary` error codes; error 126 may refer to a
+transitive dependency, and dynamic loads are not covered. The probe launches a
+separate process and may not reproduce every detail of the original failure.
+On the disposable CI runner only, it then grants the worker SID access to the
+MSYS2 runtime root and repeats the smoke test to check the ACL hypothesis. The
+original smoke-test failure remains a CI failure.
 
 The worker receives a minimal environment. On Windows, the parent must provide
 `SystemRoot` and `LOCALAPPDATA`; Windows redirects the latter to the AppContainer
