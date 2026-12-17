@@ -68,8 +68,12 @@ therefore also contribute to application memory consumption.
 
 ## Containment
 
-Sentinel closes inherited non-stdio descriptors and installs restrictions before
-document rendering. Landlock permits private-job writes and approved font,
+On Linux and macOS, Sentinel closes inherited non-stdio descriptors before
+document rendering. The Windows supervisor instead starts the worker with
+handle inheritance disabled, so the worker must not close handles created by
+its own runtime. The internal `ZHTML2PDF_INTERNAL_NO_INHERITED_HANDLES` marker
+is valid only for a trusted launcher that has disabled handle inheritance;
+custom launchers must not set it otherwise. Landlock permits private-job writes and approved font,
 font-configuration, shared MIME database and native-library reads; unrelated paths and other jobs are
 denied. Seccomp blocks networking, new executable launches, non-thread process
 creation and selected cross-process/bypass operations. Native threads remain

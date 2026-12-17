@@ -83,6 +83,18 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&run_css_syntax_tests.step);
     test_step.dependOn(&run_media_tests.step);
     if (target.result.os.tag == .windows) {
+        const empty_c = b.addWriteFiles().add("empty_c.zig", "");
+        const sentinel_test_module = b.createModule(.{
+            .root_source_file = b.path("src/sentinel.zig"),
+            .target = target,
+            .optimize = optimize,
+        });
+        sentinel_test_module.addImport("c", b.createModule(.{ .root_source_file = empty_c }));
+        const sentinel_test = b.addTest(.{ .root_module = sentinel_test_module });
+        const run_sentinel_test = b.addRunArtifact(sentinel_test);
+        run_sentinel_test.stdio = .inherit;
+        test_step.dependOn(&run_sentinel_test.step);
+
         const environment_module = b.createModule(.{
             .target = target,
             .optimize = optimize,

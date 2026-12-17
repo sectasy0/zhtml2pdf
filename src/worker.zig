@@ -57,7 +57,7 @@ pub fn report(allocator: std.mem.Allocator, directory: [:0]const u8) !void {
 
 pub fn run(allocator: std.mem.Allocator, directory: [:0]const u8, enforce_isolation: bool) !maestro.Report {
     if (enforce_isolation) {
-        if (sentinel.zhtml2pdf_worker_close_inherited_fds() != 0) return error.SandboxUnavailable;
+        if (sentinel.prepareWorkerHandles() != 0) return error.SandboxUnavailable;
         if (sentinel.zhtml2pdf_worker_limits(8 * 1024 * 1024 * 1024, 256 * 1024 * 1024, 3600) != 0) return error.ResourceLimit;
     }
     const request_path = try std.fs.path.joinZ(allocator, &.{ directory, "request.json" });

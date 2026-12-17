@@ -41,6 +41,12 @@ pub export fn zhtml2pdf_worker_close_inherited_fds() c_int {
     };
 }
 
+pub fn prepareWorkerHandles() c_int {
+    // The supervisor supplies this marker only with CreateProcess handle inheritance disabled.
+    if (windowsLauncherExcludedHandles()) return 0;
+    return zhtml2pdf_worker_close_inherited_fds();
+}
+
 pub export fn zhtml2pdf_worker_isolate(directory: [*:0]const u8) c_int {
     return switch (builtin.os.tag) {
         .linux => linuxIsolate(directory),
@@ -267,7 +273,36 @@ const JobObjectLimitKillOnJobClose: DWORD = 0x00002000;
 const JobObjectLimitProcessMemory: DWORD = 0x00000100;
 const JobObjectLimitActiveProcess: DWORD = 0x00000008;
 const JobObjectLimitProcessTime: DWORD = 0x00000004;
-const HandleFlagInherit: DWORD = 0x00000001;
+const ObjectInherit: DWORD = 0x00000002;
+const ObjectProtectClose: DWORD = 0x00000001;
+
+const ProcessHandleEntry = extern struct {
+    handle: HANDLE,
+    handle_count: usize,
+    pointer_count: usize,
+    granted_access: DWORD,
+    object_type_index: DWORD,
+    attributes: DWORD,
+    reserved: DWORD,
+};
+
+const ProcessHandleSnapshot = extern struct {
+    count: usize,
+    reserved: usize,
+};
+
+fn windowsLauncherExcludedHandles() bool {
+    if (builtin.os.tag != .windows) return false;
+    const kernel32 = struct {
+        extern "kernel32" fn GetEnvironmentVariableW([*:0]const u16, ?[*]u16, DWORD) callconv(.winapi) DWORD;
+    };
+    var value: [2]u16 = undefined;
+    return kernel32.GetEnvironmentVariableW(
+        std.unicode.utf8ToUtf16LeStringLiteral("ZHTML2PDF_INTERNAL_NO_INHERITED_HANDLES"),
+        &value,
+        value.len,
+    ) == 1 and value[0] == '1';
+}
 
 var windows_job: if (builtin.os.tag == .windows) ?HANDLE else void = if (builtin.os.tag == .windows) null else {};
 var windows_limits: JobExtendedLimitInformation = .{};
@@ -300,23 +335,123 @@ fn windowsLimits(memory: u64, cpu_seconds: u64) c_int {
     ) != 0) 0 else 1;
 }
 
+fn windowsHandleSnapshot() ![]align(@alignOf(ProcessHandleEntry)) u8 {
+    // ProcessHandleInformation reports real handles and OBJ_* attributes.
+    const allocator = std.heap.page_allocator;
+    var size: usize = 64 * 1024;
+    for (0..8) |_| {
+        const buffer = try allocator.alignedAlloc(u8, .of(ProcessHandleEntry), size);
+        var required: DWORD = 0;
+        const status = windows.ntdll.NtQueryInformationProcess(
+            windows.GetCurrentProcess(),
+            .HandleInformation,
+            buffer.ptr,
+            @intCast(buffer.len),
+            &required,
+        );
+        if (status == .SUCCESS) return buffer;
+        allocator.free(buffer);
+        if (status != .INFO_LENGTH_MISMATCH and status != .BUFFER_TOO_SMALL)
+            return error.HandleSnapshotFailed;
+        size = @max(size * 2, @as(usize, required));
+        if (size > 16 * 1024 * 1024) return error.HandleSnapshotTooLarge;
+    }
+    return error.HandleSnapshotUnstable;
+}
+
+fn windowsHandleEntries(buffer: []align(@alignOf(ProcessHandleEntry)) u8) ![]const ProcessHandleEntry {
+    if (buffer.len < @sizeOf(ProcessHandleSnapshot)) return error.InvalidHandleSnapshot;
+    const header: *const ProcessHandleSnapshot = @ptrCast(buffer.ptr);
+    const available = (buffer.len - @sizeOf(ProcessHandleSnapshot)) / @sizeOf(ProcessHandleEntry);
+    if (header.count > available) return error.InvalidHandleSnapshot;
+    const entries: [*]const ProcessHandleEntry = @ptrCast(buffer.ptr + @sizeOf(ProcessHandleSnapshot));
+    return entries[0..header.count];
+}
+
 fn windowsCloseInheritedHandles() c_int {
     if (builtin.os.tag != .windows) return 1;
     const kernel32 = struct {
-        extern "kernel32" fn GetHandleInformation(HANDLE, *DWORD) callconv(.winapi) BOOL;
         extern "kernel32" fn CloseHandle(HANDLE) callconv(.winapi) BOOL;
     };
-    // Windows handles are process-local numeric values in increments of four.
-    // Closing only HANDLE_FLAG_INHERIT entries preserves the worker's own
-    // lazily-created handles while eliminating descriptors received at spawn.
-    var raw: usize = 4;
-    while (raw <= 0x10000) : (raw += 4) {
-        const handle: HANDLE = @ptrFromInt(raw);
-        var flags: DWORD = 0;
-        if (kernel32.GetHandleInformation(handle, &flags) != 0 and (flags & HandleFlagInherit) != 0)
-            _ = kernel32.CloseHandle(handle);
+    const buffer = windowsHandleSnapshot() catch return 1;
+    defer std.heap.page_allocator.free(buffer);
+    const entries = windowsHandleEntries(buffer) catch return 1;
+    for (entries) |entry| {
+        if (entry.attributes & ObjectInherit == 0) continue;
+        if (entry.attributes & ObjectProtectClose != 0 or kernel32.CloseHandle(entry.handle) == 0)
+            return 1;
     }
     return 0;
+}
+
+test "Windows handle cleanup avoids invalid handles and closes inheritable handles" {
+    if (builtin.os.tag != .windows) return error.SkipZigTest;
+    const kernel32 = struct {
+        const SecurityAttributes = extern struct {
+            length: DWORD,
+            descriptor: ?*anyopaque,
+            inherit: BOOL,
+        };
+        extern "kernel32" fn CreateEventW(?*const SecurityAttributes, BOOL, BOOL, ?[*:0]const u16) callconv(.winapi) ?HANDLE;
+        extern "kernel32" fn CloseHandle(HANDLE) callconv(.winapi) BOOL;
+        extern "kernel32" fn GetStdHandle(DWORD) callconv(.winapi) ?HANDLE;
+        extern "kernel32" fn GetHandleInformation(HANDLE, *DWORD) callconv(.winapi) BOOL;
+        extern "kernel32" fn SetHandleInformation(HANDLE, DWORD, DWORD) callconv(.winapi) BOOL;
+        extern "kernel32" fn SetProcessMitigationPolicy(i32, *const anyopaque, usize) callconv(.winapi) BOOL;
+    };
+    const Snapshot = struct {
+        fn contains(entries: []const ProcessHandleEntry, handle: HANDLE) bool {
+            for (entries) |entry| if (entry.handle == handle) return true;
+            return false;
+        }
+    };
+    const attributes: kernel32.SecurityAttributes = .{
+        .length = @sizeOf(kernel32.SecurityAttributes),
+        .descriptor = null,
+        .inherit = 1,
+    };
+    const inherited = kernel32.CreateEventW(&attributes, 0, 0, null) orelse return error.CreateEventFailed;
+    const retained = kernel32.CreateEventW(null, 0, 0, null) orelse return error.CreateEventFailed;
+    defer _ = kernel32.CloseHandle(retained);
+    {
+        const buffer = try windowsHandleSnapshot();
+        defer std.heap.page_allocator.free(buffer);
+        const entries = try windowsHandleEntries(buffer);
+        try std.testing.expect(Snapshot.contains(entries, inherited));
+        try std.testing.expect(Snapshot.contains(entries, retained));
+        var flagged = false;
+        for (entries) |entry| {
+            if (entry.handle == inherited) flagged = entry.attributes & ObjectInherit != 0;
+        }
+        try std.testing.expect(flagged);
+    }
+    for ([_]i32{ -10, -11, -12 }) |which| {
+        const handle = kernel32.GetStdHandle(@bitCast(which)) orelse continue;
+        var flags: DWORD = 0;
+        if (kernel32.GetHandleInformation(handle, &flags) != 0 and flags & 1 != 0)
+            try std.testing.expect(kernel32.SetHandleInformation(handle, 1, 0) != 0);
+    }
+    const strict_policy: DWORD = 3;
+    try std.testing.expect(kernel32.SetProcessMitigationPolicy(3, &strict_policy, @sizeOf(DWORD)) != 0);
+    const environment = struct {
+        extern "kernel32" fn SetEnvironmentVariableW([*:0]const u16, ?[*:0]const u16) callconv(.winapi) BOOL;
+    };
+    const marker = std.unicode.utf8ToUtf16LeStringLiteral("ZHTML2PDF_INTERNAL_NO_INHERITED_HANDLES");
+    try std.testing.expect(environment.SetEnvironmentVariableW(marker, std.unicode.utf8ToUtf16LeStringLiteral("1")) != 0);
+    try std.testing.expectEqual(@as(c_int, 0), prepareWorkerHandles());
+    {
+        const buffer = try windowsHandleSnapshot();
+        defer std.heap.page_allocator.free(buffer);
+        try std.testing.expect(Snapshot.contains(try windowsHandleEntries(buffer), inherited));
+    }
+    try std.testing.expect(environment.SetEnvironmentVariableW(marker, null) != 0);
+    try std.testing.expect(!windowsLauncherExcludedHandles());
+    try std.testing.expectEqual(@as(c_int, 0), prepareWorkerHandles());
+    const buffer = try windowsHandleSnapshot();
+    defer std.heap.page_allocator.free(buffer);
+    const entries = try windowsHandleEntries(buffer);
+    try std.testing.expect(!Snapshot.contains(entries, inherited));
+    try std.testing.expect(Snapshot.contains(entries, retained));
 }
 
 fn windowsIsolate(directory: [*:0]const u8) c_int {

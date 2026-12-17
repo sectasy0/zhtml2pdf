@@ -68,6 +68,9 @@ static int child_check(void) {
     SetLastError(ERROR_SUCCESS);
     if (GetEnvironmentVariableW(L"ZHTML2PDF_TEST_SECRET", NULL, 0) != 0 ||
         GetLastError() != ERROR_ENVVAR_NOT_FOUND) return 4;
+    WCHAR marker[2];
+    if (GetEnvironmentVariableW(L"ZHTML2PDF_INTERNAL_NO_INHERITED_HANDLES", marker, 2) != 1 ||
+        marker[0] != L'1') return 10;
     WCHAR runtime_file[MAX_PATH];
     HANDLE runtime_path = CreateFileW(L"runtime-path", GENERIC_READ, FILE_SHARE_READ, NULL,
                                       OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
@@ -98,7 +101,9 @@ static int test_appcontainer_launch(void) {
     PSID sid = NULL;
     LPPROC_THREAD_ATTRIBUTE_LIST attributes = NULL;
     PROCESS_INFORMATION process = {0};
-    int directory_created = 0, runtime_created = 0, profile_created = 0, attributes_initialized = 0, ok = 0;
+    HANDLE parent_inheritable = INVALID_HANDLE_VALUE;
+    int directory_created = 0, runtime_created = 0, profile_created = 0;
+    int attributes_initialized = 0, resumed = 0, ok = 0;
     const char *stage = "test setup";
     DWORD error = ERROR_SUCCESS;
 
@@ -123,6 +128,11 @@ static int test_appcontainer_launch(void) {
     HANDLE fixture = CreateFileW(runtime_file, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
     if (fixture == INVALID_HANDLE_VALUE) goto done;
     CloseHandle(fixture);
+    SECURITY_ATTRIBUTES inheritable = { sizeof(inheritable), NULL, TRUE };
+    parent_inheritable = CreateFileW(runtime_file, GENERIC_READ,
+                                     FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                     &inheritable, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (parent_inheritable == INVALID_HANDLE_VALUE) goto done;
     fixture = CreateFileW(runtime_path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
     if (fixture == INVALID_HANDLE_VALUE) goto done;
     DWORD bytes = (DWORD)((wcslen(runtime_file) + 1) * sizeof(WCHAR)), written = 0;
@@ -180,9 +190,31 @@ static int test_appcontainer_launch(void) {
     startup.StartupInfo.cb = sizeof(startup);
     startup.lpAttributeList = attributes;
     stage = "CreateProcessW";
-    if (!CreateProcessW(executable, command, NULL, NULL, FALSE,
-                        CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
-                        environment, directory, &startup.StartupInfo, &process)) goto done;
+    if (!create_appcontainer_process(executable, command, environment, directory, &startup, &process)) goto done;
+    stage = "inherited handle check";
+    HANDLE duplicate = NULL;
+    if (DuplicateHandle(process.hProcess, parent_inheritable, GetCurrentProcess(), &duplicate,
+                        0, FALSE, DUPLICATE_SAME_ACCESS)) {
+        BY_HANDLE_FILE_INFORMATION original_info, duplicate_info;
+        if (!GetFileInformationByHandle(parent_inheritable, &original_info)) {
+            CloseHandle(duplicate);
+            goto done;
+        }
+        BOOL same_file = GetFileInformationByHandle(duplicate, &duplicate_info) &&
+            original_info.dwVolumeSerialNumber == duplicate_info.dwVolumeSerialNumber &&
+            original_info.nFileIndexHigh == duplicate_info.nFileIndexHigh &&
+            original_info.nFileIndexLow == duplicate_info.nFileIndexLow;
+        CloseHandle(duplicate);
+        if (same_file) {
+            error = ERROR_INVALID_DATA;
+            goto done;
+        }
+    } else if (GetLastError() != ERROR_INVALID_HANDLE) {
+        goto done;
+    }
+    stage = "ResumeThread";
+    if (ResumeThread(process.hThread) == (DWORD)-1) goto done;
+    resumed = 1;
     stage = "AppContainer child";
     DWORD wait = WaitForSingleObject(process.hProcess, 30000);
     if (wait != WAIT_OBJECT_0) {
@@ -221,6 +253,13 @@ done:
         if (error == ERROR_SUCCESS) error = GetLastError();
         fprintf(stderr, "%s failed: %lu\n", stage, error);
     }
+    if (process.hProcess && !resumed &&
+        (!TerminateProcess(process.hProcess, 1) ||
+         WaitForSingleObject(process.hProcess, 5000) != WAIT_OBJECT_0)) {
+        fprintf(stderr, "failed to terminate suspended AppContainer test child\n");
+        ok = 0;
+    }
+    if (parent_inheritable != INVALID_HANDLE_VALUE) CloseHandle(parent_inheritable);
     if (process.hThread) CloseHandle(process.hThread);
     if (process.hProcess) CloseHandle(process.hProcess);
     if (!SetEnvironmentVariableW(L"ZHTML2PDF_WINDOWS_RUNTIME_ROOT", NULL)) ok = 0;
@@ -273,7 +312,8 @@ int main(int argc, char **argv) {
     const WCHAR *local_appdata = L"C:\\user\\AppData\\Local";
     if (!SetEnvironmentVariableW(L"PATH", search_path) ||
         !SetEnvironmentVariableW(L"SystemRoot", system_root) ||
-        !SetEnvironmentVariableW(L"LOCALAPPDATA", local_appdata)) {
+        !SetEnvironmentVariableW(L"LOCALAPPDATA", local_appdata) ||
+        !SetEnvironmentVariableW(L"ZHTML2PDF_INTERNAL_NO_INHERITED_HANDLES", L"untrusted")) {
         fprintf(stderr, "setting test environment failed: %lu\n", GetLastError());
         return 1;
     }
@@ -283,8 +323,9 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    const WCHAR *expected[] = { L"HOME=", L"LANG=", L"LOCALAPPDATA=", L"PATH=", L"SystemRoot=", L"TMPDIR=" };
-    const WCHAR *values[] = { directory, L"C.UTF-8", local_appdata, search_path, system_root, directory };
+    const WCHAR *expected[] = { L"HOME=", L"LANG=", L"LOCALAPPDATA=", L"PATH=", L"SystemRoot=", L"TMPDIR=",
+                                L"ZHTML2PDF_INTERNAL_NO_INHERITED_HANDLES=" };
+    const WCHAR *values[] = { directory, L"C.UTF-8", local_appdata, search_path, system_root, directory, L"1" };
     const WCHAR *previous = NULL;
     const WCHAR *cursor = environment;
     int ok = 1;

@@ -236,7 +236,7 @@ static WCHAR *build_environment(const WCHAR *directory) {
     }
     if (path_length > 1)
         GetEnvironmentVariableW(L"PATH", search_path, path_length);
-    size_t capacity = 72 + wcslen(directory) * 2 + root_length + path_length + local_length;
+    size_t capacity = 120 + wcslen(directory) * 2 + root_length + path_length + local_length;
     WCHAR *environment = (WCHAR *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY,
                                              capacity * sizeof(WCHAR));
     if (!environment) {
@@ -254,6 +254,7 @@ static WCHAR *build_environment(const WCHAR *directory) {
         { L"PATH=", search_path },
         { L"SystemRoot=", system_root },
         { L"TMPDIR=", directory },
+        { L"ZHTML2PDF_INTERNAL_NO_INHERITED_HANDLES=", L"1" },
     };
     for (size_t index = 0; index < sizeof(entries) / sizeof(entries[0]); ++index) {
         wcscpy(cursor, entries[index][0]);
@@ -264,6 +265,15 @@ static WCHAR *build_environment(const WCHAR *directory) {
     HeapFree(GetProcessHeap(), 0, search_path);
     HeapFree(GetProcessHeap(), 0, local_appdata);
     return environment;
+}
+
+static BOOL create_appcontainer_process(const WCHAR *executable, WCHAR *command,
+                                        WCHAR *environment, const WCHAR *directory,
+                                        STARTUPINFOEXW *startup, PROCESS_INFORMATION *process) {
+    return CreateProcessW(executable, command, NULL, NULL, FALSE,
+                          CREATE_SUSPENDED | CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT |
+                              CREATE_UNICODE_ENVIRONMENT,
+                          environment, directory, &startup->StartupInfo, process);
 }
 
 int zhtml2pdf_appcontainer_start(const char *executable_path,
@@ -370,11 +380,8 @@ int zhtml2pdf_appcontainer_start(const char *executable_path,
     startup.lpAttributeList = attributes;
     PROCESS_INFORMATION process;
     ZeroMemory(&process, sizeof(process));
-    BOOL created = CreateProcessW(
-        executable, command, NULL, NULL, FALSE,
-        CREATE_SUSPENDED | CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT |
-            CREATE_UNICODE_ENVIRONMENT,
-        environment, directory, &startup.StartupInfo, &process);
+    BOOL created = create_appcontainer_process(executable, command, environment, directory,
+                                               &startup, &process);
     if (!created) report_failure(failure_stage, failure_code, "CreateProcessW", GetLastError());
     DeleteProcThreadAttributeList(attributes);
     HeapFree(GetProcessHeap(), 0, attributes);
