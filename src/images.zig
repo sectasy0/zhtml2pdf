@@ -72,14 +72,15 @@ pub const Images = struct {
     pub fn init(allocator: std.mem.Allocator, input_uri: [*:0]const u8, input_path: []const u8, limits: ImageLimits, resources: []const maestro.Resource) !Images {
         const directory = std.fs.path.dirname(input_path) orelse return error.InvalidImageRoot;
         const path = try std.fmt.allocPrintSentinel(allocator, "{s}", .{directory}, 0);
-        const canonical = c.realpath(path, null) orelse return error.InvalidImageRoot;
-        defer c.free(canonical);
+        defer allocator.free(path);
+        const canonical = try canonicalizeAbsolutePath(allocator, path);
+        errdefer allocator.free(canonical);
         var bytes: usize = 0;
         for (resources) |resource| {
             if (maestro.isImageMediaType(resource.media_type))
                 bytes = std.math.add(usize, bytes, resource.bytes.len) catch return error.ImageTooLarge;
         }
-        return .{ .allocator = allocator, .input_uri = input_uri, .root = try allocator.dupe(u8, std.mem.span(canonical)), .limits = limits, .resources = resources, .bytes = bytes };
+        return .{ .allocator = allocator, .input_uri = input_uri, .root = canonical, .limits = limits, .resources = resources, .bytes = bytes };
     }
 
     pub fn deinit(self: *Images) void {
@@ -89,6 +90,7 @@ pub const Images = struct {
             if (image.*.svg) |svg| c.g_object_unref(svg);
             if (image.*.surface) |surface| c.cairo_surface_destroy(surface);
         }
+        self.allocator.free(self.root);
     }
 
     pub fn load(self: *Images, raw_source: []const u8) !*Image {
@@ -151,11 +153,11 @@ pub const Images = struct {
         const path = c.g_filename_from_uri(uri, &host, &err) orelse return error.InvalidImageSource;
         defer c.g_free(path);
         if (host != null and std.mem.span(host).len > 0 and !std.ascii.eqlIgnoreCase(std.mem.span(host), "localhost")) return error.InvalidImageSource;
-        const canonical = c.realpath(path, null) orelse return error.FileNotFound;
-        defer c.free(canonical);
-        const resolved = std.mem.span(canonical);
-        if (!std.mem.eql(u8, self.root, "/") and
-            (!std.mem.startsWith(u8, resolved, self.root) or resolved.len <= self.root.len or resolved[self.root.len] != '/'))
+        const canonical = canonicalizeAbsolutePath(self.allocator, std.mem.span(path)) catch return error.FileNotFound;
+        defer self.allocator.free(canonical);
+        const resolved = canonical;
+        if (!isDocumentRoot(self.root) and
+            (!pathWithinRoot(resolved, self.root)))
         {
             return error.ImageOutsideDocumentDirectory;
         }
@@ -245,8 +247,43 @@ pub const Images = struct {
 
 const PNGReader = struct { data: []const u8, offset: usize = 0 };
 
+fn canonicalizeAbsolutePath(allocator: std.mem.Allocator, path: []const u8) ![:0]u8 {
+    var threaded = std.Io.Threaded.init(allocator, .{});
+    defer threaded.deinit();
+    return std.Io.Dir.cwd().realPathFileAlloc(threaded.io(), path, allocator);
+}
+
+fn isDocumentRoot(path: []const u8) bool {
+    if (path.len == 1) return std.fs.path.isSep(path[0]);
+    if (path.len == 3 and path[1] == ':' and std.fs.path.isSep(path[2])) return true;
+    return false;
+}
+
+fn pathWithinRoot(resolved: []const u8, root: []const u8) bool {
+    if (@import("builtin").os.tag == .windows) {
+        if (resolved.len < root.len or !std.ascii.eqlIgnoreCase(resolved[0..root.len], root)) return false;
+    } else {
+        if (!std.mem.startsWith(u8, resolved, root)) return false;
+    }
+    if (resolved.len == root.len) return true;
+    return std.fs.path.isSep(resolved[root.len]);
+}
+
 fn isPNG(data: []const u8) bool {
     return data.len >= 8 and std.mem.eql(u8, data[0..8], "\x89PNG\r\n\x1a\n");
+}
+
+test "canonicalizes document paths without path-prefix false positives" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const cwd = try std.process.currentPathAlloc(std.testing.io, std.testing.allocator);
+    defer std.testing.allocator.free(cwd);
+    const absolute = try std.fs.path.join(std.testing.allocator, &.{ cwd, ".zig-cache", "tmp", &tmp.sub_path });
+    defer std.testing.allocator.free(absolute);
+    const canonical = try canonicalizeAbsolutePath(std.testing.allocator, absolute);
+    defer std.testing.allocator.free(canonical);
+    try std.testing.expect(pathWithinRoot("/srv/job/file", "/srv/job"));
+    try std.testing.expect(!pathWithinRoot("/srv/job-sibling/file", "/srv/job"));
 }
 
 fn readPng(closure: ?*anyopaque, destination: ?[*]u8, length: c_uint) callconv(.c) c.cairo_status_t {

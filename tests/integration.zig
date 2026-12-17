@@ -2689,8 +2689,6 @@ const visual_feature_previews = [_]VisualFeaturePreview{
 };
 
 test "production worker writes focused layout painting and pagination feature previews" {
-    api.init_zhtml2pdf();
-    defer api.deinit_zhtml2pdf();
     for (visual_feature_previews) |fixture| {
         var policy = worker_policy;
         policy.strict_css = 1;
@@ -2699,7 +2697,6 @@ test "production worker writes focused layout painting and pagination feature pr
         if (result.status != .ok) std.log.warn("{s} preview status={s}, diagnostic={s}", .{ fixture.name, @tagName(result.status), result.message });
         try std.testing.expectEqual(api.RenderStatus.ok, result.status);
         try writePdfPreview(result.pdf, fixture.name, .native);
-        try renderWebkitPreview(fixture.html, fixture.name);
         const path = try std.fs.path.join(std.testing.allocator, &.{ native_preview_root, fixture.name });
         defer std.testing.allocator.free(path);
         const info = try runTool(.{ .argv = &.{ "pdfinfo", path } });
@@ -2726,6 +2723,14 @@ test "production worker writes focused layout painting and pagination feature pr
             try std.testing.expect(std.mem.indexOf(u8, urls.stdout, "https://example.com/zhtml2pdf/docs") != null);
             try std.testing.expect(std.mem.indexOf(u8, urls.stdout, "mailto:docs@example.com") != null);
         }
+    }
+}
+
+test "WebKit writes focused layout painting and pagination feature previews" {
+    api.init_zhtml2pdf();
+    defer api.deinit_zhtml2pdf();
+    for (visual_feature_previews) |fixture| {
+        try renderWebkitPreview(fixture.html, fixture.name);
     }
 }
 
