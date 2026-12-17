@@ -71,7 +71,8 @@ creation fails explicitly if AppContainer launch is unavailable. The worker
 rechecks that its token is non-elevated and `TokenIsAppContainer` before joining
 the mandatory Job Object.
 AppContainer launch failures include the failed setup stage and its Windows
-error code in the render diagnostic.
+error code in the render diagnostic. If a Windows worker exits before reporting,
+the diagnostic includes its full 32-bit process exit code.
 
 The worker receives a minimal environment. On Windows, the parent must provide
 `SystemRoot` and `LOCALAPPDATA`; Windows redirects the latter to the AppContainer

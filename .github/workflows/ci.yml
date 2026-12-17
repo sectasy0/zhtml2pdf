@@ -232,10 +232,13 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force .zig-cache/native-smoke | Out-Null
           Remove-Item -Force .\zig-out\bin\zhtml2pdf.exe
+          zig cc -target x86_64-windows-gnu tests/windows_worker_exit.c -o .zig-cache/native-smoke/worker-exit.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:PATH = "$env:MSYS2_ROOT\ucrt64\bin;$env:PATH"
           $env:ZHTML2PDF_LIBRARY = "$PWD\zig-out\bin\zhtml2pdf.dll"
           $env:ZHTML2PDF_FIXTURE = "$PWD\bindings\tests\page-counters.html"
           $env:ZHTML2PDF_OUTPUT = "$PWD\.zig-cache\native-smoke"
+          $env:ZHTML2PDF_EXIT_WORKER = "$PWD\.zig-cache\native-smoke\worker-exit.exe"
           python -m unittest discover -s bindings/python/tests -v
 
   native:

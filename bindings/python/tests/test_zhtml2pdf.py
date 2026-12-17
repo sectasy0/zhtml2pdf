@@ -321,6 +321,14 @@ class ZHtml2PdfTests(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get("ZHTML2PDF_LIBRARY"), "native Linux library not configured")
 class NativeRendererTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == "nt" and os.environ.get("ZHTML2PDF_EXIT_WORKER"), "Windows exit-code fixture not configured")
+    def test_windows_worker_reports_full_exit_code(self):
+        with MODULE.ZHtml2Pdf(os.environ["ZHTML2PDF_LIBRARY"], os.environ["ZHTML2PDF_EXIT_WORKER"]) as converter:
+            with self.assertRaises(MODULE.RenderError) as error:
+                converter.convert("<p>Test</p>")
+        self.assertEqual(9, error.exception.status)
+        self.assertIn("Windows code 0xc0000135", str(error.exception))
+
     @unittest.skipUnless(os.name == "nt", "Windows AppContainer diagnostic")
     def test_windows_missing_worker_reports_launch_stage(self):
         missing_worker = str(Path(os.environ["ZHTML2PDF_OUTPUT"]) / f"missing-{uuid.uuid4()}.exe")

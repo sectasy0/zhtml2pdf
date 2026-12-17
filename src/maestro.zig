@@ -465,6 +465,7 @@ pub fn render(
     else {};
     defer if (builtin.os.tag == .windows) std.os.windows.CloseHandle(windows_termination_handle);
     var term: ?std.process.Child.Term = null;
+    var windows_exit_code: ?u32 = null;
     var wait_error: ?anyerror = null;
     var finished: std.atomic.Value(bool) = .init(false);
     var termination_failed = false;
@@ -479,7 +480,7 @@ pub fn render(
         }
     };
     const WindowsWaiter = struct {
-        fn run(context: *anyopaque, outcome: *?std.process.Child.Term, err: *?anyerror, done: *std.atomic.Value(bool)) void {
+        fn run(context: *anyopaque, outcome: *?u32, err: *?anyerror, done: *std.atomic.Value(bool)) void {
             if (c.zhtml2pdf_appcontainer_wait(context, 0xffffffff) != 1) {
                 err.* = error.WorkerWaitFailed;
                 done.store(true, .release);
@@ -491,13 +492,13 @@ pub fn render(
                 done.store(true, .release);
                 return;
             }
-            outcome.* = .{ .exited = std.math.cast(u8, exit_code) orelse 255 };
+            outcome.* = @intCast(exit_code);
             done.store(true, .release);
         }
     };
     const start = std.Io.Clock.awake.now(io);
     const waiter = if (builtin.os.tag == .windows)
-        try std.Thread.spawn(.{}, WindowsWaiter.run, .{ appcontainer_context.?, &term, &wait_error, &finished })
+        try std.Thread.spawn(.{}, WindowsWaiter.run, .{ appcontainer_context.?, &windows_exit_code, &wait_error, &finished })
     else
         try std.Thread.spawn(.{}, Waiter.run, .{ &child, io, &term, &wait_error, &finished });
     while (!finished.load(.acquire)) {
@@ -570,7 +571,11 @@ pub fn render(
             else => .worker_failed,
         };
         var message: [256]u8 = undefined;
-        try result.setMessage(try std.fmt.bufPrint(&message, "worker {f}; unable to read report: {s}", .{ term.?, @errorName(err) }));
+        const detail = if (builtin.os.tag == .windows)
+            try std.fmt.bufPrint(&message, "worker exited with Windows code 0x{x:0>8}; unable to read report: {s}", .{ windows_exit_code.?, @errorName(err) })
+        else
+            try std.fmt.bufPrint(&message, "worker {f}; unable to read report: {s}", .{ term.?, @errorName(err) });
+        try result.setMessage(detail);
         returned = true;
         return result;
     };
@@ -580,7 +585,8 @@ pub fn render(
     result.status = parsed.value.status;
     try result.setMessage(parsed.value.message);
     if (result.status == .ok) {
-        if (!term.?.success()) return error.WorkerFailed;
+        if (if (builtin.os.tag == .windows) windows_exit_code.? != 0 else !term.?.success())
+            return error.WorkerFailed;
         const pdf_path = try job.path("output.pdf");
         defer allocator.free(pdf_path);
         result.pdf = try file_io.readFileAlloc(allocator, pdf_path, policy.max_output_bytes + 1);
