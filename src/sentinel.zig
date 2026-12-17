@@ -272,7 +272,7 @@ const JobObjectExtendedLimitInformation: i32 = 9;
 const JobObjectLimitKillOnJobClose: DWORD = 0x00002000;
 const JobObjectLimitProcessMemory: DWORD = 0x00000100;
 const JobObjectLimitActiveProcess: DWORD = 0x00000008;
-const JobObjectLimitProcessTime: DWORD = 0x00000004;
+const JobObjectLimitProcessTime: DWORD = 0x00000002;
 const ObjectInherit: DWORD = 0x00000002;
 const ObjectProtectClose: DWORD = 0x00000001;
 
@@ -313,9 +313,13 @@ fn windowsLimits(memory: u64, cpu_seconds: u64) c_int {
         extern "kernel32" fn CreateJobObjectW(?*anyopaque, ?[*:0]const u16) callconv(.winapi) ?HANDLE;
         extern "kernel32" fn SetInformationJobObject(HANDLE, i32, *const anyopaque, DWORD) callconv(.winapi) BOOL;
         extern "kernel32" fn CloseHandle(HANDLE) callconv(.winapi) BOOL;
+        extern "kernel32" fn GetLastError() callconv(.winapi) DWORD;
     };
     if (windows_job == null) windows_job = kernel32.CreateJobObjectW(null, null);
-    const job = windows_job orelse return 1;
+    const job = windows_job orelse {
+        std.log.err("CreateJobObjectW failed (Windows code {d})", .{kernel32.GetLastError()});
+        return 1;
+    };
     windows_limits.basic_limit_information.limit_flags |=
         JobObjectLimitKillOnJobClose | JobObjectLimitProcessMemory |
         JobObjectLimitActiveProcess | JobObjectLimitProcessTime;
@@ -327,12 +331,50 @@ fn windowsLimits(memory: u64, cpu_seconds: u64) c_int {
         return 1;
     };
     windows_limits.process_memory_limit = std.math.cast(usize, memory) orelse return 1;
-    return if (kernel32.SetInformationJobObject(
+    if (kernel32.SetInformationJobObject(
         job,
         JobObjectExtendedLimitInformation,
         &windows_limits,
         @sizeOf(JobExtendedLimitInformation),
-    ) != 0) 0 else 1;
+    ) == 0) {
+        std.log.err("SetInformationJobObject failed (Windows code {d})", .{kernel32.GetLastError()});
+        return 1;
+    }
+    return 0;
+}
+
+test "Windows job object applies and updates process limits" {
+    if (builtin.os.tag != .windows or @sizeOf(usize) < 8) return error.SkipZigTest;
+    const kernel32 = struct {
+        extern "kernel32" fn QueryInformationJobObject(HANDLE, i32, *anyopaque, DWORD, ?*DWORD) callconv(.winapi) BOOL;
+        extern "kernel32" fn CloseHandle(HANDLE) callconv(.winapi) BOOL;
+    };
+    defer {
+        if (windows_job) |job| _ = kernel32.CloseHandle(job);
+        windows_job = null;
+        windows_limits = .{};
+    }
+    for ([_]struct { memory: usize, seconds: u64 }{
+        .{ .memory = 8 * 1024 * 1024 * 1024, .seconds = 3600 },
+        .{ .memory = 2 * 1024 * 1024 * 1024, .seconds = 61 },
+    }) |limit| {
+        try std.testing.expectEqual(@as(c_int, 0), zhtml2pdf_worker_limits(limit.memory, 1024, limit.seconds));
+        var actual: JobExtendedLimitInformation = .{};
+        try std.testing.expect(kernel32.QueryInformationJobObject(
+            windows_job.?,
+            JobObjectExtendedLimitInformation,
+            &actual,
+            @sizeOf(JobExtendedLimitInformation),
+            null,
+        ) != 0);
+        const flags = actual.basic_limit_information.limit_flags;
+        // Check the returned flags against SDK values independently of our constants.
+        const expected_flags: DWORD = 0x00002000 | 0x00000100 | 0x00000008 | 0x00000002;
+        try std.testing.expectEqual(expected_flags, flags & (expected_flags | 0x00000004));
+        try std.testing.expectEqual(@as(i64, @intCast(limit.seconds * 10_000_000)), actual.basic_limit_information.per_process_user_time_limit);
+        try std.testing.expectEqual(limit.memory, actual.process_memory_limit);
+        try std.testing.expectEqual(@as(DWORD, 1), actual.basic_limit_information.active_process_limit);
+    }
 }
 
 fn windowsHandleSnapshot() ![]align(@alignOf(ProcessHandleEntry)) u8 {
