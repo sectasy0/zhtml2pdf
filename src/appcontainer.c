@@ -20,19 +20,31 @@ typedef struct {
 static SRWLOCK acl_lock = SRWLOCK_INIT;
 static int modules_granted;
 
+static void report_failure(const char **stage_out, unsigned long *code_out,
+                           const char *stage, DWORD code) {
+    if (stage_out) *stage_out = stage;
+    if (code_out) *code_out = code;
+}
+
 static WCHAR *utf8_to_wide(const char *text) {
     int size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, -1, NULL, 0);
     if (size <= 0) return NULL;
     WCHAR *value = (WCHAR *)HeapAlloc(GetProcessHeap(), 0, (SIZE_T)size * sizeof(WCHAR));
-    if (value && MultiByteToWideChar(CP_UTF8, 0, text, -1, value, size) != size) {
+    if (!value) {
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return NULL;
+    }
+    if (MultiByteToWideChar(CP_UTF8, 0, text, -1, value, size) != size) {
+        DWORD status = GetLastError();
         HeapFree(GetProcessHeap(), 0, value);
+        SetLastError(status);
         return NULL;
     }
     return value;
 }
 
-static int grant_path_access(const WCHAR *path, PSID sid,
-                             DWORD permissions, int inheritable) {
+static DWORD grant_path_access(const WCHAR *path, PSID sid,
+                               DWORD permissions, int inheritable) {
     PACL old_acl = NULL;
     PACL new_acl = NULL;
     PSECURITY_DESCRIPTOR descriptor = NULL;
@@ -48,18 +60,20 @@ static int grant_path_access(const WCHAR *path, PSID sid,
     access.Trustee.TrusteeForm = TRUSTEE_IS_SID;
     access.Trustee.TrusteeType = TRUSTEE_IS_GROUP;
     access.Trustee.ptstrName = (LPWSTR)sid;
-    if (GetNamedSecurityInfoW(path, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION,
-                              NULL, NULL, &old_acl, NULL, &descriptor) != ERROR_SUCCESS)
-        return 0;
-    int ok = SetEntriesInAclW(1, &access, old_acl, &new_acl) == ERROR_SUCCESS &&
-        SetNamedSecurityInfoW((LPWSTR)path, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION,
-                              NULL, NULL, new_acl, NULL) == ERROR_SUCCESS;
+    DWORD status = GetNamedSecurityInfoW(path, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION,
+                                         NULL, NULL, &old_acl, NULL, &descriptor);
+    if (status != ERROR_SUCCESS) return status;
+    status = SetEntriesInAclW(1, &access, old_acl, &new_acl);
+    if (status == ERROR_SUCCESS)
+        status = SetNamedSecurityInfoW((LPWSTR)path, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION,
+                                       NULL, NULL, new_acl, NULL);
     if (new_acl) LocalFree(new_acl);
     if (descriptor) LocalFree(descriptor);
-    return ok;
+    return status;
 }
 
-static int grant_loaded_modules(PSID sid) {
+static int grant_loaded_modules(PSID sid, const char **failure_stage,
+                                unsigned long *failure_code) {
     AcquireSRWLockExclusive(&acl_lock);
     if (modules_granted) {
         ReleaseSRWLockExclusive(&acl_lock);
@@ -68,6 +82,7 @@ static int grant_loaded_modules(PSID sid) {
     HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32,
                                               GetCurrentProcessId());
     if (snapshot == INVALID_HANDLE_VALUE) {
+        report_failure(failure_stage, failure_code, "CreateToolhelp32Snapshot", GetLastError());
         ReleaseSRWLockExclusive(&acl_lock);
         return 0;
     }
@@ -85,15 +100,22 @@ static int grant_loaded_modules(PSID sid) {
                 WCHAR root[MAX_PATH];
                 if (root_length && root_length < MAX_PATH) {
                     wcsncpy_s(root, MAX_PATH, module.szExePath, root_length);
-                    if (!grant_path_access(root, sid,
-                            FILE_GENERIC_READ | FILE_GENERIC_EXECUTE, 1)) {
+                    DWORD status = grant_path_access(root, sid,
+                            FILE_GENERIC_READ | FILE_GENERIC_EXECUTE, 1);
+                    if (status != ERROR_SUCCESS) {
+                        report_failure(failure_stage, failure_code, "dependency root ACL", status);
                         ok = 0;
                         break;
                     }
                 }
             }
         } while (Module32NextW(snapshot, &module));
+        if (ok && GetLastError() != ERROR_NO_MORE_FILES) {
+            report_failure(failure_stage, failure_code, "Module32NextW", GetLastError());
+            ok = 0;
+        }
     } else {
+        report_failure(failure_stage, failure_code, "Module32FirstW", GetLastError());
         ok = 0;
     }
     CloseHandle(snapshot);
@@ -119,12 +141,19 @@ static WCHAR *append_path(const WCHAR *directory, const WCHAR *name) {
 static WCHAR *build_environment(const WCHAR *directory) {
     WCHAR system_root[MAX_PATH];
     DWORD root_length = GetEnvironmentVariableW(L"SystemRoot", system_root, MAX_PATH);
-    if (!root_length || root_length >= MAX_PATH) return NULL;
+    if (!root_length) return NULL;
+    if (root_length >= MAX_PATH) {
+        SetLastError(ERROR_INSUFFICIENT_BUFFER);
+        return NULL;
+    }
     DWORD path_length = GetEnvironmentVariableW(L"PATH", NULL, 0);
     if (!path_length) path_length = 1;
     WCHAR *search_path = (WCHAR *)HeapAlloc(
         GetProcessHeap(), HEAP_ZERO_MEMORY, (SIZE_T)path_length * sizeof(WCHAR));
-    if (!search_path) return NULL;
+    if (!search_path) {
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return NULL;
+    }
     if (path_length > 1)
         GetEnvironmentVariableW(L"PATH", search_path, path_length);
     size_t capacity = 72 + wcslen(directory) * 2 + root_length + path_length;
@@ -132,6 +161,7 @@ static WCHAR *build_environment(const WCHAR *directory) {
                                              capacity * sizeof(WCHAR));
     if (!environment) {
         HeapFree(GetProcessHeap(), 0, search_path);
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
         return NULL;
     }
     WCHAR *cursor = environment;
@@ -164,35 +194,65 @@ static WCHAR *build_environment(const WCHAR *directory) {
 
 int zhtml2pdf_appcontainer_start(const char *executable_path,
                                   const char *directory_path,
-                                  void **context_out) {
-    if (!context_out) return 0;
+                                  void **context_out,
+                                  const char **failure_stage,
+                                  unsigned long *failure_code) {
+    report_failure(failure_stage, failure_code, "invalid arguments", ERROR_INVALID_PARAMETER);
+    if (!context_out || !executable_path || !directory_path) return 0;
     *context_out = NULL;
     WCHAR *executable = utf8_to_wide(executable_path);
+    if (!executable) {
+        report_failure(failure_stage, failure_code, "executable path conversion", GetLastError());
+        return 0;
+    }
     WCHAR *directory = utf8_to_wide(directory_path);
-    if (!executable || !directory) goto failed;
+    if (!directory) {
+        report_failure(failure_stage, failure_code, "directory path conversion", GetLastError());
+        goto failed;
+    }
     WCHAR profile_name[65];
     wcscpy_s(profile_name, 65, L"zhtml2pdf-worker-v1");
     PSID sid = NULL;
     HRESULT profile_status = CreateAppContainerProfile(
         profile_name, L"zhtml2pdf worker", L"isolated HTML to PDF worker", NULL, 0, &sid);
     if (FAILED(profile_status)) {
-        if (DeriveAppContainerSidFromAppContainerName(profile_name, &sid) != S_OK)
+        HRESULT derive_status = DeriveAppContainerSidFromAppContainerName(profile_name, &sid);
+        if (FAILED(derive_status)) {
+            if (profile_status == HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS))
+                report_failure(failure_stage, failure_code, "DeriveAppContainerSidFromAppContainerName", (DWORD)derive_status);
+            else
+                report_failure(failure_stage, failure_code, "CreateAppContainerProfile", (DWORD)profile_status);
             goto failed;
+        }
     }
     WCHAR *request = append_path(directory, L"request.json");
-    if (!request) goto profile_failed;
-    int allowed = grant_path_access(directory, sid, GENERIC_ALL, 1) &&
-                  grant_path_access(executable, sid,
-                                    FILE_GENERIC_READ | FILE_GENERIC_EXECUTE, 0) &&
-                  grant_path_access(request, sid, FILE_GENERIC_READ, 0) &&
-                  grant_loaded_modules(sid);
+    if (!request) {
+        report_failure(failure_stage, failure_code, "request path allocation", ERROR_NOT_ENOUGH_MEMORY);
+        goto profile_failed;
+    }
+    DWORD status = grant_path_access(directory, sid, GENERIC_ALL, 1);
+    if (status != ERROR_SUCCESS)
+        report_failure(failure_stage, failure_code, "job directory ACL", status);
+    if (status == ERROR_SUCCESS) {
+        status = grant_path_access(executable, sid, FILE_GENERIC_READ | FILE_GENERIC_EXECUTE, 0);
+        if (status != ERROR_SUCCESS)
+            report_failure(failure_stage, failure_code, "worker executable ACL", status);
+    }
+    if (status == ERROR_SUCCESS) {
+        status = grant_path_access(request, sid, FILE_GENERIC_READ, 0);
+        if (status != ERROR_SUCCESS)
+            report_failure(failure_stage, failure_code, "request ACL", status);
+    }
     HeapFree(GetProcessHeap(), 0, request);
-    if (!allowed) goto profile_failed;
+    if (status != ERROR_SUCCESS || !grant_loaded_modules(sid, failure_stage, failure_code))
+        goto profile_failed;
     WCHAR *command = (WCHAR *)HeapAlloc(
         GetProcessHeap(), 0,
         (wcslen(executable) + wcslen(directory) + 8) * sizeof(WCHAR));
     WCHAR *environment = build_environment(directory);
     if (!command || !environment) {
+        DWORD reason = command ? GetLastError() : ERROR_NOT_ENOUGH_MEMORY;
+        report_failure(failure_stage, failure_code, "worker command or environment", reason);
         if (command) HeapFree(GetProcessHeap(), 0, command);
         if (environment) HeapFree(GetProcessHeap(), 0, environment);
         goto profile_failed;
@@ -204,11 +264,13 @@ int zhtml2pdf_appcontainer_start(const char *executable_path,
     LPPROC_THREAD_ATTRIBUTE_LIST attributes =
         (LPPROC_THREAD_ATTRIBUTE_LIST)HeapAlloc(GetProcessHeap(), 0, attribute_size);
     if (!attributes) {
+        report_failure(failure_stage, failure_code, "process attributes allocation", ERROR_NOT_ENOUGH_MEMORY);
         HeapFree(GetProcessHeap(), 0, command);
         HeapFree(GetProcessHeap(), 0, environment);
         goto profile_failed;
     }
     if (!InitializeProcThreadAttributeList(attributes, 1, 0, &attribute_size)) {
+        report_failure(failure_stage, failure_code, "InitializeProcThreadAttributeList", GetLastError());
         HeapFree(GetProcessHeap(), 0, attributes);
         HeapFree(GetProcessHeap(), 0, command);
         HeapFree(GetProcessHeap(), 0, environment);
@@ -220,6 +282,7 @@ int zhtml2pdf_appcontainer_start(const char *executable_path,
     if (!UpdateProcThreadAttribute(attributes, 0,
             PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
             &capabilities, sizeof(capabilities), NULL, NULL)) {
+        report_failure(failure_stage, failure_code, "UpdateProcThreadAttribute", GetLastError());
         DeleteProcThreadAttributeList(attributes);
         HeapFree(GetProcessHeap(), 0, attributes);
         HeapFree(GetProcessHeap(), 0, command);
@@ -237,6 +300,7 @@ int zhtml2pdf_appcontainer_start(const char *executable_path,
         CREATE_SUSPENDED | CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT |
             CREATE_UNICODE_ENVIRONMENT,
         environment, directory, &startup.StartupInfo, &process);
+    if (!created) report_failure(failure_stage, failure_code, "CreateProcessW", GetLastError());
     DeleteProcThreadAttributeList(attributes);
     HeapFree(GetProcessHeap(), 0, attributes);
     HeapFree(GetProcessHeap(), 0, command);
@@ -246,6 +310,7 @@ int zhtml2pdf_appcontainer_start(const char *executable_path,
         (zhtml2pdf_appcontainer_context *)HeapAlloc(
             GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*context));
     if (!context) {
+        report_failure(failure_stage, failure_code, "worker context allocation", ERROR_NOT_ENOUGH_MEMORY);
         TerminateProcess(process.hProcess, 1);
         CloseHandle(process.hThread);
         CloseHandle(process.hProcess);
@@ -255,6 +320,7 @@ int zhtml2pdf_appcontainer_start(const char *executable_path,
     context->app_container_sid = sid;
     wcscpy_s(context->profile_name, 65, profile_name);
     if (ResumeThread(process.hThread) == (DWORD)-1) {
+        report_failure(failure_stage, failure_code, "ResumeThread", GetLastError());
         TerminateProcess(process.hProcess, 1);
         CloseHandle(process.hThread);
         CloseHandle(process.hProcess);

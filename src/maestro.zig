@@ -414,9 +414,15 @@ pub fn render(
     var appcontainer_context: if (builtin.os.tag == .windows) ?*anyopaque else void =
         if (builtin.os.tag == .windows) null else {};
     if (builtin.os.tag == .windows) {
-        if (c.zhtml2pdf_appcontainer_start(worker.ptr, job.directory.ptr, &appcontainer_context) == 0) {
+        var failure_stage: [*c]const u8 = null;
+        var failure_code: c_ulong = 0;
+        if (c.zhtml2pdf_appcontainer_start(worker.ptr, job.directory.ptr, &appcontainer_context, &failure_stage, &failure_code) == 0) {
             result.status = .sandbox_unavailable;
-            try result.setMessage("AppContainer worker launch failed");
+            var message: [256]u8 = undefined;
+            try result.setMessage(try std.fmt.bufPrint(&message, "AppContainer worker launch failed: {s} (Windows code {d})", .{
+                if (failure_stage != null) std.mem.span(failure_stage) else "unknown stage",
+                failure_code,
+            }));
             returned = true;
             return result;
         }

@@ -5,6 +5,7 @@ from pathlib import Path
 import threading
 from types import SimpleNamespace
 import unittest
+import uuid
 import weakref
 from unittest.mock import patch
 
@@ -320,6 +321,15 @@ class ZHtml2PdfTests(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get("ZHTML2PDF_LIBRARY"), "native Linux library not configured")
 class NativeRendererTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == "nt", "Windows AppContainer diagnostic")
+    def test_windows_missing_worker_reports_launch_stage(self):
+        missing_worker = str(Path(os.environ["ZHTML2PDF_OUTPUT"]) / f"missing-{uuid.uuid4()}.exe")
+        with MODULE.ZHtml2Pdf(os.environ["ZHTML2PDF_LIBRARY"], missing_worker) as converter:
+            with self.assertRaises(MODULE.RenderError) as error:
+                converter.convert("<p>Test</p>")
+        self.assertEqual(5, error.exception.status)
+        self.assertRegex(str(error.exception), r"worker executable ACL \(Windows code [1-9][0-9]*\)")
+
     def test_page_counter_document_and_sticky_cancellation(self):
         html = Path(os.environ["ZHTML2PDF_FIXTURE"]).read_text(encoding="utf-8")
         with MODULE.ZHtml2Pdf(

@@ -70,6 +70,8 @@ allowed. On Windows, the AppContainer SID is part of the process token and
 creation fails explicitly if AppContainer launch is unavailable. The worker
 rechecks that its token is non-elevated and `TokenIsAppContainer` before joining
 the mandatory Job Object.
+AppContainer launch failures include the failed setup stage and its Windows
+error code in the render diagnostic.
 
 The worker receives a minimal environment. Its credential-bearing request JSON
 is removed before rendering. HTML input and explicitly supplied stylesheet,

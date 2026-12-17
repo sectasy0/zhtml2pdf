@@ -107,7 +107,9 @@ static inline long syscall(long number, ...) {
 int zhtml2pdf_appcontainer_start(
     const char *executable_path,
     const char *directory_path,
-    void **context_out);
+    void **context_out,
+    const char **failure_stage,
+    unsigned long *failure_code);
 void *zhtml2pdf_appcontainer_process(void *context);
 int zhtml2pdf_appcontainer_wait(void *context, unsigned long timeout_ms);
 int zhtml2pdf_appcontainer_exit_code(void *context, unsigned long *code_out);
