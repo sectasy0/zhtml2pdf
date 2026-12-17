@@ -146,21 +146,45 @@ static WCHAR *build_environment(const WCHAR *directory) {
         SetLastError(ERROR_INSUFFICIENT_BUFFER);
         return NULL;
     }
+    /* AppContainer creation needs LOCALAPPDATA, which Windows redirects to its profile. */
+    SetLastError(ERROR_SUCCESS);
+    DWORD local_length = GetEnvironmentVariableW(L"LOCALAPPDATA", NULL, 0);
+    if (!local_length) {
+        if (GetLastError() == ERROR_SUCCESS) SetLastError(ERROR_ENVVAR_NOT_FOUND);
+        return NULL;
+    }
+    WCHAR *local_appdata = (WCHAR *)HeapAlloc(
+        GetProcessHeap(), 0, (SIZE_T)local_length * sizeof(WCHAR));
+    if (!local_appdata) {
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return NULL;
+    }
+    SetLastError(ERROR_SUCCESS);
+    DWORD local_copied = GetEnvironmentVariableW(L"LOCALAPPDATA", local_appdata, local_length);
+    if (!local_copied || local_copied >= local_length) {
+        DWORD reason = local_copied ? ERROR_INSUFFICIENT_BUFFER : GetLastError();
+        if (reason == ERROR_SUCCESS) reason = ERROR_ENVVAR_NOT_FOUND;
+        HeapFree(GetProcessHeap(), 0, local_appdata);
+        SetLastError(reason);
+        return NULL;
+    }
     DWORD path_length = GetEnvironmentVariableW(L"PATH", NULL, 0);
     if (!path_length) path_length = 1;
     WCHAR *search_path = (WCHAR *)HeapAlloc(
         GetProcessHeap(), HEAP_ZERO_MEMORY, (SIZE_T)path_length * sizeof(WCHAR));
     if (!search_path) {
+        HeapFree(GetProcessHeap(), 0, local_appdata);
         SetLastError(ERROR_NOT_ENOUGH_MEMORY);
         return NULL;
     }
     if (path_length > 1)
         GetEnvironmentVariableW(L"PATH", search_path, path_length);
-    size_t capacity = 72 + wcslen(directory) * 2 + root_length + path_length;
+    size_t capacity = 72 + wcslen(directory) * 2 + root_length + path_length + local_length;
     WCHAR *environment = (WCHAR *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY,
                                              capacity * sizeof(WCHAR));
     if (!environment) {
         HeapFree(GetProcessHeap(), 0, search_path);
+        HeapFree(GetProcessHeap(), 0, local_appdata);
         SetLastError(ERROR_NOT_ENOUGH_MEMORY);
         return NULL;
     }
@@ -169,6 +193,7 @@ static WCHAR *build_environment(const WCHAR *directory) {
     const WCHAR *entries[][2] = {
         { L"HOME=", directory },
         { L"LANG=", L"C.UTF-8" },
+        { L"LOCALAPPDATA=", local_appdata },
         { L"PATH=", search_path },
         { L"SystemRoot=", system_root },
         { L"TMPDIR=", directory },
@@ -180,6 +205,7 @@ static WCHAR *build_environment(const WCHAR *directory) {
     }
     *cursor = L'\0';
     HeapFree(GetProcessHeap(), 0, search_path);
+    HeapFree(GetProcessHeap(), 0, local_appdata);
     return environment;
 }
 

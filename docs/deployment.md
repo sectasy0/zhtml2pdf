@@ -73,7 +73,9 @@ the mandatory Job Object.
 AppContainer launch failures include the failed setup stage and its Windows
 error code in the render diagnostic.
 
-The worker receives a minimal environment. Its credential-bearing request JSON
+The worker receives a minimal environment. On Windows, the parent must provide
+`SystemRoot` and `LOCALAPPDATA`; Windows redirects the latter to the AppContainer
+profile. Its credential-bearing request JSON
 is removed before rendering. HTML input and explicitly supplied stylesheet,
 image and font resources are snapshotted. Local image files are disabled; use
 data images, inline SVG or the in-memory resource bundle API.

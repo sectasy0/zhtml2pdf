@@ -1,12 +1,184 @@
 #include "../src/appcontainer.c"
 #include <stdio.h>
 
-int main(void) {
+static int child_check(void) {
+    HANDLE token = NULL;
+    DWORD is_appcontainer = 0, size = 0;
+    WCHAR local_appdata[MAX_PATH];
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return 1;
+    BOOL queried = GetTokenInformation(token, TokenIsAppContainer, &is_appcontainer,
+                                       sizeof(is_appcontainer), &size);
+    CloseHandle(token);
+    if (!queried || !is_appcontainer) return 2;
+    DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", local_appdata, MAX_PATH);
+    if (!length || length >= MAX_PATH) return 3;
+    SetLastError(ERROR_SUCCESS);
+    if (GetEnvironmentVariableW(L"ZHTML2PDF_TEST_SECRET", NULL, 0) != 0 ||
+        GetLastError() != ERROR_ENVVAR_NOT_FOUND) return 4;
+    HANDLE output = CreateFileW(L"child-local-appdata", GENERIC_WRITE, 0, NULL,
+                                CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (output == INVALID_HANDLE_VALUE) return 5;
+    DWORD written = 0, bytes = (length + 1) * sizeof(WCHAR);
+    BOOL wrote = WriteFile(output, local_appdata, bytes, &written, NULL);
+    CloseHandle(output);
+    if (!wrote || written != bytes) return 6;
+    return 0;
+}
+
+static int test_appcontainer_launch(void) {
+    WCHAR profile[80], temp_path[MAX_PATH], directory[MAX_PATH], self[MAX_PATH];
+    WCHAR *executable = NULL, *output_path = NULL, *environment = NULL, *command = NULL;
+    PSID sid = NULL;
+    LPPROC_THREAD_ATTRIBUTE_LIST attributes = NULL;
+    PROCESS_INFORMATION process = {0};
+    int directory_created = 0, profile_created = 0, attributes_initialized = 0, ok = 0;
+    const char *stage = "test setup";
+    DWORD error = ERROR_SUCCESS;
+
+    DWORD temp_length = GetTempPathW(MAX_PATH, temp_path);
+    if (!temp_length || temp_length >= MAX_PATH ||
+        !GetTempFileNameW(temp_path, L"zhp", 0, directory)) goto done;
+    if (!DeleteFileW(directory) || !CreateDirectoryW(directory, NULL)) goto done;
+    directory_created = 1;
+    DWORD self_length = GetModuleFileNameW(NULL, self, MAX_PATH);
+    if (!self_length || self_length >= MAX_PATH) goto done;
+    executable = append_path(directory, L"test.exe");
+    output_path = append_path(directory, L"child-local-appdata");
+    if (!executable || !output_path) {
+        error = ERROR_NOT_ENOUGH_MEMORY;
+        goto done;
+    }
+    if (!CopyFileW(self, executable, TRUE)) goto done;
+    swprintf_s(profile, 80, L"zhtml2pdf-test-%lu-%llu",
+               GetCurrentProcessId(), (unsigned long long)GetTickCount64());
+    HRESULT hr = CreateAppContainerProfile(profile, L"zhtml2pdf test",
+                                            L"AppContainer launch test", NULL, 0, &sid);
+    if (FAILED(hr)) {
+        stage = "CreateAppContainerProfile";
+        error = (DWORD)hr;
+        goto done;
+    }
+    profile_created = 1;
+    stage = "test directory ACL";
+    error = grant_path_access(directory, sid, GENERIC_ALL, 1);
+    if (error != ERROR_SUCCESS) goto done;
+    stage = "test executable ACL";
+    error = grant_path_access(executable, sid, FILE_GENERIC_READ | FILE_GENERIC_EXECUTE, 0);
+    if (error != ERROR_SUCCESS) goto done;
+    stage = "test environment";
+    if (!SetEnvironmentVariableW(L"ZHTML2PDF_TEST_SECRET", L"must-not-be-inherited")) goto done;
+    environment = build_environment(directory);
+    if (!environment) goto done;
+    size_t command_size = wcslen(executable) + 16;
+    command = (WCHAR *)HeapAlloc(GetProcessHeap(), 0, command_size * sizeof(WCHAR));
+    if (!command) {
+        error = ERROR_NOT_ENOUGH_MEMORY;
+        goto done;
+    }
+    swprintf_s(command, command_size, L"\"%ls\" --child", executable);
+
+    SIZE_T attribute_size = 0;
+    InitializeProcThreadAttributeList(NULL, 1, 0, &attribute_size);
+    attributes = (LPPROC_THREAD_ATTRIBUTE_LIST)HeapAlloc(GetProcessHeap(), 0, attribute_size);
+    if (!attributes) {
+        error = ERROR_NOT_ENOUGH_MEMORY;
+        goto done;
+    }
+    stage = "InitializeProcThreadAttributeList";
+    if (!InitializeProcThreadAttributeList(attributes, 1, 0, &attribute_size)) goto done;
+    attributes_initialized = 1;
+    SECURITY_CAPABILITIES capabilities = {0};
+    capabilities.AppContainerSid = sid;
+    stage = "UpdateProcThreadAttribute";
+    if (!UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
+                                   &capabilities, sizeof(capabilities), NULL, NULL)) goto done;
+    STARTUPINFOEXW startup = {0};
+    startup.StartupInfo.cb = sizeof(startup);
+    startup.lpAttributeList = attributes;
+    stage = "CreateProcessW";
+    if (!CreateProcessW(executable, command, NULL, NULL, FALSE,
+                        CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
+                        environment, directory, &startup.StartupInfo, &process)) goto done;
+    stage = "AppContainer child";
+    DWORD wait = WaitForSingleObject(process.hProcess, 30000);
+    if (wait != WAIT_OBJECT_0) {
+        error = wait == WAIT_TIMEOUT ? ERROR_TIMEOUT : GetLastError();
+        if (!TerminateProcess(process.hProcess, 1) ||
+            WaitForSingleObject(process.hProcess, 5000) != WAIT_OBJECT_0)
+            fprintf(stderr, "failed to terminate AppContainer test child\n");
+        goto done;
+    }
+    DWORD exit_code = 0;
+    if (!GetExitCodeProcess(process.hProcess, &exit_code)) goto done;
+    if (exit_code != 0) {
+        error = exit_code;
+        goto done;
+    }
+    stage = "AppContainer LOCALAPPDATA redirection";
+    WCHAR host_local[MAX_PATH], child_local[MAX_PATH];
+    DWORD host_length = GetEnvironmentVariableW(L"LOCALAPPDATA", host_local, MAX_PATH);
+    if (!host_length || host_length >= MAX_PATH) goto done;
+    HANDLE output = CreateFileW(output_path, GENERIC_READ, FILE_SHARE_READ, NULL,
+                                OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (output == INVALID_HANDLE_VALUE) goto done;
+    DWORD bytes_read = 0;
+    BOOL read = ReadFile(output, child_local, sizeof(child_local), &bytes_read, NULL);
+    CloseHandle(output);
+    if (!read || bytes_read < sizeof(WCHAR) || bytes_read % sizeof(WCHAR) != 0 ||
+        child_local[bytes_read / sizeof(WCHAR) - 1] != L'\0' ||
+        _wcsicmp(host_local, child_local) == 0) {
+        error = ERROR_INVALID_DATA;
+        goto done;
+    }
+    ok = 1;
+
+done:
+    if (!ok) {
+        if (error == ERROR_SUCCESS) error = GetLastError();
+        fprintf(stderr, "%s failed: %lu\n", stage, error);
+    }
+    if (process.hThread) CloseHandle(process.hThread);
+    if (process.hProcess) CloseHandle(process.hProcess);
+    if (attributes_initialized) DeleteProcThreadAttributeList(attributes);
+    if (attributes) HeapFree(GetProcessHeap(), 0, attributes);
+    if (command) HeapFree(GetProcessHeap(), 0, command);
+    if (environment) HeapFree(GetProcessHeap(), 0, environment);
+    if (sid) FreeSid(sid);
+    if (profile_created && FAILED(DeleteAppContainerProfile(profile))) {
+        fprintf(stderr, "DeleteAppContainerProfile failed\n");
+        ok = 0;
+    }
+    if (output_path) {
+        if (directory_created && !DeleteFileW(output_path) && GetLastError() != ERROR_FILE_NOT_FOUND) {
+            fprintf(stderr, "test output cleanup failed: %lu\n", GetLastError());
+            ok = 0;
+        }
+        HeapFree(GetProcessHeap(), 0, output_path);
+    }
+    if (executable) {
+        if (directory_created && !DeleteFileW(executable) && GetLastError() != ERROR_FILE_NOT_FOUND) {
+            fprintf(stderr, "test executable cleanup failed: %lu\n", GetLastError());
+            ok = 0;
+        }
+        HeapFree(GetProcessHeap(), 0, executable);
+    }
+    if (directory_created && !RemoveDirectoryW(directory)) {
+        fprintf(stderr, "test directory cleanup failed: %lu\n", GetLastError());
+        ok = 0;
+    }
+    return ok;
+}
+
+int main(int argc, char **argv) {
+    if (argc == 2 && strcmp(argv[1], "--child") == 0) return child_check();
+    if (!test_appcontainer_launch()) return 1;
     const WCHAR *directory = L"C:\\isolated job";
     const WCHAR *search_path = L"C:\\worker\\bin;C:\\other path";
     const WCHAR *system_root = L"C:\\Windows";
+    const WCHAR *local_appdata = L"C:\\user\\AppData\\Local";
     if (!SetEnvironmentVariableW(L"PATH", search_path) ||
-        !SetEnvironmentVariableW(L"SystemRoot", system_root)) {
+        !SetEnvironmentVariableW(L"SystemRoot", system_root) ||
+        !SetEnvironmentVariableW(L"LOCALAPPDATA", local_appdata)) {
         fprintf(stderr, "setting test environment failed: %lu\n", GetLastError());
         return 1;
     }
@@ -16,8 +188,8 @@ int main(void) {
         return 1;
     }
 
-    const WCHAR *expected[] = { L"HOME=", L"LANG=", L"PATH=", L"SystemRoot=", L"TMPDIR=" };
-    const WCHAR *values[] = { directory, L"C.UTF-8", search_path, system_root, directory };
+    const WCHAR *expected[] = { L"HOME=", L"LANG=", L"LOCALAPPDATA=", L"PATH=", L"SystemRoot=", L"TMPDIR=" };
+    const WCHAR *values[] = { directory, L"C.UTF-8", local_appdata, search_path, system_root, directory };
     const WCHAR *previous = NULL;
     const WCHAR *cursor = environment;
     int ok = 1;
@@ -42,5 +214,16 @@ int main(void) {
         ok = 0;
     }
     HeapFree(GetProcessHeap(), 0, environment);
+    if (!SetEnvironmentVariableW(L"LOCALAPPDATA", NULL)) {
+        fprintf(stderr, "removing test LOCALAPPDATA failed: %lu\n", GetLastError());
+        return 1;
+    }
+    SetLastError(ERROR_SUCCESS);
+    environment = build_environment(directory);
+    if (environment || GetLastError() != ERROR_ENVVAR_NOT_FOUND) {
+        fprintf(stderr, "missing LOCALAPPDATA was not reported\n");
+        if (environment) HeapFree(GetProcessHeap(), 0, environment);
+        ok = 0;
+    }
     return ok ? 0 : 1;
 }
