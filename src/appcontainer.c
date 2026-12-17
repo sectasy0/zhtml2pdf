@@ -19,6 +19,7 @@ typedef struct {
 
 static SRWLOCK acl_lock = SRWLOCK_INIT;
 static int modules_granted;
+static WCHAR *granted_runtime_root;
 
 static void report_failure(const char **stage_out, unsigned long *code_out,
                            const char *stage, DWORD code) {
@@ -122,6 +123,62 @@ static int grant_loaded_modules(PSID sid, const char **failure_stage,
     if (ok) modules_granted = 1;
     ReleaseSRWLockExclusive(&acl_lock);
     return ok;
+}
+
+static int grant_configured_runtime(PSID sid, const char **failure_stage,
+                                    unsigned long *failure_code) {
+    SetLastError(ERROR_SUCCESS);
+    DWORD length = GetEnvironmentVariableW(L"ZHTML2PDF_WINDOWS_RUNTIME_ROOT", NULL, 0);
+    if (!length) {
+        DWORD status = GetLastError();
+        if (status == ERROR_ENVVAR_NOT_FOUND) return 1;
+        report_failure(failure_stage, failure_code, "runtime root environment",
+                       status == ERROR_SUCCESS ? ERROR_INVALID_PARAMETER : status);
+        return 0;
+    }
+    WCHAR *path = (WCHAR *)HeapAlloc(GetProcessHeap(), 0, (SIZE_T)length * sizeof(WCHAR));
+    if (!path) {
+        report_failure(failure_stage, failure_code, "runtime root allocation", ERROR_NOT_ENOUGH_MEMORY);
+        return 0;
+    }
+    DWORD copied = GetEnvironmentVariableW(L"ZHTML2PDF_WINDOWS_RUNTIME_ROOT", path, length);
+    if (!copied || copied >= length) {
+        DWORD status = copied ? ERROR_INSUFFICIENT_BUFFER : GetLastError();
+        report_failure(failure_stage, failure_code, "runtime root environment",
+                       status == ERROR_SUCCESS ? ERROR_INVALID_PARAMETER : status);
+        HeapFree(GetProcessHeap(), 0, path);
+        return 0;
+    }
+    if (!((copied >= 3 && path[1] == L':' && (path[2] == L'\\' || path[2] == L'/')) ||
+          (copied >= 3 && path[0] == L'\\' && path[1] == L'\\'))) {
+        report_failure(failure_stage, failure_code, "runtime root must be absolute", ERROR_INVALID_NAME);
+        HeapFree(GetProcessHeap(), 0, path);
+        return 0;
+    }
+    DWORD attributes = GetFileAttributesW(path);
+    if (attributes == INVALID_FILE_ATTRIBUTES || !(attributes & FILE_ATTRIBUTE_DIRECTORY)) {
+        DWORD status = attributes == INVALID_FILE_ATTRIBUTES ? GetLastError() : ERROR_DIRECTORY;
+        report_failure(failure_stage, failure_code, "runtime root directory", status);
+        HeapFree(GetProcessHeap(), 0, path);
+        return 0;
+    }
+    AcquireSRWLockExclusive(&acl_lock);
+    DWORD status = ERROR_SUCCESS;
+    if (!granted_runtime_root || _wcsicmp(granted_runtime_root, path) != 0) {
+        status = grant_path_access(path, sid, FILE_GENERIC_READ | FILE_GENERIC_EXECUTE, 1);
+        if (status == ERROR_SUCCESS) {
+            if (granted_runtime_root) HeapFree(GetProcessHeap(), 0, granted_runtime_root);
+            granted_runtime_root = path;
+            path = NULL;
+        }
+    }
+    ReleaseSRWLockExclusive(&acl_lock);
+    if (path) HeapFree(GetProcessHeap(), 0, path);
+    if (status != ERROR_SUCCESS) {
+        report_failure(failure_stage, failure_code, "runtime root ACL", status);
+        return 0;
+    }
+    return 1;
 }
 
 static WCHAR *append_path(const WCHAR *directory, const WCHAR *name) {
@@ -261,7 +318,8 @@ int zhtml2pdf_appcontainer_start(const char *executable_path,
             report_failure(failure_stage, failure_code, "request ACL", status);
     }
     HeapFree(GetProcessHeap(), 0, request);
-    if (status != ERROR_SUCCESS || !grant_loaded_modules(sid, failure_stage, failure_code))
+    if (status != ERROR_SUCCESS || !grant_loaded_modules(sid, failure_stage, failure_code) ||
+        !grant_configured_runtime(sid, failure_stage, failure_code))
         goto profile_failed;
     WCHAR *command = (WCHAR *)HeapAlloc(
         GetProcessHeap(), 0,

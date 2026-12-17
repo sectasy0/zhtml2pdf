@@ -31,6 +31,13 @@ access to the loaded native dependency modules and their runtime package root,
 and full access only to the private job directory. With no networking
 capabilities, the worker cannot establish network connections. The package
 profile is stable so dependency ACL entries do not accumulate per render.
+When runtime dependencies are outside the loaded modules' package roots, set
+`ZHTML2PDF_WINDOWS_RUNTIME_ROOT` in the parent to their trusted absolute package
+root before rendering. The worker SID receives inheritable read/execute access
+to that entire directory tree; do not point it at secrets or unrelated data.
+The directory must include both runtime DLLs and any supporting data they need,
+and its DLL directory must also be on `PATH`. Previously granted access is not
+revoked when this variable changes.
 
 ## Default policy
 
@@ -78,9 +85,7 @@ the worker's static imports and probes their runtime DLLs in an AppContainer.
 It logs file-access and `LoadLibrary` error codes; error 126 may refer to a
 transitive dependency, and dynamic loads are not covered. The probe launches a
 separate process and may not reproduce every detail of the original failure.
-On the disposable CI runner only, it then grants the worker SID access to the
-MSYS2 runtime root and repeats the smoke test to check the ACL hypothesis. The
-original smoke-test failure remains a CI failure.
+It also prints the worker's Windows Application Error event if one is available.
 
 The worker receives a minimal environment. On Windows, the parent must provide
 `SystemRoot` and `LOCALAPPDATA`; Windows redirects the latter to the AppContainer

@@ -1,6 +1,59 @@
 #include "../src/appcontainer.c"
 #include <stdio.h>
 
+static int test_runtime_root(void) {
+    WCHAR temp[MAX_PATH], directory[MAX_PATH], profile[80];
+    PSID sid = NULL;
+    PSECURITY_DESCRIPTOR descriptor = NULL;
+    PACL acl = NULL;
+    int created = 0, profile_created = 0, ok = 0;
+    const char *stage = NULL;
+    unsigned long error = 0;
+    DWORD length = GetTempPathW(MAX_PATH, temp);
+    if (!length || length >= MAX_PATH || !GetTempFileNameW(temp, L"zhr", 0, directory) ||
+        !DeleteFileW(directory) || !CreateDirectoryW(directory, NULL)) goto done;
+    created = 1;
+    swprintf_s(profile, 80, L"zhtml2pdf-runtime-test-%lu-%llu",
+               GetCurrentProcessId(), (unsigned long long)GetTickCount64());
+    if (FAILED(CreateAppContainerProfile(profile, L"zhtml2pdf runtime test",
+                                         L"Runtime ACL test", NULL, 0, &sid))) goto done;
+    profile_created = 1;
+    if (!SetEnvironmentVariableW(L"ZHTML2PDF_WINDOWS_RUNTIME_ROOT", NULL) ||
+        !grant_configured_runtime(sid, &stage, &error)) goto done;
+    if (!SetEnvironmentVariableW(L"ZHTML2PDF_WINDOWS_RUNTIME_ROOT", L"relative")) goto done;
+    if (grant_configured_runtime(sid, &stage, &error) || error != ERROR_INVALID_NAME) goto done;
+    if (!SetEnvironmentVariableW(L"ZHTML2PDF_WINDOWS_RUNTIME_ROOT", directory)) goto done;
+    if (!grant_configured_runtime(sid, &stage, &error)) goto done;
+    error = GetNamedSecurityInfoW(directory, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION,
+                                  NULL, NULL, &acl, NULL, &descriptor);
+    if (error != ERROR_SUCCESS) goto done;
+    int found = 0;
+    for (DWORD i = 0; i < acl->AceCount; ++i) {
+        ACCESS_ALLOWED_ACE *ace = NULL;
+        if (!GetAce(acl, i, (void **)&ace)) goto done;
+        if (ace->Header.AceType == ACCESS_ALLOWED_ACE_TYPE &&
+            EqualSid(&ace->SidStart, sid) &&
+            (ace->Mask & (FILE_GENERIC_READ | FILE_GENERIC_EXECUTE)) ==
+                (FILE_GENERIC_READ | FILE_GENERIC_EXECUTE) &&
+            (ace->Header.AceFlags & (OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE)) ==
+                (OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE)) {
+            found = 1;
+            break;
+        }
+    }
+    if (!found) goto done;
+    ok = 1;
+done:
+    if (!ok) fprintf(stderr, "runtime root ACL test failed at %s: %lu\n",
+                     stage ? stage : "setup or ACL verification", error);
+    if (!SetEnvironmentVariableW(L"ZHTML2PDF_WINDOWS_RUNTIME_ROOT", NULL)) ok = 0;
+    if (descriptor) LocalFree(descriptor);
+    if (sid) FreeSid(sid);
+    if (profile_created && FAILED(DeleteAppContainerProfile(profile))) ok = 0;
+    if (created && !RemoveDirectoryW(directory)) ok = 0;
+    return ok;
+}
+
 static int child_check(void) {
     HANDLE token = NULL;
     DWORD is_appcontainer = 0, size = 0;
@@ -15,6 +68,19 @@ static int child_check(void) {
     SetLastError(ERROR_SUCCESS);
     if (GetEnvironmentVariableW(L"ZHTML2PDF_TEST_SECRET", NULL, 0) != 0 ||
         GetLastError() != ERROR_ENVVAR_NOT_FOUND) return 4;
+    WCHAR runtime_file[MAX_PATH];
+    HANDLE runtime_path = CreateFileW(L"runtime-path", GENERIC_READ, FILE_SHARE_READ, NULL,
+                                      OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (runtime_path == INVALID_HANDLE_VALUE) return 7;
+    DWORD read_bytes = 0;
+    BOOL read = ReadFile(runtime_path, runtime_file, sizeof(runtime_file), &read_bytes, NULL);
+    CloseHandle(runtime_path);
+    if (!read || read_bytes < sizeof(WCHAR) || read_bytes % sizeof(WCHAR) ||
+        runtime_file[read_bytes / sizeof(WCHAR) - 1] != L'\0') return 8;
+    HANDLE runtime = CreateFileW(runtime_file, GENERIC_READ, FILE_SHARE_READ, NULL,
+                                 OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (runtime == INVALID_HANDLE_VALUE) return 9;
+    CloseHandle(runtime);
     HANDLE output = CreateFileW(L"child-local-appdata", GENERIC_WRITE, 0, NULL,
                                 CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
     if (output == INVALID_HANDLE_VALUE) return 5;
@@ -26,12 +92,13 @@ static int child_check(void) {
 }
 
 static int test_appcontainer_launch(void) {
-    WCHAR profile[80], temp_path[MAX_PATH], directory[MAX_PATH], self[MAX_PATH];
-    WCHAR *executable = NULL, *output_path = NULL, *environment = NULL, *command = NULL;
+    WCHAR profile[80], temp_path[MAX_PATH], directory[MAX_PATH], runtime_root[MAX_PATH], self[MAX_PATH];
+    WCHAR *executable = NULL, *output_path = NULL, *runtime_path = NULL, *runtime_file = NULL;
+    WCHAR *environment = NULL, *command = NULL;
     PSID sid = NULL;
     LPPROC_THREAD_ATTRIBUTE_LIST attributes = NULL;
     PROCESS_INFORMATION process = {0};
-    int directory_created = 0, profile_created = 0, attributes_initialized = 0, ok = 0;
+    int directory_created = 0, runtime_created = 0, profile_created = 0, attributes_initialized = 0, ok = 0;
     const char *stage = "test setup";
     DWORD error = ERROR_SUCCESS;
 
@@ -40,14 +107,28 @@ static int test_appcontainer_launch(void) {
         !GetTempFileNameW(temp_path, L"zhp", 0, directory)) goto done;
     if (!DeleteFileW(directory) || !CreateDirectoryW(directory, NULL)) goto done;
     directory_created = 1;
+    if (!GetTempFileNameW(temp_path, L"zrd", 0, runtime_root) ||
+        !DeleteFileW(runtime_root) || !CreateDirectoryW(runtime_root, NULL)) goto done;
+    runtime_created = 1;
     DWORD self_length = GetModuleFileNameW(NULL, self, MAX_PATH);
     if (!self_length || self_length >= MAX_PATH) goto done;
     executable = append_path(directory, L"test.exe");
     output_path = append_path(directory, L"child-local-appdata");
-    if (!executable || !output_path) {
+    runtime_path = append_path(directory, L"runtime-path");
+    runtime_file = append_path(runtime_root, L"runtime.dat");
+    if (!executable || !output_path || !runtime_path || !runtime_file) {
         error = ERROR_NOT_ENOUGH_MEMORY;
         goto done;
     }
+    HANDLE fixture = CreateFileW(runtime_file, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (fixture == INVALID_HANDLE_VALUE) goto done;
+    CloseHandle(fixture);
+    fixture = CreateFileW(runtime_path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (fixture == INVALID_HANDLE_VALUE) goto done;
+    DWORD bytes = (DWORD)((wcslen(runtime_file) + 1) * sizeof(WCHAR)), written = 0;
+    BOOL wrote = WriteFile(fixture, runtime_file, bytes, &written, NULL);
+    CloseHandle(fixture);
+    if (!wrote || written != bytes) goto done;
     if (!CopyFileW(self, executable, TRUE)) goto done;
     swprintf_s(profile, 80, L"zhtml2pdf-test-%lu-%llu",
                GetCurrentProcessId(), (unsigned long long)GetTickCount64());
@@ -59,6 +140,9 @@ static int test_appcontainer_launch(void) {
         goto done;
     }
     profile_created = 1;
+    stage = "configured runtime ACL";
+    if (!SetEnvironmentVariableW(L"ZHTML2PDF_WINDOWS_RUNTIME_ROOT", runtime_root) ||
+        !grant_configured_runtime(sid, &stage, &error)) goto done;
     stage = "test directory ACL";
     error = grant_path_access(directory, sid, GENERIC_ALL, 1);
     if (error != ERROR_SUCCESS) goto done;
@@ -139,6 +223,7 @@ done:
     }
     if (process.hThread) CloseHandle(process.hThread);
     if (process.hProcess) CloseHandle(process.hProcess);
+    if (!SetEnvironmentVariableW(L"ZHTML2PDF_WINDOWS_RUNTIME_ROOT", NULL)) ok = 0;
     if (attributes_initialized) DeleteProcThreadAttributeList(attributes);
     if (attributes) HeapFree(GetProcessHeap(), 0, attributes);
     if (command) HeapFree(GetProcessHeap(), 0, command);
@@ -155,6 +240,15 @@ done:
         }
         HeapFree(GetProcessHeap(), 0, output_path);
     }
+    if (runtime_path) {
+        if (directory_created && !DeleteFileW(runtime_path) && GetLastError() != ERROR_FILE_NOT_FOUND) ok = 0;
+        HeapFree(GetProcessHeap(), 0, runtime_path);
+    }
+    if (runtime_file) {
+        if (runtime_created && !DeleteFileW(runtime_file) && GetLastError() != ERROR_FILE_NOT_FOUND) ok = 0;
+        HeapFree(GetProcessHeap(), 0, runtime_file);
+    }
+    if (runtime_created && !RemoveDirectoryW(runtime_root)) ok = 0;
     if (executable) {
         if (directory_created && !DeleteFileW(executable) && GetLastError() != ERROR_FILE_NOT_FOUND) {
             fprintf(stderr, "test executable cleanup failed: %lu\n", GetLastError());
@@ -171,6 +265,7 @@ done:
 
 int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "--child") == 0) return child_check();
+    if (!test_runtime_root()) return 1;
     if (!test_appcontainer_launch()) return 1;
     const WCHAR *directory = L"C:\\isolated job";
     const WCHAR *search_path = L"C:\\worker\\bin;C:\\other path";

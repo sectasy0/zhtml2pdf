@@ -53,32 +53,8 @@ static int child_probe(void) {
 
 int main(int argc, char **argv) {
     if (argc == 2) return child_probe();
-    if (argc == 3 && strcmp(argv[1], "--grant-runtime") == 0) {
-        WCHAR *runtime = utf8_to_wide(argv[2]);
-        PSID sid = NULL;
-        if (!runtime) {
-            fprintf(stderr, "runtime path conversion failed: %lu\n", GetLastError());
-            return 1;
-        }
-        HRESULT result = DeriveAppContainerSidFromAppContainerName(L"zhtml2pdf-worker-v1", &sid);
-        if (FAILED(result)) {
-            fprintf(stderr, "DeriveAppContainerSidFromAppContainerName failed: 0x%08lx\n",
-                    (unsigned long)result);
-            HeapFree(GetProcessHeap(), 0, runtime);
-            return 1;
-        }
-        DWORD status = grant_path_access(runtime, sid, FILE_GENERIC_READ | FILE_GENERIC_EXECUTE, 1);
-        FreeSid(sid);
-        HeapFree(GetProcessHeap(), 0, runtime);
-        if (status != ERROR_SUCCESS) {
-            fprintf(stderr, "runtime root ACL experiment failed: %lu\n", status);
-            return 1;
-        }
-        printf("Granted the worker SID read/execute access to the CI runtime root.\n");
-        return 0;
-    }
     if (argc != 3 || strcmp(argv[1], "--parent") != 0) {
-        fprintf(stderr, "usage: dll-probe.exe --parent JOB_DIRECTORY | --grant-runtime RUNTIME_ROOT\n");
+        fprintf(stderr, "usage: dll-probe.exe --parent JOB_DIRECTORY\n");
         return 1;
     }
     WCHAR self[MAX_PATH];
