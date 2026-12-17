@@ -165,26 +165,17 @@ static WCHAR *build_environment(const WCHAR *directory) {
         return NULL;
     }
     WCHAR *cursor = environment;
-    const WCHAR *entries[] = {
-        L"LANG=C.UTF-8",
-        L"HOME=",
-        L"TMPDIR=",
-        L"SystemRoot=",
-        L"PATH=",
+    /* CreateProcessW requires environment entries sorted by name, case-insensitively. */
+    const WCHAR *entries[][2] = {
+        { L"HOME=", directory },
+        { L"LANG=", L"C.UTF-8" },
+        { L"PATH=", search_path },
+        { L"SystemRoot=", system_root },
+        { L"TMPDIR=", directory },
     };
-    for (size_t index = 0; index < 5; ++index) {
-        if (index == 1 || index == 2) {
-            wcscpy(cursor, entries[index]);
-            wcscat(cursor, directory);
-        } else if (index == 3) {
-            wcscpy(cursor, entries[index]);
-            wcscat(cursor, system_root);
-        } else if (index == 4) {
-            wcscpy(cursor, entries[index]);
-            wcscat(cursor, search_path);
-        } else {
-            wcscpy(cursor, entries[index]);
-        }
+    for (size_t index = 0; index < sizeof(entries) / sizeof(entries[0]); ++index) {
+        wcscpy(cursor, entries[index][0]);
+        wcscat(cursor, entries[index][1]);
         cursor += wcslen(cursor) + 1;
     }
     *cursor = L'\0';

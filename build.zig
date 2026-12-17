@@ -82,6 +82,23 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&run_temporary_tests.step);
     test_step.dependOn(&run_css_syntax_tests.step);
     test_step.dependOn(&run_media_tests.step);
+    if (target.result.os.tag == .windows) {
+        const environment_module = b.createModule(.{
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        });
+        environment_module.addCSourceFile(.{
+            .file = b.path("tests/appcontainer_environment.c"),
+            .flags = &.{"-std=c11"},
+        });
+        for ([_][]const u8{ "userenv", "advapi32", "psapi" }) |library|
+            environment_module.linkSystemLibrary(library, .{ .use_pkg_config = .no });
+        const environment_test = b.addExecutable(.{ .name = "appcontainer-environment-test", .root_module = environment_module });
+        const run_environment_test = b.addRunArtifact(environment_test);
+        run_environment_test.stdio = .inherit;
+        test_step.dependOn(&run_environment_test.step);
+    }
 
     const native_cflags = if (target.result.os.tag == .windows) pkgConfigCflags(b, &native_packages) else null;
     const webkit_cflags = if (target.result.os.tag == .windows) pkgConfigCflags(b, &.{webkit_package}) else null;
