@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 
 
 IMPORT = re.compile(r"^Import table entry for (.+):$", re.MULTILINE)
@@ -59,13 +60,13 @@ def main():
         print(f"Not found in runtime bin or System32: {name} (imported by {', '.join(sources)})", flush=True)
     if not imports:
         raise RuntimeError("no runtime imports found; DLL probe would be inconclusive")
-    job = output / "dll-probe-job"
-    job.mkdir()
-    (job / "request.json").write_text("{}", encoding="ascii")
-    with (job / "imports.txt").open("w", encoding="utf-8", newline="\n") as manifest:
-        for name, path in sorted(imports.values()):
-            manifest.write(f"{name}\t{path}\n")
-    subprocess.run([str(output / "dll-probe.exe"), "--parent", str(job)], check=True)
+    with tempfile.TemporaryDirectory(prefix="dll-probe-job-", dir=output) as directory:
+        job = Path(directory)
+        (job / "request.json").write_text("{}", encoding="ascii")
+        with (job / "imports.txt").open("w", encoding="utf-8", newline="\n") as manifest:
+            for name, path in sorted(imports.values()):
+                manifest.write(f"{name}\t{path}\n")
+        subprocess.run([str(output / "dll-probe.exe"), "--parent", str(job)], check=True)
 
 
 if __name__ == "__main__":

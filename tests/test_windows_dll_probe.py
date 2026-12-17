@@ -4,6 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import windows_dll_probe
 from windows_dll_probe import collect_imports
 
 
@@ -33,6 +34,34 @@ class WindowsDllProbeTests(unittest.TestCase):
             self.assertEqual({"a.dll", "b.dll"}, set(found))
             self.assertEqual({"missing.dll": ["a.dll"]}, unresolved)
             self.assertEqual(3, run.call_count)
+
+    def test_probe_uses_fresh_job_despite_cached_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory).resolve()
+            cached = output / "dll-probe-job"
+            cached.mkdir()
+            marker = cached / "existing"
+            marker.write_text("unchanged", encoding="ascii")
+            library = output / "a.dll"
+            jobs = []
+
+            def run_probe(args, **kwargs):
+                job = Path(args[-1])
+                self.assertEqual(output, job.parent)
+                self.assertEqual("{}", (job / "request.json").read_text(encoding="ascii"))
+                self.assertEqual(f"a.dll\t{library}\n", (job / "imports.txt").read_text(encoding="utf-8"))
+                jobs.append(job)
+
+            with patch("windows_dll_probe.collect_imports", return_value=({"a.dll": ("a.dll", library)}, {})), \
+                 patch("windows_dll_probe.subprocess.run", side_effect=run_probe), \
+                 patch("sys.argv", ["probe", str(output / "worker.exe"), str(output), str(output)]), \
+                 patch.dict("os.environ", {"SystemRoot": str(output)}):
+                windows_dll_probe.main()
+                windows_dll_probe.main()
+
+            self.assertEqual(2, len(jobs))
+            self.assertTrue(all(not job.exists() for job in jobs))
+            self.assertEqual("unchanged", marker.read_text(encoding="ascii"))
 
 
 if __name__ == "__main__":
