@@ -1,5 +1,7 @@
 const std = @import("std");
 
+const native_packages = [_][]const u8{ "libxml-2.0", "pangocairo", "pangoft2", "cairo", "libqpdf", "librsvg-2.0", "gtk+-3.0", "fontconfig" };
+
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
@@ -81,14 +83,14 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&run_css_syntax_tests.step);
     test_step.dependOn(&run_media_tests.step);
 
+    const native_cflags = if (target.result.os.tag == .windows) pkgConfigCflags(b, &native_packages) else null;
+    const webkit_cflags = if (target.result.os.tag == .windows) pkgConfigCflags(b, &.{webkit_package}) else null;
     const native_bindings = b.addTranslateC(.{
         .root_source_file = b.path("src/native.h"),
         .target = target,
         .optimize = optimize,
     });
-    inline for (.{ "libxml-2.0", "pangocairo", "pangoft2", "cairo", "libqpdf", "librsvg-2.0", "gtk+-3.0", "fontconfig" }) |package| {
-        native_bindings.linkSystemLibrary(package, .{ .use_pkg_config = .yes });
-    }
+    configureTranslation(native_bindings, native_cflags, &native_packages);
     const worker_module = b.createModule(.{
         .root_source_file = b.path("src/worker.zig"),
         .target = target,
@@ -96,7 +98,7 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
         .imports = &.{.{ .name = "c", .module = native_bindings.createModule() }},
     });
-    inline for (.{ "libxml-2.0", "pangocairo", "pangoft2", "cairo", "libqpdf", "librsvg-2.0", "gtk+-3.0", "fontconfig" }) |package| {
+    for (native_packages) |package| {
         worker_module.linkSystemLibrary(package, .{ .use_pkg_config = .yes });
     }
     const worker = b.addExecutable(.{ .name = "zhtml2pdf", .root_module = worker_module });
@@ -117,7 +119,7 @@ pub fn build(b: *std.Build) void {
             "pub const bytes = @embedFile(\"zhtml2pdf\");\n",
     );
 
-    const production_modules = rendererModules(b, target, optimize, sanitize_thread, enable_webkit, webkit_package);
+    const production_modules = rendererModules(b, target, optimize, sanitize_thread, enable_webkit, webkit_package, native_cflags, webkit_cflags);
     const lib_module = production_modules.api;
     lib_module.addAnonymousImport("embedded_worker", .{
         .root_source_file = embedded_worker_source,
@@ -140,7 +142,7 @@ pub fn build(b: *std.Build) void {
         .sanitize_thread = sanitize_thread,
         .imports = &.{.{ .name = "c", .module = native_bindings.createModule() }},
     });
-    inline for (.{ "libxml-2.0", "pangocairo", "pangoft2", "cairo", "libqpdf", "librsvg-2.0", "gtk+-3.0", "fontconfig" }) |package| {
+    for (native_packages) |package| {
         prism_module.linkSystemLibrary(package, .{ .use_pkg_config = .yes });
     }
     const prism = b.addExecutable(.{ .name = "zhtml2pdf-prism", .root_module = prism_module });
@@ -156,7 +158,7 @@ pub fn build(b: *std.Build) void {
         .dependOn(&b.addInstallArtifact(prism, .{}).step);
 
     // Comparison tests opt in independently of the installed production library.
-    const comparison_modules = rendererModules(b, target, optimize, sanitize_thread, true, webkit_package);
+    const comparison_modules = rendererModules(b, target, optimize, sanitize_thread, true, webkit_package, native_cflags, webkit_cflags);
     comparison_modules.api.addAnonymousImport("embedded_worker", .{
         .root_source_file = embedded_worker_source,
         .target = target,
@@ -266,6 +268,8 @@ fn rendererModules(
     sanitize_thread: bool,
     webkit: bool,
     webkit_package: []const u8,
+    native_cflags: ?PkgConfigCflags,
+    webkit_cflags: ?PkgConfigCflags,
 ) struct { api: *std.Build.Module, c: *std.Build.Module } {
     const bindings = b.addTranslateC(.{
         .root_source_file = b.path(if (webkit) "src/c.h" else "src/native.h"),
@@ -285,15 +289,51 @@ fn rendererModules(
     });
     api.addOptions("build_options", options);
     addNativeCompatibilitySource(b, api, target);
-    inline for (.{ "libxml-2.0", "pangocairo", "pangoft2", "cairo", "libqpdf", "librsvg-2.0", "gtk+-3.0", "fontconfig" }) |package| {
-        bindings.linkSystemLibrary(package, .{ .use_pkg_config = .yes });
+    configureTranslation(bindings, native_cflags, &native_packages);
+    for (native_packages) |package| {
         api.linkSystemLibrary(package, .{ .use_pkg_config = .yes });
     }
     if (webkit) {
-        bindings.linkSystemLibrary(webkit_package, .{ .use_pkg_config = .yes });
+        configureTranslation(bindings, webkit_cflags, &.{webkit_package});
         api.linkSystemLibrary(webkit_package, .{ .use_pkg_config = .yes });
     }
     return .{ .api = api, .c = c_module };
+}
+
+const PkgConfigCflags = struct {
+    args: []const []const u8,
+    failure: ?*std.Build.Step = null,
+};
+
+fn pkgConfigCflags(b: *std.Build, packages: []const []const u8) PkgConfigCflags {
+    const exe = std.zig.PkgConfig.exe(&b.graph.environ_map);
+    const argv = b.graph.arena.alloc([]const u8, packages.len + 2) catch @panic("OOM");
+    argv[0] = exe;
+    argv[1] = "--cflags";
+    @memcpy(argv[2..], packages);
+    const result = b.runFallible(argv, .{ .stderr_behavior = .ignore });
+    const output = switch (result) {
+        .success => |stdout| stdout,
+        else => {
+            const check = b.addSystemCommand(argv);
+            const failure = b.addFail("pkg-config failed while configuring translate-c; retry the build");
+            failure.step.dependOn(&check.step);
+            return .{ .args = &.{}, .failure = &failure.step };
+        },
+    };
+    const parsed = std.zig.PkgConfig.parse(b.graph.arena, output) catch
+        @panic("invalid pkg-config cflags output");
+    return .{ .args = parsed.cflags };
+}
+
+fn configureTranslation(bindings: *std.Build.Step.TranslateC, cflags: ?PkgConfigCflags, packages: []const []const u8) void {
+    if (cflags) |flags| {
+        // translate-c must not receive the COFF import libraries from pkg-config.
+        bindings.addCFlags(flags.args);
+        if (flags.failure) |failure| bindings.step.dependOn(failure);
+    } else {
+        for (packages) |package| bindings.linkSystemLibrary(package, .{ .use_pkg_config = .yes });
+    }
 }
 
 fn addNativeCompatibilitySource(b: *std.Build, module: *std.Build.Module, target: std.Build.ResolvedTarget) void {

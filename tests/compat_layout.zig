@@ -60,6 +60,7 @@ test "layout compatibility flex wrapping growth shrinking alignment and order" {
         \\<div style="display:flex;width:240pt"><div style="flex:1;min-width:0">Growone</div><div style="flex:2;min-width:0">Growtwo</div></div>
         \\<div style="display:flex;width:100pt"><div style="width:80pt;min-width:0">SmallA</div><div style="width:80pt;min-width:0">SmallB</div></div>
         \\<div style="display:flex;width:200pt;height:60pt;align-items:center;justify-content:center"><div style="width:40pt;height:20pt;order:2">Orderedlast</div><div style="width:40pt;height:20pt;order:1">Orderedfirst</div></div>
+        \\<div style="display:flex;width:200pt"><div style="width:40pt;order:0">Equalfirst</div><div style="width:40pt;order:-1">Earlier</div><div style="width:40pt;order:0">Equalsecond</div><div style="width:40pt;order:1">Later</div></div>
     );
     defer std.testing.allocator.free(bbox);
     try std.testing.expectApproxEqAbs(@as(f64, 80), try coordinate(bbox, "Wraptwo", "xMin"), 0.1);
@@ -69,6 +70,10 @@ test "layout compatibility flex wrapping growth shrinking alignment and order" {
     try std.testing.expectApproxEqAbs(@as(f64, 50), try coordinate(bbox, "SmallB", "xMin"), 0.1);
     try std.testing.expectApproxEqAbs(@as(f64, 60), try coordinate(bbox, "Orderedfirst", "xMin"), 0.1);
     try std.testing.expectApproxEqAbs(@as(f64, 100), try coordinate(bbox, "Orderedlast", "xMin"), 0.1);
+    try std.testing.expectApproxEqAbs(@as(f64, 0), try coordinate(bbox, "Earlier", "xMin"), 0.1);
+    try std.testing.expectApproxEqAbs(@as(f64, 40), try coordinate(bbox, "Equalfirst", "xMin"), 0.1);
+    try std.testing.expectApproxEqAbs(@as(f64, 80), try coordinate(bbox, "Equalsecond", "xMin"), 0.1);
+    try std.testing.expectApproxEqAbs(@as(f64, 120), try coordinate(bbox, "Later", "xMin"), 0.1);
 }
 
 test "layout compatibility grid distributes definite-height rows and handles an empty grid" {

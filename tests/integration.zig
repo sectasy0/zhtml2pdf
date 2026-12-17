@@ -215,6 +215,39 @@ test "production worker rejects deeply nested layout without crashing" {
     try std.testing.expectEqual(api.RenderStatus.resource_limit, result.status);
 }
 
+test "production worker renders nested invoice flex and grid layouts" {
+    var html: std.ArrayList(u8) = .empty;
+    defer html.deinit(std.testing.allocator);
+    for (0..54) |_| try html.appendSlice(std.testing.allocator, "<div>");
+    try html.appendSlice(std.testing.allocator, modern_invoice);
+    try html.appendSlice(std.testing.allocator, "</div>");
+    const result = try supervised(html.items, worker_policy);
+    defer api.zhtml2pdf_result_free(result);
+    if (result.status != .ok) std.log.warn("nested invoice: {s}", .{result.message});
+    try std.testing.expectEqual(api.RenderStatus.ok, result.status);
+}
+
+test "production worker handles a low inherited Linux stack limit" {
+    if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
+    const job = try api.maestro.Job.init(std.testing.allocator);
+    defer job.deinit();
+    const script = try job.path("small-stack.sh");
+    defer std.testing.allocator.free(script);
+    try file_io.writeFileAbsolute(script, "#!/bin/sh\nulimit -S -s 2048 || exit 1\nexec \"$PWD/zig-out/bin/zhtml2pdf\" \"$@\"\n");
+    try std.testing.expectEqual(@as(c_int, 0), c.chmod(script, 0o700));
+    var policy = worker_policy;
+    policy.worker_path = script.ptr;
+    const result = try supervised(modern_invoice, policy);
+    defer api.zhtml2pdf_result_free(result);
+    if (result.status != .ok) std.log.warn("small-stack worker: {s}", .{result.message});
+    try std.testing.expectEqual(api.RenderStatus.ok, result.status);
+
+    try file_io.writeFileAbsolute(script, "#!/bin/sh\nulimit -s 2048 || exit 1\nexec \"$PWD/zig-out/bin/zhtml2pdf\" \"$@\"\n");
+    const limited = try supervised(modern_invoice, policy);
+    defer api.zhtml2pdf_result_free(limited);
+    try std.testing.expectEqual(api.RenderStatus.resource_limit, limited.status);
+}
+
 test "production worker renders percent-encoded base64 images" {
     const image = try dataImage("image/png", @embedFile("fixtures/document-logo.png"));
     defer std.testing.allocator.free(image);
@@ -324,6 +357,22 @@ test "production worker supervises hard deadlines cancellation and missing execu
     const missing = try supervised("<p>MissingWorker</p>", policy);
     defer api.zhtml2pdf_result_free(missing);
     try std.testing.expectEqual(api.RenderStatus.worker_failed, missing.status);
+}
+
+test "production worker reports abnormal termination without a report" {
+    const job = try api.maestro.Job.init(std.testing.allocator);
+    defer job.deinit();
+    const script = try job.path("crash.sh");
+    defer std.testing.allocator.free(script);
+    try file_io.writeFileAbsolute(script, "#!/bin/sh\nkill -SEGV $$\n");
+    try std.testing.expectEqual(@as(c_int, 0), c.chmod(script, 0o700));
+    var policy = worker_policy;
+    policy.worker_path = script.ptr;
+    const result = try supervised("<p>Crash</p>", policy);
+    defer api.zhtml2pdf_result_free(result);
+    try std.testing.expectEqual(api.RenderStatus.worker_failed, result.status);
+    try std.testing.expect(std.mem.indexOf(u8, result.message, "SEGV") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result.message, "FileNotFound") != null);
 }
 
 test "production worker sandbox blocks reads writes truncation network and process creation" {

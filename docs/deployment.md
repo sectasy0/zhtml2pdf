@@ -49,6 +49,8 @@ Initialize with `zhtml2pdf_render_policy_init(&policy, sizeof(policy))`.
 | `worker_path` | null executable-name lookup (`zhtml2pdf`); bindings use `zhtml2pdf.exe` on Windows |
 
 OS CPU, file-size, open-file and core-dump limits supplement renderer checks.
+On Linux, workers raise the soft stack limit to at least 32 MiB for bounded
+recursive layout; a lower hard stack limit causes `RESOURCE_LIMIT`.
 The hard deadline covers worker execution, not all caller validation, allocation
 or filesystem I/O. It is not an end-to-end real-time service guarantee.
 

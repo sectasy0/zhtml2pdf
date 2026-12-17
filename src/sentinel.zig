@@ -52,6 +52,14 @@ pub export fn zhtml2pdf_worker_isolate(directory: [*:0]const u8) c_int {
 
 fn posixLimits(memory: u64, output: u64, cpu_seconds: u64) c_int {
     if (builtin.os.tag == .linux) {
+        var stack: c.struct_rlimit = undefined;
+        if (c.getrlimit(c.RLIMIT_STACK, &stack) != 0) return 1;
+        const minimum_stack = 32 * 1024 * 1024;
+        if (stack.rlim_cur < minimum_stack) {
+            if (stack.rlim_max < minimum_stack) return 1;
+            stack.rlim_cur = minimum_stack;
+            if (c.setrlimit(c.RLIMIT_STACK, &stack) != 0) return 1;
+        }
         const limit: c.struct_rlimit = .{ .rlim_cur = memory, .rlim_max = memory };
         if (c.setrlimit(c.RLIMIT_AS, &limit) != 0) return 1;
     }

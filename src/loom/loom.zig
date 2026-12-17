@@ -2729,7 +2729,8 @@ const Renderer = struct {
             }
         }
         if (nodes.items.len == 0) return;
-        std.mem.sort(Item, nodes.items, {}, struct {
+        // The unique source index preserves equal-order items without a large stable-sort stack buffer.
+        std.mem.sortUnstable(Item, nodes.items, {}, struct {
             fn less(_: void, a: Item, b: Item) bool {
                 return if (a.style.order == b.style.order) a.index < b.index else a.style.order < b.style.order;
             }

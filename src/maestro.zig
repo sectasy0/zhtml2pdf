@@ -563,7 +563,8 @@ pub fn render(
             },
             else => .worker_failed,
         };
-        try result.setMessage(@errorName(err));
+        var message: [256]u8 = undefined;
+        try result.setMessage(try std.fmt.bufPrint(&message, "worker {f}; unable to read report: {s}", .{ term.?, @errorName(err) }));
         returned = true;
         return result;
     };
