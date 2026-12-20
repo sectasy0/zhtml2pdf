@@ -75,7 +75,7 @@ pub const Images = struct {
             const path = try std.fmt.allocPrintSentinel(allocator, "{s}", .{directory}, 0);
             defer allocator.free(path);
             break :blk try canonicalizeAbsolutePath(allocator, path);
-        } else try allocator.dupeZ(u8, directory);
+        } else try allocator.dupeSentinel(u8, directory, 0);
         errdefer allocator.free(canonical);
         var bytes: usize = 0;
         for (resources) |resource| {
