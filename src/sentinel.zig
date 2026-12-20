@@ -502,8 +502,10 @@ fn windowsIsolate(directory: [*:0]const u8) c_int {
         extern "kernel32" fn GetCurrentProcess() callconv(.winapi) HANDLE;
         extern "kernel32" fn AssignProcessToJobObject(HANDLE, HANDLE) callconv(.winapi) BOOL;
         extern "kernel32" fn IsProcessInJob(HANDLE, ?HANDLE, *BOOL) callconv(.winapi) BOOL;
-        extern "kernel32" fn SetCurrentDirectoryA([*:0]const u8) callconv(.winapi) BOOL;
-        extern "kernel32" fn GetCurrentDirectoryA(DWORD, ?[*]u8) callconv(.winapi) DWORD;
+        extern "kernel32" fn SetCurrentDirectoryW([*:0]const u16) callconv(.winapi) BOOL;
+        extern "kernel32" fn GetCurrentDirectoryW(DWORD, ?[*]u16) callconv(.winapi) DWORD;
+        extern "kernel32" fn CompareStringOrdinal([*]const u16, c_int, [*]const u16, c_int, BOOL) callconv(.winapi) c_int;
+        extern "kernel32" fn GetLastError() callconv(.winapi) DWORD;
         extern "kernel32" fn CloseHandle(HANDLE) callconv(.winapi) BOOL;
     };
     const advapi32 = struct {
@@ -512,30 +514,76 @@ fn windowsIsolate(directory: [*:0]const u8) c_int {
     };
     const process = kernel32.GetCurrentProcess();
     var token: HANDLE = undefined;
-    if (advapi32.OpenProcessToken(process, 0x0008, &token) == 0) return 1;
+    if (advapi32.OpenProcessToken(process, 0x0008, &token) == 0) {
+        std.log.err("OpenProcessToken failed (Windows code {d})", .{kernel32.GetLastError()});
+        return 1;
+    }
     defer _ = kernel32.CloseHandle(token);
     var elevation: DWORD = 0;
     var token_length: DWORD = 0;
-    if (advapi32.GetTokenInformation(token, 20, &elevation, @sizeOf(DWORD), &token_length) == 0 or elevation != 0)
+    if (advapi32.GetTokenInformation(token, 20, &elevation, @sizeOf(DWORD), &token_length) == 0) {
+        std.log.err("TokenElevation query failed (Windows code {d})", .{kernel32.GetLastError()});
         return 1;
+    }
+    if (elevation != 0) {
+        std.log.err("worker token is elevated", .{});
+        return 1;
+    }
     var app_container: DWORD = 0;
-    if (advapi32.GetTokenInformation(token, 29, &app_container, @sizeOf(DWORD), &token_length) == 0 or app_container == 0)
+    if (advapi32.GetTokenInformation(token, 29, &app_container, @sizeOf(DWORD), &token_length) == 0) {
+        std.log.err("TokenIsAppContainer query failed (Windows code {d})", .{kernel32.GetLastError()});
         return 1;
+    }
+    if (app_container == 0) {
+        std.log.err("worker token is not an AppContainer", .{});
+        return 1;
+    }
 
-    if (kernel32.SetCurrentDirectoryA(directory) == 0) return 1;
-    var current: [32768]u8 = undefined;
-    const len = kernel32.GetCurrentDirectoryA(current.len, &current);
-    if (len == 0 or len >= current.len) return 1;
-    const expected = std.mem.span(directory);
-    const actual = current[0..len];
-    if (!std.mem.eql(u8, std.mem.trimEnd(u8, expected, "\\/"), std.mem.trimEnd(u8, actual, "\\/"))) return 1;
+    const expected = std.unicode.wtf8ToWtf16LeAllocZ(std.heap.page_allocator, std.mem.span(directory)) catch |err| {
+        std.log.err("worker directory conversion failed: {s}", .{@errorName(err)});
+        return 1;
+    };
+    defer std.heap.page_allocator.free(expected);
+    if (kernel32.SetCurrentDirectoryW(expected.ptr) == 0) {
+        std.log.err("SetCurrentDirectoryW failed (Windows code {d})", .{kernel32.GetLastError()});
+        return 1;
+    }
+    var current: [32768:0]u16 = undefined;
+    const len = kernel32.GetCurrentDirectoryW(current.len - 1, &current);
+    if (len == 0) {
+        std.log.err("GetCurrentDirectoryW failed (Windows code {d})", .{kernel32.GetLastError()});
+        return 1;
+    }
+    if (len >= current.len) {
+        std.log.err("GetCurrentDirectoryW returned an oversized path", .{});
+        return 1;
+    }
+    const expected_trimmed = std.mem.trimEnd(u16, expected, &[_]u16{ '\\', '/' });
+    const actual = std.mem.trimEnd(u16, current[0..len], &[_]u16{ '\\', '/' });
+    if (kernel32.CompareStringOrdinal(expected_trimmed.ptr, @intCast(expected_trimmed.len), actual.ptr, @intCast(actual.len), 1) != 2) {
+        std.log.err("worker current directory does not match the requested directory", .{});
+        return 1;
+    }
 
     // The supervisor launches this process in an AppContainer with no
     // capabilities. Job assignment complements that filesystem/network
     // boundary with a one-process, memory and CPU ceiling.
-    const job = windows_job orelse return 1;
-    if (kernel32.AssignProcessToJobObject(job, process) == 0) return 1;
+    const job = windows_job orelse {
+        std.log.err("Windows job object was not created", .{});
+        return 1;
+    };
+    if (kernel32.AssignProcessToJobObject(job, process) == 0) {
+        std.log.err("AssignProcessToJobObject failed (Windows code {d})", .{kernel32.GetLastError()});
+        return 1;
+    }
     var in_job: BOOL = 0;
-    if (kernel32.IsProcessInJob(process, job, &in_job) == 0 or in_job == 0) return 1;
+    if (kernel32.IsProcessInJob(process, job, &in_job) == 0) {
+        std.log.err("IsProcessInJob failed (Windows code {d})", .{kernel32.GetLastError()});
+        return 1;
+    }
+    if (in_job == 0) {
+        std.log.err("worker was not assigned to its job object", .{});
+        return 1;
+    }
     return 0;
 }
