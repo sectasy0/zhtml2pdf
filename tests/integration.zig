@@ -67,6 +67,30 @@ fn supervised(html: []const u8, policy: api.RenderPolicy) !*api.RenderResult {
     return value;
 }
 
+fn supervisedWithFeatures(html: []const u8, options: ?*const api.FastRendererOptions, features: *const api.PdfFeatures, resources: []const api.Resource, policy: api.RenderPolicy) !*api.RenderResult {
+    var result: ?*api.RenderResult = null;
+    const status = api.zhtml2pdf_render_with_resources(
+        null,
+        html.ptr,
+        html.len,
+        null,
+        0,
+        if (resources.len == 0) null else resources.ptr,
+        resources.len,
+        options,
+        features,
+        &policy,
+        &result,
+    );
+    const value = result orelse {
+        std.log.warn("supervised feature call returned {s} without a result", .{@tagName(status)});
+        return error.MissingRenderResult;
+    };
+    errdefer api.zhtml2pdf_result_free(value);
+    try std.testing.expectEqual(status, value.status);
+    return value;
+}
+
 fn supervisedResources(html: []const u8, stylesheets: []const api.LocalStylesheet, resources: []const api.Resource, options: ?*const api.FastRendererOptions, policy: api.RenderPolicy) !*api.RenderResult {
     var result: ?*api.RenderResult = null;
     const status = api.zhtml2pdf_render_with_resources(null, html.ptr, html.len, if (stylesheets.len == 0) null else stylesheets.ptr, stylesheets.len, if (resources.len == 0) null else resources.ptr, resources.len, options, null, &policy, &result);
@@ -602,6 +626,27 @@ fn pdfBbox(path: []const u8) ![]u8 {
     return result.stdout;
 }
 
+fn firstFigureAlternative(allocator: std.mem.Allocator, pdf: c.qpdf_data, object: c.qpdf_oh) !?[]u8 {
+    if (c.qpdf_oh_is_array(pdf, object) != 0) {
+        for (0..@intCast(c.qpdf_oh_get_array_n_items(pdf, object))) |index| {
+            if (try firstFigureAlternative(allocator, pdf, c.qpdf_oh_get_array_item(pdf, object, @intCast(index)))) |value|
+                return value;
+        }
+        return null;
+    }
+    if (c.qpdf_oh_is_dictionary(pdf, object) == 0) return null;
+    const role = c.qpdf_oh_get_key(pdf, object, "/S");
+    const kids = c.qpdf_oh_get_key(pdf, object, "/K");
+    if (c.qpdf_oh_is_name(pdf, role) != 0 and
+        std.mem.eql(u8, std.mem.span(c.qpdf_oh_get_name(pdf, role)), "/Figure") and
+        c.qpdf_oh_is_integer(pdf, kids) != 0)
+    {
+        const alt = c.qpdf_oh_get_utf8_value(pdf, c.qpdf_oh_get_key(pdf, object, "/Alt"));
+        return if (alt != null) try allocator.dupe(u8, std.mem.span(alt.?)) else null;
+    }
+    return firstFigureAlternative(allocator, pdf, kids);
+}
+
 fn pdfInfoField(info: []const u8, comptime name: []const u8) ![]const u8 {
     var lines = std.mem.splitScalar(u8, info, '\n');
     while (lines.next()) |line| {
@@ -1035,6 +1080,102 @@ test "fast renderer PDF features encrypt with AES-256 R6 and enforce version and
     try std.testing.expectEqual(@as(c_int, 0), c.qpdf_read_memory(reader, "password-boundary-test", @ptrCast(pdf.ptr), pdf.len, password));
 }
 
+test "fast renderer emits PDF/A-2b and PDF/UA-1 conformance structures" {
+    const options: api.FastRendererOptions = .{ .title = "Accessible report", .pdf_version = .auto };
+    const features: api.PdfFeatures = .{ .conformance = .pdfa_2b_pdfua_1 };
+    const html =
+        \\<html lang="pl"><head><title>Raport</title></head><body>
+        \\<h1>Raport dostępny</h1><p>Treść dokumentu.</p>
+        \\<img alt="Logo R&amp;D &lt;mark&gt;" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='10'%3E%3Crect width='20' height='10'/%3E%3C/svg%3E"/>
+        \\</body></html>
+    ;
+    const pdf = try renderFastPdfWithFeatures(html, &options, &features);
+    defer std.testing.allocator.free(pdf);
+    try writePdfPreview(pdf, "preview-feature-conformance-image.pdf", .native);
+    try std.testing.expect(std.mem.startsWith(u8, pdf, "%PDF-1.7"));
+
+    var reader = c.qpdf_init();
+    try std.testing.expect(reader != null);
+    defer c.qpdf_cleanup(&reader);
+    c.qpdf_silence_errors(reader);
+    try std.testing.expectEqual(@as(c_int, 0), c.qpdf_read_memory(reader, "conformance-test", @ptrCast(pdf.ptr), pdf.len, null));
+    const trailer = c.qpdf_get_trailer(reader);
+    const info = c.qpdf_oh_get_key(reader, trailer, "/Info");
+    const document_title = try std.testing.allocator.dupe(u8, std.mem.span(c.qpdf_oh_get_utf8_value(reader, c.qpdf_oh_get_key(reader, info, "/Title")).?));
+    defer std.testing.allocator.free(document_title);
+    const root = c.qpdf_get_root(reader);
+    const structure_root = c.qpdf_oh_get_key(reader, root, "/StructTreeRoot");
+    try std.testing.expect(c.qpdf_oh_is_dictionary(reader, structure_root) != 0);
+    try std.testing.expectEqualStrings("(pl)", std.mem.span(c.qpdf_oh_unparse(reader, c.qpdf_oh_get_key(reader, root, "/Lang"))));
+    try std.testing.expectEqualStrings("/S", std.mem.span(c.qpdf_oh_get_name(reader, c.qpdf_oh_get_key(reader, c.qpdf_get_page_n(reader, 0), "/Tabs"))));
+    const mark_info = c.qpdf_oh_get_key(reader, root, "/MarkInfo");
+    try std.testing.expectEqual(@as(c_int, 1), c.qpdf_oh_get_bool_value(reader, c.qpdf_oh_get_key(reader, mark_info, "/Marked")));
+    const intents = c.qpdf_oh_get_key(reader, root, "/OutputIntents");
+    try std.testing.expectEqual(@as(c_int, 1), c.qpdf_oh_get_array_n_items(reader, intents));
+    const intent = c.qpdf_oh_get_array_item(reader, intents, 0);
+    try std.testing.expectEqualStrings("/GTS_PDFA1", std.mem.span(c.qpdf_oh_get_name(reader, c.qpdf_oh_get_key(reader, intent, "/S"))));
+    const profile = c.qpdf_oh_get_key(reader, intent, "/DestOutputProfile");
+    try std.testing.expect(c.qpdf_oh_is_stream(reader, profile) != 0);
+    var icc_data: ?[*]u8 = null;
+    var icc_len: usize = 0;
+    try std.testing.expectEqual(
+        @as(c_int, 0),
+        c.qpdf_oh_get_stream_data(reader, profile, c.qpdf_dl_all, null, &icc_data, &icc_len),
+    );
+    defer c.free(icc_data);
+    try std.testing.expect(icc_len >= 40 and std.mem.eql(u8, icc_data.?[36..40], "acsp"));
+    const metadata = c.qpdf_oh_get_key(reader, root, "/Metadata");
+    var xmp: ?[*]u8 = null;
+    var xmp_len: usize = 0;
+    var filtered: c.QPDF_BOOL = 0;
+    try std.testing.expectEqual(
+        @as(c_int, 0),
+        c.qpdf_oh_get_stream_data(reader, metadata, c.qpdf_dl_all, &filtered, &xmp, &xmp_len),
+    );
+    defer c.free(xmp);
+    const xml = xmp.?[0..xmp_len];
+    try std.testing.expect(std.mem.indexOf(u8, xml, "pdfaid:part>2") != null);
+    try std.testing.expect(std.mem.indexOf(u8, xml, "pdfaid:conformance>B") != null);
+    try std.testing.expect(std.mem.indexOf(u8, xml, "pdfuaid:part>1") != null);
+    try std.testing.expect(std.mem.indexOf(u8, xml, document_title) != null);
+    try std.testing.expect(c.qpdf_oh_is_null(reader, c.qpdf_oh_get_key(reader, trailer, "/Encrypt")) != 0);
+    const font_pdf = "/tmp/zhtml2pdf-conformance-fonts.pdf";
+    defer file_io.deleteFileAbsolute(font_pdf) catch {};
+    try file_io.writeFileAbsolute(font_pdf, pdf);
+    const fonts = try runTool(.{ .argv = &.{ "pdffonts", font_pdf } });
+    defer std.testing.allocator.free(fonts.stdout);
+    defer std.testing.allocator.free(fonts.stderr);
+    try std.testing.expect(fonts.term.success());
+    try std.testing.expect(std.mem.indexOf(u8, fonts.stdout, " no ") == null);
+    const qdf = try runTool(.{ .argv = &.{ "qpdf", "--qdf", "--object-streams=disable", font_pdf, "-" } });
+    defer std.testing.allocator.free(qdf.stdout);
+    defer std.testing.allocator.free(qdf.stderr);
+    try std.testing.expect(qdf.term.success());
+    try std.testing.expect(std.mem.indexOf(u8, qdf.stdout, "/Alt") != null);
+    const alt = (try firstFigureAlternative(
+        std.testing.allocator,
+        reader,
+        c.qpdf_oh_get_key(reader, root, "/StructTreeRoot"),
+    )).?;
+    defer std.testing.allocator.free(alt);
+    try std.testing.expectEqualStrings("Logo R&D <mark>", alt);
+    const check = try runTool(.{ .argv = &.{ "qpdf", "--check", font_pdf } });
+    defer std.testing.allocator.free(check.stdout);
+    defer std.testing.allocator.free(check.stderr);
+    try std.testing.expect(check.term.success());
+}
+
+test "PDF/UA rejects informative images without alternative text" {
+    const options: api.FastRendererOptions = .{};
+    const features: api.PdfFeatures = .{ .conformance = .pdfua_1 };
+    const pdf = renderFastPdfWithFeatures("<p>Document</p><img src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1' height='1'/%3E\">", &options, &features) catch |err| {
+        try std.testing.expectEqual(error.RendererReturnedNoContent, err);
+        return;
+    };
+    defer std.testing.allocator.free(pdf);
+    return error.TestUnexpectedResult;
+}
+
 test "fast renderer PDF features reject incompatible profiles and preserve the public C ABI" {
     const baseline = try renderFastPdfWithOptions("<p>FeatureRecovery</p>", null);
     defer std.testing.allocator.free(baseline);
@@ -1044,12 +1185,19 @@ test "fast renderer PDF features reject incompatible profiles and preserve the p
     initialized.struct_size = 123;
     api.zhtml2pdf_pdf_features_init(&initialized, 1);
     try std.testing.expectEqual(@as(usize, 123), initialized.struct_size);
+    var legacy: api.PdfFeaturesV1 = undefined;
+    api.zhtml2pdf_pdf_features_init(@ptrCast(&legacy), @sizeOf(api.PdfFeaturesV1));
+    try std.testing.expectEqual(@as(usize, @sizeOf(api.PdfFeaturesV1)), legacy.struct_size);
+    try std.testing.expectEqual(api.fast_options.Conformance.none, (try api.fast_options.normalizePdfFeatures(@ptrCast(&legacy))).conformance);
+    try std.testing.expectEqual(@as(usize, @sizeOf(api.PdfFeaturesV1)), legacy.struct_size);
     const invalid = [_]api.PdfFeatures{
         .{ .struct_size = 0 },
         .{ .abi_version = 99 },
         .{ .object_streams = @fromBackingInt(@intCast(99)) },
         .{ .encryption = @fromBackingInt(@intCast(99)) },
         .{ .printing = @fromBackingInt(@intCast(99)) },
+        .{ .conformance = @fromBackingInt(@intCast(99)) },
+        .{ .conformance = .pdfa_2b, .encryption = .aes_256, .user_password = "reader", .owner_password = "owner" },
         .{ .allow_copy = 2 },
         .{ .allow_copy = 0 },
         .{ .allow_modify = 0 },
@@ -1433,7 +1581,7 @@ test "compares options previews with WebKit and writes a visual comparison index
     const index = try previewIndex(entries.items);
     defer std.testing.allocator.free(index);
     try file_io.writeFileAbsolute(preview_root ++ "index.html", index);
-    try std.testing.expectEqual(@as(usize, 42) + language_fixtures.len, std.mem.count(u8, index, "<option "));
+    try std.testing.expectEqual(@as(usize, 44) + language_fixtures.len, std.mem.count(u8, index, "<option "));
 }
 
 fn variantDocument(css: []const u8, body: []const u8) ![]u8 {
@@ -2462,11 +2610,13 @@ test "preview gallery catalogs the important document classes" {
     std.mem.doNotOptimizeAway(c_abi);
     const index = try previewIndex("");
     defer std.testing.allocator.free(index);
-    try std.testing.expectEqual(language_fixtures.len + 20, std.mem.count(u8, index, "<option "));
+    try std.testing.expectEqual(language_fixtures.len + 22, std.mem.count(u8, index, "<option "));
     for ([_][]const u8{
         "preview-feature-layout.pdf",
         "preview-feature-pagination.pdf",
         "preview-feature-navigation.pdf",
+        "preview-feature-conformance.pdf",
+        "preview-feature-conformance-image.pdf",
         "preview-annual-report.pdf",
         "preview-technical-guide.pdf",
         "preview-operations-dashboard.pdf",
@@ -2658,9 +2808,18 @@ const VisualFeaturePreview = struct {
     markers: []const []const u8,
     min_pages: usize = 1,
     max_pages: usize = 1,
+    conformance: bool = false,
 };
 
 const visual_feature_previews = [_]VisualFeaturePreview{
+    .{
+        .name = "preview-feature-conformance.pdf",
+        .html = @embedFile("fixtures/feature-conformance.html"),
+        .markers = &.{ "Dokument trwały", "PDF/A-2b + PDF/UA-1", "Treść wizualna z opisami", "Kryteria pliku", "Przykłady semantycznych elementów", "Poziom pomocniczy" },
+        .min_pages = 1,
+        .max_pages = 1,
+        .conformance = true,
+    },
     .{
         .name = "preview-feature-layout.pdf",
         .html = @embedFile("fixtures/feature-layout.html"),
@@ -2683,9 +2842,9 @@ const visual_feature_previews = [_]VisualFeaturePreview{
     .{
         .name = "preview-feature-navigation.pdf",
         .html = @embedFile("fixtures/feature-navigation.html"),
-        .markers = &.{ "A PDF that knows", "Contents", "External links", "Internal navigation", "Acceptance criteria", "Return to contents" },
-        .min_pages = 5,
-        .max_pages = 5,
+        .markers = &.{ "A PDF that knows", "Contents", "External links", "Internal navigation", "Heading and destination hierarchy", "Navigation reference appendix", "Acceptance criteria", "Return to contents" },
+        .min_pages = 7,
+        .max_pages = 7,
     },
 };
 
@@ -2693,7 +2852,11 @@ test "production worker writes focused layout painting and pagination feature pr
     for (visual_feature_previews) |fixture| {
         var policy = worker_policy;
         policy.strict_css = 1;
-        const result = try supervised(fixture.html, policy);
+        const features: api.PdfFeatures = .{ .conformance = if (fixture.conformance) .pdfa_2b else .none };
+        const result = if (fixture.conformance)
+            try supervisedWithFeatures(fixture.html, null, &features, &.{}, policy)
+        else
+            try supervised(fixture.html, policy);
         defer api.zhtml2pdf_result_free(result);
         if (result.status != .ok) std.log.warn("{s} preview status={s}, diagnostic={s}", .{ fixture.name, @tagName(result.status), result.message });
         try std.testing.expectEqual(api.RenderStatus.ok, result.status);
@@ -2723,6 +2886,32 @@ test "production worker writes focused layout painting and pagination feature pr
             try std.testing.expect(urls.term.success());
             try std.testing.expect(std.mem.indexOf(u8, urls.stdout, "https://example.com/zhtml2pdf/docs") != null);
             try std.testing.expect(std.mem.indexOf(u8, urls.stdout, "mailto:docs@example.com") != null);
+            try std.testing.expect(std.mem.indexOf(u8, urls.stdout, "tel:+48001234567") != null);
+            const qdf = try runTool(.{ .argv = &.{ "qpdf", "--qdf", "--object-streams=disable", path, "-" } });
+            defer std.testing.allocator.free(qdf.stdout);
+            defer std.testing.allocator.free(qdf.stderr);
+            try std.testing.expect(qdf.term.success());
+            try std.testing.expect(std.mem.count(u8, qdf.stdout, "/Subtype /Link") >= 60);
+            try std.testing.expect(std.mem.count(u8, qdf.stdout, "/Dest [") >= 60);
+        }
+        if (fixture.conformance) {
+            const checked = try runTool(.{ .argv = &.{ "qpdf", "--check", path } });
+            defer std.testing.allocator.free(checked.stdout);
+            defer std.testing.allocator.free(checked.stderr);
+            try std.testing.expect(checked.term.success());
+            const qdf = try runTool(.{ .argv = &.{ "qpdf", "--qdf", "--object-streams=disable", path, "-" } });
+            defer std.testing.allocator.free(qdf.stdout);
+            defer std.testing.allocator.free(qdf.stderr);
+            try std.testing.expect(qdf.term.success());
+            for ([_][]const u8{
+                "/GTS_PDFA1", "pdfaid:part>2", "pdfaid:conformance>B",
+            }) |marker|
+                try std.testing.expect(std.mem.indexOf(u8, qdf.stdout, marker) != null);
+            const fonts = try runTool(.{ .argv = &.{ "pdffonts", path } });
+            defer std.testing.allocator.free(fonts.stdout);
+            defer std.testing.allocator.free(fonts.stderr);
+            try std.testing.expect(fonts.term.success());
+            try std.testing.expect(std.mem.indexOf(u8, fonts.stdout, " no ") == null);
         }
     }
 }
@@ -2731,6 +2920,7 @@ test "WebKit writes focused layout painting and pagination feature previews" {
     api.init_zhtml2pdf();
     defer api.deinit_zhtml2pdf();
     for (visual_feature_previews) |fixture| {
+        if (fixture.conformance) continue;
         try renderWebkitPreview(fixture.html, fixture.name);
     }
 }
@@ -2790,7 +2980,7 @@ test "compares language previews with WebKit and verifies script fonts and RTL" 
     const index = try previewIndex("");
     defer std.testing.allocator.free(index);
     try file_io.writeFileAbsolute(preview_root ++ "languages.html", index);
-    try std.testing.expectEqual(language_fixtures.len + 20, std.mem.count(u8, index, "<option "));
+    try std.testing.expectEqual(language_fixtures.len + 22, std.mem.count(u8, index, "<option "));
 }
 
 test "fast renderer preserves content across HTML and Unicode variants" {

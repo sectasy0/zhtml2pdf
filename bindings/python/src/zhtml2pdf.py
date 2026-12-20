@@ -34,6 +34,9 @@ class Encryption(IntEnum):
 class Printing(IntEnum):
     FULL, LOW_RESOLUTION, NONE = range(3)
 
+class Conformance(IntEnum):
+    NONE, PDFA_2B, PDFUA_1, PDFA_2B_PDFUA_1 = range(4)
+
 
 _UNSET = object()
 _OPTION_FIELDS = (
@@ -47,7 +50,7 @@ _OPTION_FIELDS = (
 ).split()
 _FEATURE_FIELDS = (
     "object_streams encryption user_password owner_password allow_copy allow_modify "
-    "printing encrypt_metadata"
+    "printing encrypt_metadata conformance"
 ).split()
 _POLICY_FIELDS = (
     "timeout_ms max_memory_bytes max_output_bytes max_nodes max_depth max_pages "
@@ -149,6 +152,7 @@ class _NativePdfFeatures(ctypes.Structure):
         ("user_password", ctypes.c_char_p), ("owner_password", ctypes.c_char_p),
         ("allow_copy", ctypes.c_uint), ("allow_modify", ctypes.c_uint),
         ("printing", ctypes.c_int), ("encrypt_metadata", ctypes.c_uint),
+        ("conformance", ctypes.c_int),
     ]
 
 
@@ -415,7 +419,7 @@ class ZHtml2Pdf:
         native = _NativePdfFeatures()
         self.lib.zhtml2pdf_pdf_features_init(ctypes.byref(native), ctypes.sizeof(_NativePdfFeatures))
         enum_fields = {"object_streams": ObjectStreams, "encryption": Encryption,
-                       "printing": Printing}
+                       "printing": Printing, "conformance": Conformance}
         password_fields = {"user_password", "owner_password"}
         flag_fields = {"allow_copy", "allow_modify", "encrypt_metadata"}
         for field, value in values.items():
@@ -444,6 +448,12 @@ class ZHtml2Pdf:
                 raise ValueError("AES-256 encryption requires both passwords")
             if ctypes.string_at(native.user_password) == ctypes.string_at(native.owner_password):
                 raise ValueError("user and owner passwords must differ")
+        if native.conformance != Conformance.NONE:
+            if version not in (PdfVersion.AUTO, PdfVersion.V1_7):
+                raise ValueError("PDF/A-2b and PDF/UA-1 require PDF 1.7 or automatic version")
+            if native.conformance in (Conformance.PDFA_2B, Conformance.PDFA_2B_PDFUA_1) and \
+                    native.encryption != Encryption.NONE:
+                raise ValueError("PDF/A-2b does not allow encryption")
         return native
 
     def _per_call_policy(self, config, keep):

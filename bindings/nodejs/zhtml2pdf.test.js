@@ -38,7 +38,7 @@ function fakeLibrary() {
       Object.assign(features, {
         struct_size: size, abi_version: 1, object_streams: 0, encryption: 0,
         user_password: null, owner_password: null, allow_copy: 1,
-        allow_modify: 1, printing: 0, encrypt_metadata: 1,
+        allow_modify: 1, printing: 0, encrypt_metadata: 1, conformance: 0,
       });
     },
     zhtml2pdf_render_policy_init(policy, size) {

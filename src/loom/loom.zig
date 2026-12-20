@@ -256,10 +256,13 @@ const InlineStackingPaint = struct {
 
 const PlacedImage = struct {
     source: *image_io.Image,
+    source_node: ?*c.xmlNode = null,
     style: Style,
     width: f64,
     height: f64,
 };
+
+const PendingInlineImage = struct { image: *PlacedImage, x: f64, y: f64 };
 
 const PageCounterKind = enum { current, total };
 
@@ -358,6 +361,8 @@ const Renderer = struct {
     painting_fixed: bool = false,
     painting_inline: bool = false,
     collecting_inline: bool = false,
+    painting_inline_image_callback: bool = false,
+    pending_inline_images: std.ArrayList(PendingInlineImage) = .empty,
     transform_depth: usize = 0,
     stacking_depth: usize = 0,
     needs_page_count: bool = false,
@@ -365,6 +370,8 @@ const Renderer = struct {
     counting_pages: bool = false,
     refreshing_page_template: bool = false,
     settings: stencil.Options,
+    tagged_pdf: bool = false,
+    image_alternatives: std.ArrayList([]u8) = .empty,
     policy: ?maestro.Policy = null,
     diagnostics: Diagnostics = .{},
     boxes: usize = 0,
@@ -382,7 +389,7 @@ const Renderer = struct {
     emitted_destinations: std.StringHashMapUnmanaged(void) = .empty,
     destination_pages: std.StringHashMapUnmanaged(usize) = .empty,
 
-    fn init(output_path: [*:0]const u8, settings: stencil.Options) !Renderer {
+    fn init(output_path: [*:0]const u8, settings: stencil.Options, tagged_pdf: bool) !Renderer {
         var arena = std.heap.ArenaAllocator.init(allocator);
         errdefer arena.deinit();
         const surface = c.cairo_pdf_surface_create(output_path, 595.28, 841.89) orelse
@@ -402,11 +409,13 @@ const Renderer = struct {
         defer c.cairo_font_options_destroy(options);
         c.cairo_font_options_set_hint_metrics(options, c.CAIRO_HINT_METRICS_OFF);
         c.cairo_set_font_options(context, options);
-        return .{ .arena = arena, .surface = surface, .context = context, .settings = settings };
+        return .{ .arena = arena, .surface = surface, .context = context, .settings = settings, .tagged_pdf = tagged_pdf };
     }
 
     fn deinit(self: *Renderer) void {
         for (self.layouts.items) |layout| c.g_object_unref(@ptrCast(layout));
+        for (self.image_alternatives.items) |alternative| std.heap.page_allocator.free(alternative);
+        self.image_alternatives.deinit(std.heap.page_allocator);
         if (self.images) |*images| images.deinit();
         if (self.output_context) |output_context| {
             c.cairo_destroy(output_context);
@@ -427,7 +436,7 @@ const Renderer = struct {
 
     fn finish(self: *Renderer) !void {
         try self.paintFixedBoxes(true);
-        try self.addPdfOutlines();
+        if (!self.tagged_pdf) try self.addPdfOutlines();
         if (self.recording_enabled) {
             const output_context = self.output_context orelse return error.PdfRenderingFailed;
             for (self.page_recordings.items, 0..) |page, page_index| {
@@ -543,6 +552,73 @@ const Renderer = struct {
             startsWithIgnoreCase(href, "http://") or
             startsWithIgnoreCase(href, "mailto:") or
             startsWithIgnoreCase(href, "tel:");
+    }
+
+    const SemanticTag = struct {
+        name: [:0]const u8,
+        attributes: ?[:0]const u8 = null,
+    };
+
+    fn documentLanguage(value: []const u8) []const u8 {
+        if (value.len < 2 or value.len > 35 or !std.ascii.isAlphabetic(value[0])) return "en";
+        var primary_len: usize = 0;
+        while (primary_len < value.len and std.ascii.isAlphabetic(value[primary_len])) : (primary_len += 1) {}
+        if (primary_len < 2 or primary_len > 8) return "en";
+        var cursor = primary_len;
+        while (cursor < value.len) {
+            if (value[cursor] != '-') return "en";
+            cursor += 1;
+            const start = cursor;
+            while (cursor < value.len and std.ascii.isAlphanumeric(value[cursor])) : (cursor += 1) {}
+            const length = cursor - start;
+            if (length < 1 or length > 8) return "en";
+        }
+        return value;
+    }
+
+    fn semanticTag(self: *Renderer, box: *const Box) !?SemanticTag {
+        _ = self;
+        const node = box.source_node orelse return null;
+        if (node.type != c.XML_ELEMENT_NODE) return null;
+        const tag = nodeTag(node);
+        if (c.xmlGetProp(node, "aria-hidden")) |hidden| {
+            defer freeXMLMemory(hidden);
+            if (std.ascii.eqlIgnoreCase(cString(hidden), "true") or std.mem.eql(u8, cString(hidden), "1"))
+                return .{ .name = "Artifact" };
+        }
+        if (c.xmlGetProp(node, "role")) |raw_role| {
+            defer freeXMLMemory(raw_role);
+            const role = cString(raw_role);
+            if (std.ascii.eqlIgnoreCase(role, "presentation") or std.ascii.eqlIgnoreCase(role, "none"))
+                return .{ .name = "Artifact" };
+            if (std.ascii.eqlIgnoreCase(role, "list")) return .{ .name = "L" };
+            if (std.ascii.eqlIgnoreCase(role, "listitem")) return .{ .name = "LI" };
+            if (std.ascii.eqlIgnoreCase(role, "note")) return .{ .name = "Note" };
+            if (std.ascii.eqlIgnoreCase(role, "main") or std.ascii.eqlIgnoreCase(role, "region"))
+                return .{ .name = "Sect" };
+            if (std.ascii.eqlIgnoreCase(role, "article")) return .{ .name = "Article" };
+        }
+        if (box.style.position == .fixed and (tagEquals(node, "header") or tagEquals(node, "footer")))
+            return .{ .name = "Artifact" };
+        if (tagEquals(node, "img") or tagEquals(node, "svg")) return null;
+        const name: [:0]const u8 = if (tagEquals(node, "h1")) "H1" else if (tagEquals(node, "h2")) "H2" else if (tagEquals(node, "h3")) "H3" else if (tagEquals(node, "h4")) "H4" else if (tagEquals(node, "h5")) "H5" else if (tagEquals(node, "h6")) "H6" else if (tagEquals(node, "p")) "P" else if (tagEquals(node, "ul") or tagEquals(node, "ol")) "L" else if (tagEquals(node, "li")) "LI" else if (tagEquals(node, "table")) "Table" else if (tagEquals(node, "thead")) "THead" else if (tagEquals(node, "tbody")) "TBody" else if (tagEquals(node, "tfoot")) "TFoot" else if (tagEquals(node, "tr")) "TR" else if (tagEquals(node, "th")) "TH" else if (tagEquals(node, "td")) "TD" else if (tagEquals(node, "caption") or tagEquals(node, "figcaption")) "Caption" else if (tagEquals(node, "figure")) "Sect" else if (tagEquals(node, "blockquote")) "BlockQuote" else if (tagEquals(node, "pre") or tagEquals(node, "code")) "Code" else if (tagEquals(node, "article")) "Article" else if (tagEquals(node, "nav")) "Sect" else if (tagEquals(node, "section") or tagEquals(node, "aside")) "Sect" else if (tag.len != 0 and (box.style.display == .inline_flow or box.style.display == .inline_block or box.kind == .text)) "Span" else "Div";
+        return .{ .name = name };
+    }
+
+    fn imageSemanticTag(self: *Renderer, node: *c.xmlNode) !SemanticTag {
+        if (c.xmlGetProp(node, "role")) |role| {
+            defer freeXMLMemory(role);
+            if (std.ascii.eqlIgnoreCase(cString(role), "presentation") or std.ascii.eqlIgnoreCase(cString(role), "none"))
+                return .{ .name = "Artifact" };
+        }
+        const alt = c.xmlGetProp(node, if (tagEquals(node, "svg")) "aria-label" else "alt") orelse
+            return error.MissingImageAlternativeText;
+        defer freeXMLMemory(alt);
+        if (cString(alt).len == 0) return .{ .name = "Artifact" };
+        const owned = try std.heap.page_allocator.dupe(u8, cString(alt));
+        errdefer std.heap.page_allocator.free(owned);
+        try self.image_alternatives.append(std.heap.page_allocator, owned);
+        return .{ .name = "Figure" };
     }
 
     fn pdfLinkAttribute(self: *Renderer, href: [:0]const u8) ![:0]const u8 {
@@ -2642,7 +2718,7 @@ const Renderer = struct {
         _ = try pangoUnits(height + extra_y);
         if (width < 0 or height < 0) return error.InvalidImageDimensions;
         const image = try self.arena.allocator().create(PlacedImage);
-        image.* = .{ .source = source, .style = style, .width = width + extra_x, .height = height + extra_y };
+        image.* = .{ .source = source, .source_node = node, .style = style, .width = width + extra_x, .height = height + extra_y };
         return image;
     }
 
@@ -3605,6 +3681,14 @@ const Renderer = struct {
         } else {
             c.cairo_scale(self.context, self.print_scale, self.print_scale);
         }
+        if (self.tagged_pdf and !self.counting_pages) {
+            const language_raw = c.xmlGetProp(root, "lang");
+            defer if (language_raw != null) freeXMLMemory(language_raw);
+            const language = if (language_raw) |value| documentLanguage(cString(value)) else "en";
+            const attributes = try self.tagAttribute("lang", language);
+            c.cairo_tag_begin(self.context, "Document", attributes.ptr);
+            defer c.cairo_tag_end(self.context, "Document");
+        }
         self.paintPageBackground();
         if (self.root_opacity < 1) c.cairo_push_group(self.context);
         try self.paintBox(box, root_x, root_y, false);
@@ -3952,6 +4036,7 @@ const Renderer = struct {
         if (box.navigation_runs.len == 0) {
             c.cairo_move_to(self.context, paint_x, paint_y);
             c.pango_cairo_show_layout_line(self.context, line);
+            try self.paintPendingInlineImages();
             return;
         }
         const start: usize = @intCast(c.pango_layout_line_get_start_index(line));
@@ -4072,6 +4157,7 @@ const Renderer = struct {
             }
             c.cairo_move_to(self.context, paint_x, paint_y);
             c.pango_cairo_show_layout_line(self.context, line);
+            try self.paintPendingInlineImages();
             if (!self.recording_enabled and !self.counting_pages) {
                 self.endNavigationTags(self.context, null, href);
             }
@@ -4090,9 +4176,27 @@ const Renderer = struct {
         }
         c.cairo_move_to(self.context, paint_x, paint_y);
         c.pango_cairo_show_layout_line(self.context, line);
+        try self.paintPendingInlineImages();
         if (!self.recording_enabled and !self.counting_pages) {
             self.endNavigationTags(self.context, null, href);
         }
+    }
+
+    fn paintPendingInlineImages(self: *Renderer) !void {
+        for (self.pending_inline_images.items) |pending|
+            try self.paintPendingInlineImage(pending);
+        self.pending_inline_images.clearRetainingCapacity();
+    }
+
+    fn paintPendingInlineImage(self: *Renderer, pending: PendingInlineImage) !void {
+        const tag = try self.imageSemanticTag(pending.image.source_node.?);
+        c.cairo_tag_begin(self.context, tag.name.ptr, null);
+        defer c.cairo_tag_end(self.context, tag.name.ptr);
+        self.painting_inline_image_callback = true;
+        defer self.painting_inline_image_callback = false;
+        try drawPlacedImage(self, pending.image, self.context, pending.x, pending.y);
+        if (std.mem.eql(u8, tag.name, "Figure"))
+            paintAccessibilityMarker(self.context, pending.x, pending.y);
     }
 
     fn paintPdfDestination(
@@ -4273,6 +4377,13 @@ const Renderer = struct {
             c.cairo_pop_group_to_source(self.context);
             c.cairo_paint_with_alpha(self.context, box.style.opacity);
         };
+        const semantic_tag = if (self.tagged_pdf and !self.counting_pages) try self.semanticTag(box) else null;
+        if (semantic_tag) |tag| {
+            c.cairo_tag_begin(self.context, tag.name.ptr, if (tag.attributes) |attributes| attributes.ptr else null);
+        }
+        defer if (semantic_tag) |tag| {
+            c.cairo_tag_end(self.context, tag.name.ptr);
+        };
         try self.paintBoxBackground(box, x, y);
         if (box.nested_stacking_active) self.paintBorders(box, x, y);
         const fragment_owner_len = self.active_fragment_owners.items.len;
@@ -4299,6 +4410,12 @@ const Renderer = struct {
         }
         if (box.image) |image| {
             try drawPlacedImage(self, image, self.context, x, y);
+            if (self.tagged_pdf and !self.counting_pages and image.source_node != null) {
+                const tag = try self.imageSemanticTag(image.source_node.?);
+                c.cairo_tag_begin(self.context, tag.name.ptr, null);
+                paintAccessibilityMarker(self.context, x, y);
+                c.cairo_tag_end(self.context, tag.name.ptr);
+            }
             if (image.width > 0 and image.height > 0) self.page_has_content = true;
         } else if (box.layout) |layout| {
             const size = layoutSize(layout);
@@ -5004,11 +5121,23 @@ pub const Diagnostics = struct {
     pages: usize = 1,
     unsupported_css: usize = 0,
     missing_glyphs: usize = 0,
+    language: [64]u8 = @splat(0),
+    language_len: usize = 0,
     details: [4096]u8 = @splat(0),
     details_len: usize = 0,
+    image_alternatives: [][]u8 = &.{},
+
+    pub fn deinit(self: Diagnostics) void {
+        for (self.image_alternatives) |alternative| std.heap.page_allocator.free(alternative);
+        std.heap.page_allocator.free(self.image_alternatives);
+    }
 };
 
 pub fn renderFileToPdfWithPolicy(input_uri: [*:0]const u8, options: stencil.Options, output_path: [*:0]const u8, policy: ?maestro.Policy, stylesheets: []const maestro.Stylesheet, resources: []const maestro.Resource) !Diagnostics {
+    return renderFileToPdfWithPolicyAndConformance(input_uri, options, output_path, policy, stylesheets, resources, .none);
+}
+
+pub fn renderFileToPdfWithPolicyAndConformance(input_uri: [*:0]const u8, options: stencil.Options, output_path: [*:0]const u8, policy: ?maestro.Policy, stylesheets: []const maestro.Stylesheet, resources: []const maestro.Resource, conformance: stencil.Conformance) !Diagnostics {
     try options.validate();
     var glib_error: ?*c.GError = null;
     var hostname: [*c]u8 = null;
@@ -5030,8 +5159,10 @@ pub fn renderFileToPdfWithPolicy(input_uri: [*:0]const u8, options: stencil.Opti
     const doc = c.htmlReadMemory(source.ptr, @intCast(source.len), input_uri, if (policy != null) "UTF-8" else null, c.HTML_PARSE_NONET | c.HTML_PARSE_NOERROR | c.HTML_PARSE_NOWARNING | c.HTML_PARSE_RECOVER) orelse return error.HtmlParseFailed;
     defer c.xmlFreeDoc(doc);
     const typed_doc: *c.xmlDoc = @ptrCast(doc);
+    if (conformance == .pdfua_1 or conformance == .pdfa_2b_pdfua_1)
+        try validatePdfUaImages(typed_doc.children);
     if (policy) |limits| try checkDocument(typed_doc.children, limits);
-    var renderer = try Renderer.init(output_path, options);
+    var renderer = try Renderer.init(output_path, options, conformance == .pdfua_1 or conformance == .pdfa_2b_pdfua_1);
     defer renderer.deinit();
     errdefer if (renderer.diagnostics.details_len != 0) {
         std.log.warn("CSS diagnostics: {s}", .{renderer.diagnostics.details[0..renderer.diagnostics.details_len]});
@@ -5057,7 +5188,30 @@ pub fn renderFileToPdfWithPolicy(input_uri: [*:0]const u8, options: stencil.Opti
     try renderer.collectGeneratedContent(typed_doc.children);
     try renderer.renderDocument(typed_doc);
     try renderer.finish();
+    const language_raw = c.xmlGetProp(c.xmlDocGetRootElement(doc), "lang");
+    defer if (language_raw != null) freeXMLMemory(language_raw);
+    const language = if (language_raw) |value| std.mem.span(value) else "en";
+    renderer.diagnostics.language_len = @min(language.len, renderer.diagnostics.language.len);
+    @memcpy(renderer.diagnostics.language[0..renderer.diagnostics.language_len], language[0..renderer.diagnostics.language_len]);
+    renderer.diagnostics.image_alternatives = try renderer.image_alternatives.toOwnedSlice(std.heap.page_allocator);
     return renderer.diagnostics;
+}
+
+fn validatePdfUaImages(node_list: ?*c.xmlNode) !void {
+    var current = node_list;
+    while (current) |node| : (current = node.next) {
+        if (node.type == c.XML_ELEMENT_NODE and (tagEquals(node, "img") or tagEquals(node, "svg"))) {
+            if (c.xmlGetProp(node, "role")) |role| {
+                defer freeXMLMemory(role);
+                if (std.ascii.eqlIgnoreCase(cString(role), "presentation") or std.ascii.eqlIgnoreCase(cString(role), "none"))
+                    continue;
+            }
+            const alt = c.xmlGetProp(node, if (tagEquals(node, "svg")) "aria-label" else "alt") orelse
+                return error.MissingImageAlternativeText;
+            freeXMLMemory(alt);
+        }
+        try validatePdfUaImages(node.children);
+    }
 }
 
 fn checkDocument(nodes: ?*c.xmlNode, policy: maestro.Policy) !void {
@@ -5682,6 +5836,16 @@ fn drawPlacedImage(renderer: *Renderer, image: *PlacedImage, cr: *c.cairo_t, x: 
     try image.source.draw(cr, x + image.style.padding.left + image.style.border.left.width, y + image.style.padding.top + image.style.border.top.width, image.width - image.style.padding.horizontal() - image.style.border.horizontal(), image.height - image.style.padding.vertical() - image.style.border.vertical(), image.style.object_fit);
 }
 
+fn paintAccessibilityMarker(cr: *c.cairo_t, x: f64, y: f64) void {
+    c.cairo_save(cr);
+    c.cairo_set_source_rgba(cr, 0, 0, 0, 1);
+    c.cairo_select_font_face(cr, "sans-serif", c.CAIRO_FONT_SLANT_NORMAL, c.CAIRO_FONT_WEIGHT_NORMAL);
+    c.cairo_set_font_size(cr, 0.01);
+    c.cairo_move_to(cr, x, y);
+    c.cairo_show_text(cr, ".");
+    c.cairo_restore(cr);
+}
+
 fn paintInlineImage(cr: ?*c.cairo_t, attr: ?*c.PangoAttrShape, do_path: c.gboolean, data: ?*anyopaque) callconv(.c) void {
     const renderer: *Renderer = @ptrCast(@alignCast(data));
     const object: *InlineObject = @ptrCast(@alignCast(attr.?.data));
@@ -5712,7 +5876,23 @@ fn paintInlineImage(cr: ?*c.cairo_t, attr: ?*c.PangoAttrShape, do_path: c.gboole
                 c.cairo_rectangle(cr, x + image.style.margin.left, y - image.height - image.style.margin.bottom, image.width, image.height);
                 return;
             }
-            drawPlacedImage(renderer, image, cr.?, x + image.style.margin.left, y - image.height - image.style.margin.bottom) catch |err| {
+            const image_x = x + image.style.margin.left;
+            const image_y = y - image.height - image.style.margin.bottom;
+            if (renderer.tagged_pdf and !renderer.counting_pages and image.source_node != null) {
+                renderer.pending_inline_images.append(renderer.arena.allocator(), .{
+                    .image = image,
+                    .x = image_x,
+                    .y = image_y,
+                }) catch |err| {
+                    renderer.paint_error = err;
+                    return;
+                };
+                return;
+            }
+            const previous_callback = renderer.painting_inline_image_callback;
+            renderer.painting_inline_image_callback = true;
+            defer renderer.painting_inline_image_callback = previous_callback;
+            drawPlacedImage(renderer, image, cr.?, image_x, image_y) catch |err| {
                 renderer.paint_error = err;
             };
         },

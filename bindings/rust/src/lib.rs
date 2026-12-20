@@ -67,6 +67,15 @@ pub enum Printing {
     None = 2,
 }
 
+#[repr(i32)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Conformance {
+    None = 0,
+    PdfA2B = 1,
+    PdfUa1 = 2,
+    PdfA2BPdfUa1 = 3,
+}
+
 pub type PDFVersion = PdfVersion;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -124,6 +133,7 @@ pub struct PdfFeatures {
     pub allow_modify: bool,
     pub printing: Printing,
     pub encrypt_metadata: bool,
+    pub conformance: Conformance,
 }
 
 pub type PDFFeatures = PdfFeatures;
@@ -514,6 +524,7 @@ struct RawPdfFeatures {
     allow_modify: u32,
     printing: c_int,
     encrypt_metadata: u32,
+    conformance: c_int,
 }
 
 #[repr(C)]
@@ -1001,6 +1012,7 @@ fn apply_features(raw: &mut RawPdfFeatures, value: &PdfFeatures) -> Result<Vec<C
     raw.allow_modify = bool_u32(value.allow_modify);
     raw.printing = value.printing as c_int;
     raw.encrypt_metadata = bool_u32(value.encrypt_metadata);
+    raw.conformance = value.conformance as c_int;
     Ok(strings)
 }
 
@@ -1095,6 +1107,12 @@ fn read_features(raw: &RawPdfFeatures) -> PdfFeatures {
             _ => Printing::Full,
         },
         encrypt_metadata: raw.encrypt_metadata != 0,
+        conformance: match raw.conformance {
+            1 => Conformance::PdfA2B,
+            2 => Conformance::PdfUa1,
+            3 => Conformance::PdfA2BPdfUa1,
+            _ => Conformance::None,
+        },
     }
 }
 
@@ -1353,6 +1371,7 @@ mod tests {
             allow_modify: true,
             printing: Printing::LowResolution,
             encrypt_metadata: true,
+            conformance: Conformance::PdfUa1,
         };
         let policy = RenderPolicy {
             struct_size: 88,

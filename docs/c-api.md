@@ -185,6 +185,16 @@ that an error includes a result object.
 | `WORKER_FAILED` | Worker launch/termination did not produce an expected report |
 | `INTERNAL_ERROR` | Other supervisory/internal failure |
 
+### PDF/A and PDF/UA
+
+`zhtml2pdf_pdf_features.conformance` selects `ZHTML2PDF_CONFORMANCE_PDFA_2B`,
+`ZHTML2PDF_CONFORMANCE_PDFUA_1`, or
+`ZHTML2PDF_CONFORMANCE_PDFA_2B_PDFUA_1`. PDF/UA mapping requires `<html lang>`,
+a meaningful HTML title and `alt` text on informative images; decorative images
+must use `alt=""` or `role="presentation"`. PDF/A does not allow encryption.
+See [PDF/A-2b and PDF/UA-1](rendering.md#pdfa-2b-and-pdfua-1) for the structural
+and validation limits.
+
 Names in the header have the `ZHTML2PDF_` prefix. Use
 `zhtml2pdf_result_message()` for available diagnostics; do not treat a failure
 as an empty successful PDF or silently retry through another renderer.

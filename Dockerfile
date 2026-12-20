@@ -71,6 +71,7 @@ RUN apt-get update \
         patch \
         poppler-utils \
         python3 \
+        qpdf \
     && rm -rf /var/lib/apt/lists
 
 RUN chown renderer:renderer /workspace

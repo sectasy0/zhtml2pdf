@@ -66,7 +66,7 @@ typedef struct {
 	size_t struct_size; unsigned int abi_version; int object_streams;
 	int encryption; const char *user_password; const char *owner_password;
 	unsigned int allow_copy; unsigned int allow_modify; int printing;
-	unsigned int encrypt_metadata;
+	unsigned int encrypt_metadata; int conformance;
 } pdf_features;
 
 typedef struct {
@@ -156,6 +156,7 @@ type Compression int
 type ObjectStreams int
 type Encryption int
 type Printing int
+type Conformance int
 
 const (
 	PaperAuto Paper = iota
@@ -204,6 +205,13 @@ const (
 	PrintNone
 )
 
+const (
+	ConformanceNone Conformance = iota
+	ConformancePDFA2B
+	ConformancePDFUA1
+	ConformancePDFA2BPDFUA1
+)
+
 // PDFOptions mirrors all caller-configurable zhtml2pdf_pdf_options fields.
 type PDFOptions struct {
 	StructSize                           uint64
@@ -243,6 +251,7 @@ type PDFFeatures struct {
 	AllowCopy, AllowModify      bool
 	Printing                    Printing
 	EncryptMetadata             bool
+	Conformance                 Conformance
 }
 
 type PdfFeatures = PDFFeatures
@@ -865,6 +874,7 @@ func applyPDFFeatures(raw *C.pdf_features, value PDFFeatures, strings *cStrings)
 	raw.allow_modify = boolC(value.AllowModify)
 	raw.printing = C.int(value.Printing)
 	raw.encrypt_metadata = boolC(value.EncryptMetadata)
+	raw.conformance = C.int(value.Conformance)
 }
 
 func applyPolicy(raw *C.render_policy, value RenderPolicy, strings *cStrings) {
@@ -934,6 +944,7 @@ func readPDFFeatures(v *C.pdf_features) PDFFeatures {
 		UserPassword: goString(v.user_password), OwnerPassword: goString(v.owner_password),
 		AllowCopy: v.allow_copy != 0, AllowModify: v.allow_modify != 0,
 		Printing: Printing(v.printing), EncryptMetadata: v.encrypt_metadata != 0,
+		Conformance: Conformance(v.conformance),
 	}
 }
 

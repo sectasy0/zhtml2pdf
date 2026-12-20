@@ -7,8 +7,8 @@
     @page { size: A4; margin: 21mm 17mm 20mm; }
     * { box-sizing: border-box; }
     body { margin: 0; color: #183149; font: 9pt Arial, sans-serif; line-height: 1.42; }
-    header { position: fixed; top: -14mm; left: 0; width: 100%; display: flex; justify-content: space-between; padding-bottom: 3pt; border-bottom: 1px solid #c9dce1; color: #087f8c; font-size: 7pt; font-weight: 700; letter-spacing: .7pt; }
-    footer { position: fixed; bottom: -14mm; left: 0; width: 100%; display: flex; justify-content: space-between; padding-top: 4pt; border-top: 1px solid #c9dce1; color: #647b88; font-size: 7pt; }
+    header { position: fixed; top: -14mm; left: 0; width: 100%; display: grid; grid-template-columns: 1fr auto; gap: 8pt; align-items: center; padding-bottom: 3pt; border-bottom: 1px solid #c9dce1; color: #087f8c; font-size: 7pt; font-weight: 700; letter-spacing: .35pt; }
+    footer { position: fixed; bottom: -14mm; left: 0; width: 100%; display: grid; grid-template-columns: 1fr auto auto; gap: 9pt; align-items: center; padding-top: 4pt; border-top: 1px solid #c9dce1; color: #647b88; font-size: 7pt; }
     h1, h2, h3, p { margin-top: 0; }
     h1 { margin-bottom: 8pt; font-size: 29pt; line-height: 1.02; letter-spacing: -.5pt; }
     h2 { margin-bottom: 8pt; color: #10384c; font-size: 17pt; }
@@ -33,16 +33,37 @@
     .two-column { display: grid; grid-template-columns: 1fr 1fr; gap: 14pt; margin: 10pt 0; }
     .panel { padding: 12pt; border: 1px solid #d7e5e9; border-radius: 7pt; }
     .link-card { margin: 9pt 0; padding: 11pt; border-radius: 6pt; background: #eef7f6; }
-    .route { display: flex; justify-content: space-between; padding: 8pt 0; border-bottom: 1px solid #d7e5e9; }
+    .route { display: grid; grid-template-columns: minmax(90pt, .7fr) minmax(0, 1.3fr); gap: 12pt; align-items: baseline; padding: 8pt 0; border-bottom: 1px solid #d7e5e9; }
     .route strong { color: #183149; }
-    .route code { color: #647b88; font-size: 7.5pt; }
+    .route a, .route code { color: #647b88; font-size: 7.5pt; text-align: right; }
     .decision { display: grid; grid-template-columns: 28pt 1fr; gap: 8pt; margin: 9pt 0; }
     .decision b { color: #e48b35; font-size: 16pt; }
+    .reader-nav { display: flex; gap: 4pt; }
+    .reader-nav a { padding: 2pt 5pt; border: 1px solid #bcd7d9; border-radius: 3pt; color: #087f8c; font-size: 6.5pt; text-decoration: none; }
+    .map-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8pt; margin: 10pt 0; }
+    .map-card { padding: 10pt; border: 1px solid #d7e5e9; border-radius: 6pt; background: #f8fbfb; }
+    .map-card a { display: block; margin-top: 3pt; }
+    .page-controls a { color: #087f8c; text-decoration: none; }
+    .chapter-end { margin-top: 14pt; padding-top: 7pt; border-top: 1px solid #d7e5e9; display: flex; justify-content: space-between; color: #647b88; font-size: 7pt; }
+    .hierarchy { margin: 10pt 0; padding-left: 14pt; border-left: 2pt solid #087f8c; }
+    .hierarchy .level-2 { margin-left: 12pt; }
+    .hierarchy .level-3 { margin-left: 24pt; }
   </style>
 </head>
 <body>
-  <header><span>NORTHSTAR / PDF NAVIGATION</span><span>FEATURE SHOWCASE · 2026</span></header>
-  <footer><span>Interactive document preview</span><span>Page <span class="page-number"></span> of <span class="page-count"></span></span></footer>
+  <header>
+    <span>NORTHSTAR / PDF NAVIGATION</span>
+    <nav class="reader-nav" aria-label="Fixed document navigation">
+      <a href="#contents">Contents</a>
+      <a href="#external-links">Links</a>
+      <a href="#appendix">Appendix</a>
+    </nav>
+  </header>
+  <footer class="page-controls">
+    <span>Interactive document preview</span>
+    <a href="#contents">Contents</a>
+    <span>Page <span class="page-number"></span> of <span class="page-count"></span></span>
+  </footer>
 
   <section class="cover">
     <div class="hero">
@@ -66,6 +87,12 @@
       <div class="panel"><h3 data-toc-exclude>Generated, not hard-coded</h3><p>The table is expanded from the document's actual headings during the render. Page numbers are resolved after pagination.</p></div>
       <div class="panel"><h3 data-toc-exclude>Ready for brand styling</h3><p>Use the generated <code>toc-list</code>, <code>toc-entry</code>, <code>toc-level-N</code> and <code>toc-page-number</code> classes.</p></div>
     </div>
+    <div class="map-grid">
+      <div class="map-card"><strong>External destinations</strong><a href="#external-links">URL and contact policy</a></div>
+      <div class="map-card"><strong>Internal pathing</strong><a href="#internal-navigation">Fragments and review path</a></div>
+      <div class="map-card"><strong>Hierarchy</strong><a href="#hierarchy">Heading and bookmark depth</a></div>
+      <div class="map-card"><strong>Reference appendix</strong><a href="#appendix">Link and destination matrix</a></div>
+    </div>
   </section>
 
   <section class="section">
@@ -83,6 +110,7 @@
       <div class="panel"><h3 data-toc-exclude>Blocked</h3><p>Executable browser schemes and network resource fetching are not PDF actions.</p></div>
     </div>
     <p><a href="#contents">Return to contents</a></p>
+    <div class="chapter-end"><a href="#contents">← Contents</a><a href="#internal-navigation">Next: Internal navigation →</a></div>
   </section>
 
   <section class="section">
@@ -94,10 +122,53 @@
     <div class="decision"><b>2</b><p><strong>Open the table of contents.</strong> Page numbers are links, not decorative text.</p></div>
     <div class="decision"><b>3</b><p><strong>Follow a related document.</strong> External actions use standard PDF link annotations.</p></div>
     <div class="note"><strong>Destination example</strong><p>This sentence appears in the internal navigation chapter. Jump directly to the <a href="#acceptance">acceptance criteria</a> or back to the <a href="#contents">contents</a>.</p></div>
+    <div class="chapter-end"><a href="#external-links">← External links</a><a href="#hierarchy">Next: Heading hierarchy →</a></div>
   </section>
 
   <section class="section">
-    <p class="chapter-label">03 / BOOKMARKS &amp; ACCEPTANCE</p>
+    <p class="chapter-label">03 / BOOKMARK HIERARCHY</p>
+    <h1 id="hierarchy">Heading and destination hierarchy</h1>
+    <p>The outline follows actual semantic levels. These nested links let a reviewer verify that skipped and repeated headings still resolve to the intended page.</p>
+    <div class="hierarchy">
+      <p><strong>Level 1</strong> — <a href="#hierarchy">Heading and destination hierarchy</a></p>
+      <p class="level-2"><strong>Level 2</strong> — <a href="#bookmark-rules">Bookmark rules</a></p>
+      <p class="level-3"><strong>Level 3</strong> — <a href="#bookmark-ids">Generated destination IDs</a></p>
+      <p class="level-2"><strong>Level 2</strong> — <a href="#reading-order">Reading order review</a></p>
+    </div>
+    <h2 id="bookmark-rules">Bookmark rules</h2>
+    <p>Each rendered H1–H6 participates in the document outline while retained HTML identifiers become stable named destinations.</p>
+    <h3 id="bookmark-ids">Generated destination IDs</h3>
+    <p>Headings without explicit identifiers receive deterministic internal names, allowing generated navigation to converge without mutating the source template.</p>
+    <h2 id="reading-order">Reading order review</h2>
+    <div class="two-column">
+      <div class="panel"><h3 data-toc-exclude>Visual hierarchy</h3><p>Typography, spacing and chapter labels guide the reader.</p></div>
+      <div class="panel"><h3 data-toc-exclude>Document hierarchy</h3><p>Bookmarks, TOC links and fragment actions use the semantic heading order.</p></div>
+    </div>
+    <div class="chapter-end"><a href="#internal-navigation">← Internal navigation</a><a href="#appendix">Next: Reference appendix →</a></div>
+  </section>
+
+  <section class="section">
+    <p class="chapter-label">04 / REFERENCE APPENDIX</p>
+    <h1 id="appendix">Navigation reference appendix</h1>
+    <p>This matrix combines all supported destination types and gives reviewers a quick path to each one.</p>
+    <h2 id="destination-matrix">Destination matrix</h2>
+    <div class="route"><strong>Contents</strong><a href="#contents">Internal named destination</a></div>
+    <div class="route"><strong>Project documentation</strong><a href="https://example.com/zhtml2pdf/docs">HTTPS URI action</a></div>
+    <div class="route"><strong>Support contact</strong><a href="mailto:docs@example.com">mailto URI action</a></div>
+    <div class="route"><strong>Operations desk</strong><a href="tel:+48001234567">telephone URI action</a></div>
+    <div class="route"><strong>Deep hierarchy</strong><a href="#bookmark-ids">Generated fragment destination</a></div>
+    <h2 id="review-checklist">Reviewer checklist</h2>
+    <ul>
+      <li>Open every outline entry from the viewer navigation pane.</li>
+      <li>Follow every fixed-header shortcut and confirm the target heading.</li>
+      <li>Verify chapter previous/next links and the return-to-contents controls.</li>
+      <li>Check that unsupported schemes remain ordinary text rather than actions.</li>
+    </ul>
+    <div class="chapter-end"><a href="#hierarchy">← Heading hierarchy</a><a href="#acceptance">Next: Acceptance →</a></div>
+  </section>
+
+  <section class="section">
+    <p class="chapter-label">05 / BOOKMARKS &amp; ACCEPTANCE</p>
     <h1 id="acceptance">Acceptance criteria</h1>
     <p>Professional navigation should be stable, semantically meaningful and independent of visual styling.</p>
     <div class="two-column">
@@ -109,6 +180,7 @@
     <h2 id="review-outcome">Review outcome</h2>
     <p>The document is ready when every bookmark opens the expected destination, the contents page matches final pagination and all external links are intentional.</p>
     <p><a href="#contents">Return to contents</a></p>
+    <div class="chapter-end"><a href="#appendix">← Reference appendix</a><a href="#contents">Return to contents →</a></div>
   </section>
 </body>
 </html>

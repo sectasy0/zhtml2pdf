@@ -61,6 +61,11 @@ name, MIME type and binary byte buffer. Timeout setters accept
 limits use native defaults, including mandatory isolation. The library admits
 at most four workers; an exhausted admission budget reports status 2 (`BUSY`).
 
+PDF/A-2b and PDF/UA-1 are selected with the `conformance` field on PDF features
+and the language-native `Conformance`/equivalent enum. PDF/A forbids encryption.
+PDF/UA requires `<html lang>`, a document title and nonempty `alt` text for
+informative images; decorative images may use `alt=""`.
+
 Each converter serializes renders. Python, Ruby, Go, Rust, Java and .NET allow
 another thread to cancel a running render; closing waits for the render to
 finish. In Node.js use `convertAsync` to keep the event loop available for

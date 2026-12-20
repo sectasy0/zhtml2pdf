@@ -10,6 +10,7 @@ public enum Compression { Preserve, Compress, Uncompressed }
 public enum ObjectStreams { Preserve, Disable, Generate }
 public enum Encryption { None, Aes256 }
 public enum Printing { Full, LowResolution, None }
+public enum Conformance { None, PdfA2B, PdfUa1, PdfA2BPdfUa1 }
 
 public sealed class PdfOptions
 {
@@ -60,6 +61,7 @@ public sealed class PdfFeatures
     public bool? AllowModify { get; set; }
     public Printing? Printing { get; set; }
     public bool? EncryptMetadata { get; set; }
+    public Conformance? Conformance { get; set; }
 }
 
 public sealed class RenderPolicy
@@ -347,6 +349,7 @@ public sealed class Converter : IDisposable
         public uint AllowCopy, AllowModify;
         public Printing Printing;
         public uint EncryptMetadata;
+        public Conformance Conformance;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -557,6 +560,7 @@ public sealed class Converter : IDisposable
             if (value.AllowModify is not null) result.AllowModify = Flag(value.AllowModify.Value);
             if (value.Printing is not null) result.Printing = value.Printing.Value;
             if (value.EncryptMetadata is not null) result.EncryptMetadata = Flag(value.EncryptMetadata.Value);
+            if (value.Conformance is not null) result.Conformance = value.Conformance.Value;
             return memory.Structure(result);
         }
 

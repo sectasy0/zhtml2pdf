@@ -410,8 +410,10 @@ a wkhtmltopdf PDF. Use the opt-in legacy print profile where appropriate.
 Migration comparisons need equivalent rendered HTML, assets and print settings;
 WebKitGTK previews are not a substitute for the original Qt reference.
 
-The renderer does not certify PDF/A or PDF/UA, produce tagged PDFs, implement
-signatures, bookmarks or every interactive PDF feature.
+The renderer produces PDF/A-2b and PDF/UA-1 structures for the supported profile,
+but it does not claim external certification. It does not implement digital
+signatures or every interactive PDF feature; PDF bookmarks are limited to the
+documented `h1`-`h6` outline behavior.
 Unicode tests cover selected scripts, not every bidi embedding or language-specific
 casing rule. Fonts must cover your actual text.
 The [language comparison corpus](contributing.md#pdf-previews-and-visual-regression)
@@ -840,6 +842,7 @@ An incompatible initializer size is rejected without writing to the buffer.
 | `allow_modify` | `1` | `1` permits modifications; `0` restricts document assembly, annotations, forms and other editing categories together. Requires encryption when set to `0`. |
 | `printing` | `ZHTML2PDF_PRINT_FULL` | Printing permission; all values are listed below. Restrictions require encryption. |
 | `encrypt_metadata` | `1` | `1` encrypts metadata when encryption is enabled; `0` requires encryption and excludes metadata from encryption. Does not make every information-dictionary string public. |
+| `conformance` | `ZHTML2PDF_CONFORMANCE_NONE` | `PDFA_2B`, `PDFUA_1`, or both. Conformance requires PDF 1.7/AUTO, an unencrypted PDF for PDF/A, and tagged source content for PDF/UA. |
 
 AES passwords must be distinct, nonempty, NUL-terminated printable ASCII
 strings of 1..127 bytes (characters `0x20..0x7e`). Unicode password normalization
@@ -873,6 +876,52 @@ Restrictions and nondefault metadata-encryption settings require encryption.
 AES requires auto/1.7/2.0; older explicit versions fail rather than silently
 upgrading. Compression, linearization and object streams can be combined with
 AES. JPEG-quality settings are not exposed.
+
+## PDF/A-2b and PDF/UA-1
+
+PDF/A and PDF/UA solve different problems. **PDF/A-2b** is an archival profile:
+it requires self-contained PDF 1.7 data, embedded fonts, XMP identification and
+an ICC output intent. Encryption, JavaScript and external dependencies are
+incompatible with the archival profile. **PDF/UA-1** is a universal-accessibility
+profile: it requires tagged semantic content, a logical structure tree, document
+language, a real title, marked content and text alternatives for informative
+images.
+
+Set `PdfFeatures.conformance` (or the equivalent binding field) to:
+
+| Value | Output profile |
+| --- | --- |
+| `NONE` | Existing unprofiled PDF |
+| `PDFA_2B` | PDF/A-2b output |
+| `PDFUA_1` | PDF/UA-1 output |
+| `PDFA_2B_PDFUA_1` | Both profiles |
+
+The renderer embeds an sRGB IEC 61966-2.1 output intent, writes XMP
+`pdfaid`/`pdfuaid` identification, forces PDF 1.7 for these profiles and marks
+the catalog for tagged PDF. HTML elements are mapped to PDF structure tags such
+as `Document`, `H1`-`H6`, `P`, `L`/`LI`, `Table`/`TR`/`TH`/`TD`, `Figure`,
+`Caption` and `Sect`. The document language comes from `<html lang>` and defaults
+to `en`; supply the correct language in templates.
+The embedded ICC is LittleCMS's permission-free built-in sRGB matrix profile
+(`No copyright, use freely`).
+
+Every informative `<img>` must have a nonempty `alt`; inline `<svg>` must have
+`aria-label`. An explicitly empty `alt=""`, or
+`role="presentation"`/`role="none"`, marks the image as an artifact. Missing
+alternative text fails a PDF/UA render. A missing `<title>` receives the
+fallback title `Untitled document`; production documents should provide a
+meaningful title.
+
+PDF/A-2b cannot be combined with encryption. PDF/UA-1 alone can currently use
+the existing supported encryption rules, although encrypted documents still
+need a viewer that exposes their accessibility structure. PDF/A-2u is not
+implemented because it requires additional Unicode mapping validation. PDF/UA-2
+is not implemented because it targets PDF 2.0 and a newer structure model.
+
+These modes produce the required internal structures and are covered by
+structural tests. They are not a certification claim: formal conformance must be
+checked with an approved PDF/A/PDF/UA validator and reviewed with assistive
+technology, especially for reading order and complex layouts.
 
 The owner password permits unrestricted access. PDF permission flags depend on
 reader enforcement and are not a security boundary against a reader that ignores

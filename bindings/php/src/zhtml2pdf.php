@@ -26,6 +26,10 @@ const ZHTML2PDF_ENCRYPTION_AES_256 = 1;
 const ZHTML2PDF_PRINT_FULL = 0;
 const ZHTML2PDF_PRINT_LOW_RESOLUTION = 1;
 const ZHTML2PDF_PRINT_NONE = 2;
+const ZHTML2PDF_CONFORMANCE_NONE = 0;
+const ZHTML2PDF_CONFORMANCE_PDFA_2B = 1;
+const ZHTML2PDF_CONFORMANCE_PDFUA_1 = 2;
+const ZHTML2PDF_CONFORMANCE_PDFA_2B_PDFUA_1 = 3;
 
 const ZHTML2PDF_TYPES = '
 typedef struct {
@@ -48,7 +52,7 @@ typedef struct {
   size_t struct_size; unsigned int abi_version; int object_streams; int encryption;
   const char* user_password; const char* owner_password;
   unsigned int allow_copy; unsigned int allow_modify; int printing;
-  unsigned int encrypt_metadata;
+  unsigned int encrypt_metadata; int conformance;
 } zhtml2pdf_pdf_features;
 typedef struct {
   size_t struct_size; unsigned int abi_version; unsigned int timeout_ms;
@@ -154,6 +158,7 @@ class PdfFeatures extends NativeConfiguration {
   public ?bool $allow_modify = null;
   public ?int $printing = null;
   public ?bool $encrypt_metadata = null;
+  public ?int $conformance = null;
 }
 
 class RenderPolicy extends NativeConfiguration {
@@ -209,7 +214,7 @@ class Converter {
   private const ENUM_RANGES = [
     'paper' => [0, 5], 'orientation' => [0, 2], 'pdf_version' => [0, 5],
     'compression' => [0, 2], 'object_streams' => [0, 2],
-    'encryption' => [0, 1], 'printing' => [0, 2],
+    'encryption' => [0, 1], 'printing' => [0, 2], 'conformance' => [0, 3],
   ];
   private const LIMIT_RANGES = [
     'max_input_bytes' => [1, 33554432],
@@ -517,6 +522,12 @@ class Converter {
   }
 
   private function validateFeatures($features): void {
+    if (in_array($features->conformance, [
+      ZHTML2PDF_CONFORMANCE_PDFA_2B,
+      ZHTML2PDF_CONFORMANCE_PDFA_2B_PDFUA_1,
+    ], true) && $features->encryption !== ZHTML2PDF_ENCRYPTION_NONE) {
+      throw new InvalidArgumentException('PDF/A-2b does not allow encryption');
+    }
     if ($features->encryption === 0) {
       if (!FFI::isNull($features->user_password) || !FFI::isNull($features->owner_password) ||
           !$features->allow_copy || !$features->allow_modify ||

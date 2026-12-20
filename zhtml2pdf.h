@@ -110,11 +110,19 @@ typedef enum {
     ZHTML2PDF_PRINT_NONE = 2
 } zhtml2pdf_printing;
 
+typedef enum {
+    ZHTML2PDF_CONFORMANCE_NONE = 0,
+    ZHTML2PDF_CONFORMANCE_PDFA_2B = 1,
+    ZHTML2PDF_CONFORMANCE_PDFUA_1 = 2,
+    ZHTML2PDF_CONFORMANCE_PDFA_2B_PDFUA_1 = 3
+} zhtml2pdf_conformance;
+
 /* Separate from pdf_options to preserve its ABI. Initialize with the sized
  * initializer. Passwords are borrowed printable ASCII (1..127 bytes),
  * distinct and nonempty; Unicode password normalization is not implemented.
  * AES-256/R6 requires PDF 1.7 extension 8 or 2.0; AUTO selects 2.0.
- * Permissions require encryption and depend on reader enforcement. */
+ * Permissions require encryption and depend on reader enforcement.
+ * PDF/A-2b and PDF/UA-1 require PDF 1.7/AUTO; PDF/A forbids encryption. */
 typedef struct {
     size_t struct_size;
     unsigned int abi_version;
@@ -126,6 +134,7 @@ typedef struct {
     unsigned int allow_modify;
     zhtml2pdf_printing printing;
     unsigned int encrypt_metadata;
+    zhtml2pdf_conformance conformance;
 } zhtml2pdf_pdf_features;
 
 void zhtml2pdf_pdf_options_init(zhtml2pdf_pdf_options* options);

@@ -211,6 +211,11 @@ zig build integration-test -Dwebkit-package=webkit2gtk-4.1 \
 
 The test writes Native and WebKit PDFs and verifies supported CSS in strict
 mode, key document content, page counts and first/last-page counters.
+The focused set also emits
+`preview-feature-conformance.pdf`, a native-only two-page PDF/A-2b + PDF/UA-1
+specimen. Its test checks QPDF validity, XMP identification, the embedded ICC
+output intent, tagged structure, language, page tab order, embedded fonts and
+alternative text for informative images. WebKit does not generate this file.
 
 Regenerate the claim-form pair with `-Dintegration-test-filter="claim form"`
 using the GTK/Broadway environment above. The Docker images include

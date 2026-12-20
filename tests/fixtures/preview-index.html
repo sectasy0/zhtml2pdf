@@ -723,7 +723,7 @@
         <div class="title-kicker">The native print engine</div>
         <h1>ZHTML<span class="accent-two">2</span>PDF</h1>
       </div>
-      <div class="edition">Linux · Zig · C API<br>50 selected prints</div>
+      <div class="edition">Linux · Zig · C API<br>52 selected prints</div>
     </header>
 
     <section class="intro">
@@ -790,7 +790,7 @@
         <article class="capability"><span class="capability-index">01</span><h3>Native text and layout</h3><p>Pango shaping, Unicode and bidirectional text, flex, bounded grid, floats, lists, tables, inherited typography and repeated table headings.</p></article>
         <article class="capability"><span class="capability-index">02</span><h3>Controlled pagination</h3><p>Paper and margins, explicit breaks, widow/orphan handling, automatic page flow, fixed furniture, page number and total page substitutions.</p></article>
         <article class="capability"><span class="capability-index">03</span><h3>Print-ready assets</h3><p>Embedded PNG/JPEG, SVG, layered backgrounds, data fonts, vector output where supported, gradients, borders, opacity and flat transforms.</p></article>
-        <article class="capability"><span class="capability-index">04</span><h3>Real PDF features</h3><p>Metadata, PDF 1.4–2.0, compression, object streams, linearization, AES-256/R6 permissions, links, outlines and generated tables of contents.</p></article>
+        <article class="capability"><span class="capability-index">04</span><h3>Archive and accessible PDF</h3><p>Metadata, PDF 1.4–2.0, compression, object streams, linearization, AES-256/R6, links and outlines, plus PDF/A-2b XMP/ICC conformance and PDF/UA-1 tags, language and alternative text.</p></article>
         <article class="capability"><span class="capability-index">05</span><h3>Safe resource model</h3><p>Input, DOM, CSS, image, page, output and memory limits are explicit. Unsupported strict-mode CSS and missing-glyph failures are rejectable.</p></article>
         <article class="capability"><span class="capability-index">06</span><h3>Production integrations</h3><p>Supervised C API plus Python, Node.js, PHP, Ruby, Go, Rust, Java and .NET bindings, cancellation, diagnostics and worker metrics.</p></article>
       </div>
@@ -874,7 +874,7 @@
       </div>
       <div class="trust-note">
         <b>!</b>
-        <div><strong>Important boundary:</strong> the current project does not certify PDF/A or PDF/UA, does not emit tagged accessible PDF, does not implement digital signatures or AcroForm, and sandboxing is not a blanket proof that every native dependency or arbitrary input is safe.</div>
+        <div><strong>Important boundary:</strong> the current project emits PDF/A-2b and PDF/UA-1 structures for its supported document profile, but does not claim external certification. It does not implement digital signatures or AcroForm, and sandboxing is not a blanket proof that every native dependency or arbitrary input is safe.</div>
       </div>
     </section>
 
@@ -887,7 +887,9 @@
             <option value="feature-layout" data-file="preview-feature-layout.pdf" data-category="Layout systems" data-summary="A two-page operating brief combining grid, flex, float exclusion, analytical panels and a financial service ledger.">Extended layout document</option>
             <option value="feature-painting" data-file="preview-feature-painting.pdf" data-category="Visual composition" data-summary="Gradients, borders, transforms, opacity, isolation and layered surfaces composed as one print specimen.">Painting and stacking</option>
             <option value="feature-pagination" data-file="preview-feature-pagination.pdf" data-category="Pagination" data-summary="A four-page board report with repeated furniture, stable counters and a continued transaction ledger.">Pagination &amp; page furniture</option>
-            <option value="feature-navigation" data-file="preview-feature-navigation.pdf" data-native-only="true" data-category="PDF navigation" data-summary="Native-only navigation study with active links, hierarchical bookmarks and a resolved table of contents.">Links, bookmarks and table of contents</option>
+            <option value="feature-navigation" data-file="preview-feature-navigation.pdf" data-native-only="true" data-category="PDF navigation" data-summary="Seven-page native navigation system with fixed reader controls, resolved TOC, external/internal links, hierarchy and a reference appendix.">Seven-page navigation system</option>
+            <option value="feature-conformance" data-file="preview-feature-conformance.pdf" data-native-only="true" data-category="PDF/A" data-summary="A Polish archival PDF with XMP, embedded ICC output intent, embedded fonts and the complete supported document profile.">PDF/A-2b archival profile</option>
+            <option value="feature-conformance-image" data-file="preview-feature-conformance-image.pdf" data-native-only="true" data-category="PDF/UA" data-summary="Focused image specimen with a real Figure MCID and Unicode /Alt inside a PDF/A-2b + PDF/UA-1 document.">PDF/UA image alternative</option>
           </optgroup>
           <optgroup label="Business documents">
             <option value="annual-report" data-file="preview-annual-report.pdf" data-default="true" data-category="Corporate reporting" data-summary="Three-page annual report with executive narrative, finance tables, KPI blocks and closing decisions.">Annual report</option>
@@ -914,14 +916,14 @@
           <optgroup label="Languages and scripts">{{LANGUAGES}}</optgroup>
         </select>
       </label>
-      <div class="catalog-count"><b>50</b><span>curated outputs</span></div>
+      <div class="catalog-count"><b>52</b><span>curated outputs</span></div>
     </section>
 
     <section class="specimen-lab" aria-labelledby="specimen-title">
       <div class="specimen-toolbar">
         <div>
           <h2 id="specimen-title">Choose a capability to inspect</h2>
-          <p><span id="specimen-count">50</span> specimens expose the mechanisms behind every output in the complete catalogue.</p>
+          <p><span id="specimen-count">52</span> specimens expose the mechanisms behind every output in the complete catalogue.</p>
         </div>
         <div class="filters" role="group" aria-label="Filter capability specimens">
           <button class="filter active" type="button" data-filter="all">All</button>
@@ -951,11 +953,23 @@
           <p>Follow a board report through narrative pages and a long, naturally paginated transaction ledger.</p>
           <span class="specimen-checks"><span>furniture</span><span>thead</span><span>counters</span></span>
         </button>
-        <button class="specimen-card" type="button" data-pick="feature-navigation" data-group="pdf" data-title="Navigable PDF output" data-inspect="External and internal link annotations|Nested heading bookmarks|Generated TOC links with stable page numbers">
-          <span class="specimen-top"><span>04 / PDF</span><span>5 pages</span></span>
-          <h3>Navigable PDF output</h3>
-          <p>Open the viewer outline, select a generated contents entry and follow external or fragment links.</p>
-          <span class="specimen-checks"><span>links</span><span>outline</span><span>TOC</span></span>
+        <button class="specimen-card" type="button" data-pick="feature-navigation" data-group="pdf" data-title="Seven-page navigation system" data-inspect="Fixed repeated reader controls and previous/next paths|External, internal and generated TOC links|Deep heading hierarchy plus destination reference appendix">
+          <span class="specimen-top"><span>04 / PDF</span><span>7 pages</span></span>
+          <h3>Seven-page navigation system</h3>
+          <p>Use stable fixed controls, the outline, generated contents, deep fragments and a full destination appendix.</p>
+          <span class="specimen-checks"><span>links</span><span>outline</span><span>TOC</span><span>appendix</span></span>
+        </button>
+        <button class="specimen-card" type="button" data-pick="feature-conformance" data-group="pdf" data-title="Archival PDF profile" data-inspect="PDF/A-2b XMP identification|Embedded sRGB output intent|Full supported HTML/CSS document profile with embedded fonts">
+          <span class="specimen-top"><span>04B / PDF</span><span>1 page</span></span>
+          <h3>Archival PDF profile</h3>
+          <p>Inspect a complete document through the PDF/A-2b archival path.</p>
+          <span class="specimen-checks"><span>PDF/A</span><span>XMP</span><span>ICC</span></span>
+        </button>
+        <button class="specimen-card" type="button" data-pick="feature-conformance-image" data-group="pdf" data-title="Image alternative text" data-inspect="Image Figure MCID in the structure tree|Unicode /Alt contains the full description|PDF/A and PDF/UA identification remain present">
+          <span class="specimen-top"><span>04C / PDF</span><span>1 page</span></span>
+          <h3>PDF/UA image alternative</h3>
+          <p>Inspect the isolated Figure structure and its Unicode alternate description.</p>
+          <span class="specimen-checks"><span>Figure</span><span>MCID</span><span>/Alt</span></span>
         </button>
         <button class="specimen-card" type="button" data-pick="annual-report" data-group="document" data-title="Annual report structure" data-inspect="Executive hierarchy and section rhythm|KPI cards, narrative and finance tables|Closing recommendations and page integrity">
           <span class="specimen-top"><span>05 / Report</span><span>3 pages</span></span>

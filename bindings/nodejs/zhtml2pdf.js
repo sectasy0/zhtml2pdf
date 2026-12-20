@@ -13,6 +13,7 @@ const Compression = Object.freeze({ PRESERVE: 0, COMPRESS: 1, UNCOMPRESSED: 2 })
 const ObjectStreams = Object.freeze({ PRESERVE: 0, DISABLE: 1, GENERATE: 2 });
 const Encryption = Object.freeze({ NONE: 0, AES_256: 1 });
 const Printing = Object.freeze({ FULL: 0, LOW_RESOLUTION: 1, NONE: 2 });
+const Conformance = Object.freeze({ NONE: 0, PDFA_2B: 1, PDFUA_1: 2, PDFA_2B_PDFUA_1: 3 });
 
 const OPTION_FIELDS = [
   'paper', 'orientation', 'page_width_mm', 'page_height_mm', 'margin_top_mm',
@@ -27,7 +28,7 @@ const OPTION_FIELDS = [
 ];
 const FEATURE_FIELDS = [
   'object_streams', 'encryption', 'user_password', 'owner_password',
-  'allow_copy', 'allow_modify', 'printing', 'encrypt_metadata',
+  'allow_copy', 'allow_modify', 'printing', 'encrypt_metadata', 'conformance',
 ];
 const POLICY_FIELDS = [
   'timeout_ms', 'max_memory_bytes', 'max_output_bytes', 'max_nodes', 'max_depth',
@@ -97,6 +98,7 @@ const PdfFeaturesNative = koffi.struct({
   struct_size: 'size_t', abi_version: 'uint', object_streams: 'int',
   encryption: 'int', user_password: 'char*', owner_password: 'char*',
   allow_copy: 'uint', allow_modify: 'uint', printing: 'int', encrypt_metadata: 'uint',
+  conformance: 'int',
 });
 const PolicyNative = koffi.struct({
   struct_size: 'size_t', abi_version: 'uint', timeout_ms: 'uint',
@@ -263,7 +265,8 @@ class Converter {
     const values = this.values(value, FEATURE_FIELDS, PdfFeatures, 'features');
     const native = {};
     this.library.zhtml2pdf_pdf_features_init(native, koffi.sizeof(PdfFeaturesNative));
-    const enums = { object_streams: ObjectStreams, encryption: Encryption, printing: Printing };
+    const enums = { object_streams: ObjectStreams, encryption: Encryption, printing: Printing,
+      conformance: Conformance };
     const flags = new Set(['allow_copy', 'allow_modify', 'encrypt_metadata']);
     for (const [field, supplied] of Object.entries(values)) {
       let result = supplied;
@@ -300,6 +303,15 @@ class Converter {
       }
       if (native.user_password.equals(native.owner_password)) {
         throw new RangeError('user and owner passwords must differ');
+      }
+    }
+    if (native.conformance !== Conformance.NONE) {
+      if (![PdfVersion.AUTO, PdfVersion.V1_7].includes(version)) {
+        throw new RangeError('PDF/A-2b and PDF/UA-1 require PDF 1.7 or automatic version');
+      }
+      if ([Conformance.PDFA_2B, Conformance.PDFA_2B_PDFUA_1].includes(native.conformance) &&
+          native.encryption !== Encryption.NONE) {
+        throw new RangeError('PDF/A-2b does not allow encryption');
       }
     }
     return native;
@@ -592,6 +604,6 @@ class Converter {
 module.exports = {
   Converter, RenderError, PdfOptions, PdfFeatures, RenderPolicy, LocalStylesheet,
   Resource, LocalResource,
-  Paper, Orientation, PdfVersion, Compression, ObjectStreams, Encryption, Printing,
+  Paper, Orientation, PdfVersion, Compression, ObjectStreams, Encryption, Printing, Conformance,
   defaultLibraryPath, defaultWorkerPath,
 };

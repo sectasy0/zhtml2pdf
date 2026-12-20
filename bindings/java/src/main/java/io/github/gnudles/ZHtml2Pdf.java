@@ -21,6 +21,7 @@ public final class ZHtml2Pdf implements AutoCloseable {
     public enum ObjectStreams { PRESERVE, DISABLE, GENERATE }
     public enum Encryption { NONE, AES_256 }
     public enum Printing { FULL, LOW_RESOLUTION, NONE }
+    public enum Conformance { NONE, PDFA_2B, PDFUA_1, PDFA_2B_PDFUA_1 }
 
     public static String defaultLibraryName() {
         String os = System.getProperty("os.name").toLowerCase(java.util.Locale.ROOT);
@@ -69,6 +70,7 @@ public final class ZHtml2Pdf implements AutoCloseable {
         public Boolean allowCopy, allowModify;
         public Printing printing;
         public Boolean encryptMetadata;
+        public Conformance conformance;
     }
 
     public static final class RenderPolicy {
@@ -162,13 +164,13 @@ public final class ZHtml2Pdf implements AutoCloseable {
 
     @Structure.FieldOrder({
         "struct_size", "abi_version", "object_streams", "encryption", "user_password", "owner_password",
-        "allow_copy", "allow_modify", "printing", "encrypt_metadata"
+        "allow_copy", "allow_modify", "printing", "encrypt_metadata", "conformance"
     })
     public static final class NativePdfFeatures extends Structure {
         public SizeT struct_size = new SizeT();
         public int abi_version, object_streams, encryption;
         public Pointer user_password, owner_password;
-        public int allow_copy, allow_modify, printing, encrypt_metadata;
+        public int allow_copy, allow_modify, printing, encrypt_metadata, conformance;
     }
 
     @Structure.FieldOrder({ "struct_size", "abi_version", "timeout_ms", "max_memory_bytes", "max_output_bytes",
@@ -380,6 +382,7 @@ public final class ZHtml2Pdf implements AutoCloseable {
         if (value.allowModify != null) result.allow_modify = flag(value.allowModify);
         if (value.printing != null) result.printing = value.printing.ordinal();
         if (value.encryptMetadata != null) result.encrypt_metadata = flag(value.encryptMetadata);
+        if (value.conformance != null) result.conformance = value.conformance.ordinal();
         result.write();
         return result;
     }

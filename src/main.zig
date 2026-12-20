@@ -11,6 +11,7 @@ const metadata = @import("metadata.zig");
 pub const fast_options = @import("stencil.zig");
 pub const FastRendererOptions = fast_options.Options;
 pub const PdfFeatures = fast_options.PdfFeatures;
+pub const PdfFeaturesV1 = fast_options.PdfFeaturesV1;
 pub const maestro = @import("maestro.zig");
 pub const production = maestro;
 pub const RenderPolicy = maestro.Policy;
@@ -177,7 +178,7 @@ fn renderWithResources(
         if (value.struct_size != @sizeOf(FastRendererOptions) or value.abi_version != 1) return .invalid_request;
     }
     if (features) |value| {
-        if (value.struct_size != @sizeOf(PdfFeatures) or value.abi_version != 1) return .invalid_request;
+        _ = fast_options.normalizePdfFeatures(value) catch return .invalid_request;
     }
     if (policy) |value| {
         if (value.struct_size != @sizeOf(RenderPolicy) or value.abi_version != 1) return .invalid_request;
@@ -191,7 +192,7 @@ fn renderWithResources(
         stylesheets,
         resources,
         if (options) |value| value.* else .{},
-        if (features) |value| value.* else .{},
+        if (features) |value| fast_options.normalizePdfFeatures(value) catch unreachable else .{},
         if (policy) |value| value.* else .{},
         if (task) |value| &value.cancelled else null,
         embedded_worker.bytes,
@@ -343,6 +344,11 @@ pub export fn zhtml2pdf_pdf_features_init(features: ?*PdfFeatures, struct_size: 
         std.log.warn("zhtml2pdf-fast: PDF features cannot be null", .{});
         return;
     };
+    if (struct_size == @sizeOf(fast_options.PdfFeaturesV1)) {
+        const legacy: *fast_options.PdfFeaturesV1 = @ptrCast(value);
+        legacy.* = .{};
+        return;
+    }
     if (struct_size != @sizeOf(PdfFeatures)) {
         std.log.warn("zhtml2pdf-fast: incompatible PDF features size", .{});
         return;
@@ -372,12 +378,15 @@ pub fn renderTrustedWithPdfFeaturesForTesting(
     }
     const settings: FastRendererOptions = if (options) |value| value.* else .{};
     if (features) |value| {
-        if (value.struct_size != @sizeOf(PdfFeatures) or value.abi_version != 1) {
+        _ = fast_options.normalizePdfFeatures(value) catch {
             std.log.warn("zhtml2pdf-fast: incompatible PDF features size or ABI version", .{});
             return;
-        }
+        };
     }
-    const pdf_features: PdfFeatures = if (features) |value| value.* else .{};
+    const pdf_features: PdfFeatures = if (features) |value| fast_options.normalizePdfFeatures(value) catch |err| {
+        std.log.warn("zhtml2pdf-fast: rejected PDF features: {s}", .{@errorName(err)});
+        return;
+    } else .{};
     pdf_features.validate(settings.pdf_version) catch |err| {
         std.log.warn("zhtml2pdf-fast: rejected PDF features: {s}", .{@errorName(err)});
         return;
@@ -400,7 +409,15 @@ pub fn renderTrustedWithPdfFeaturesForTesting(
     defer output.cleanup();
 
     if (isCancelled(conversion_epoch)) return;
-    loom.renderFileToPdf(input.?, settings, output.path) catch |err| {
+    const diagnostics = loom.renderFileToPdfWithPolicyAndConformance(
+        input.?,
+        settings,
+        output.path,
+        null,
+        &.{},
+        &.{},
+        pdf_features.conformance,
+    ) catch |err| {
         switch (err) {
             error.InvalidFileUri,
             error.NonLocalFileUri,
@@ -414,6 +431,7 @@ pub fn renderTrustedWithPdfFeaturesForTesting(
             error.InvalidImageDimensions,
             error.ImageDecodeFailed,
             error.ImageTooLarge,
+            error.MissingImageAlternativeText,
             error.ImageOutsideDocumentDirectory,
             error.InvalidTableSpan,
             error.TableSpanTooTall,
@@ -423,9 +441,16 @@ pub fn renderTrustedWithPdfFeaturesForTesting(
         }
         return;
     };
+    defer diagnostics.deinit();
     if (isCancelled(conversion_epoch)) return;
     var write_options = settings.pdfWriteOptions();
     write_options.features = pdf_features;
+    write_options.language = diagnostics.language[0..diagnostics.language_len];
+    if (pdf_features.conformance == .pdfua_1 or pdf_features.conformance == .pdfa_2b_pdfua_1) {
+        write_options.image_alternatives = diagnostics.image_alternatives;
+        keep_lock = readPdf(output.path, write_options);
+        return;
+    }
     keep_lock = readPdf(output.path, write_options);
 }
 

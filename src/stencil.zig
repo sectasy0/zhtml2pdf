@@ -7,6 +7,20 @@ pub const Compression = enum(c_int) { preserve = 0, compress = 1, uncompressed =
 pub const ObjectStreams = enum(c_int) { preserve = 0, disable = 1, generate = 2, _ };
 pub const Encryption = enum(c_int) { none = 0, aes_256 = 1, _ };
 pub const Printing = enum(c_int) { full = 0, low_resolution = 1, none = 2, _ };
+pub const Conformance = enum(c_int) { none = 0, pdfa_2b = 1, pdfua_1 = 2, pdfa_2b_pdfua_1 = 3, _ };
+
+pub const PdfFeaturesV1 = extern struct {
+    struct_size: usize = @sizeOf(PdfFeaturesV1),
+    abi_version: c_uint = 1,
+    object_streams: ObjectStreams = .preserve,
+    encryption: Encryption = .none,
+    user_password: ?[*:0]const u8 = null,
+    owner_password: ?[*:0]const u8 = null,
+    allow_copy: c_uint = 1,
+    allow_modify: c_uint = 1,
+    printing: Printing = .full,
+    encrypt_metadata: c_uint = 1,
+};
 
 pub const PdfFeatures = extern struct {
     struct_size: usize = @sizeOf(PdfFeatures),
@@ -19,6 +33,7 @@ pub const PdfFeatures = extern struct {
     allow_modify: c_uint = 1,
     printing: Printing = .full,
     encrypt_metadata: c_uint = 1,
+    conformance: Conformance = .none,
 
     pub fn validate(self: PdfFeatures, version: PdfVersion) !void {
         if (self.struct_size != @sizeOf(PdfFeatures) or self.abi_version != 1) return error.InvalidRendererOptions;
@@ -34,10 +49,20 @@ pub const PdfFeatures = extern struct {
             .full, .low_resolution, .none => {},
             else => return error.InvalidRendererOptions,
         }
+        switch (self.conformance) {
+            .none, .pdfa_2b, .pdfua_1, .pdfa_2b_pdfua_1 => {},
+            else => return error.InvalidRendererOptions,
+        }
         for ([_]c_uint{ self.allow_copy, self.allow_modify, self.encrypt_metadata }) |flag| {
             if (flag > 1) return error.InvalidRendererOptions;
         }
         if (self.object_streams == .generate and version == .v1_4) return error.InvalidRendererOptions;
+        if (self.conformance != .none) {
+            if (version != .auto and version != .v1_7) return error.InvalidRendererOptions;
+            if (self.conformance == .pdfa_2b or self.conformance == .pdfa_2b_pdfua_1) {
+                if (self.encryption != .none) return error.InvalidRendererOptions;
+            }
+        }
         if (self.encryption == .none) {
             if (self.user_password != null or self.owner_password != null or self.allow_copy != 1 or self.allow_modify != 1 or self.printing != .full or self.encrypt_metadata != 1) return error.InvalidRendererOptions;
         } else {
@@ -58,6 +83,23 @@ pub const PdfFeatures = extern struct {
     }
 };
 
+pub fn normalizePdfFeatures(value: *const PdfFeatures) !PdfFeatures {
+    if (value.abi_version != 1) return error.InvalidRendererOptions;
+    if (value.struct_size == @sizeOf(PdfFeatures)) return value.*;
+    if (value.struct_size != @sizeOf(PdfFeaturesV1)) return error.InvalidRendererOptions;
+    const legacy: *const PdfFeaturesV1 = @ptrCast(value);
+    return .{
+        .object_streams = legacy.object_streams,
+        .encryption = legacy.encryption,
+        .user_password = legacy.user_password,
+        .owner_password = legacy.owner_password,
+        .allow_copy = legacy.allow_copy,
+        .allow_modify = legacy.allow_modify,
+        .printing = legacy.printing,
+        .encrypt_metadata = legacy.encrypt_metadata,
+    };
+}
+
 pub const ImageLimits = struct {
     bytes: usize,
     total_bytes: usize,
@@ -74,6 +116,8 @@ pub const PdfWriteOptions = struct {
     linearize: bool = false,
     include_dates: bool = true,
     features: PdfFeatures = .{},
+    language: []const u8 = "en",
+    image_alternatives: []const []const u8 = &.{},
 };
 
 pub const Options = extern struct {

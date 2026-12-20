@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <title>PDF/A-2b + PDF/UA-1 | zhtml2pdf</title>
+  <style>
+    @page { size: 216mm 500mm; margin: 12mm 14mm 13mm; }
+    * { box-sizing: border-box; }
+    body { margin: 0; color: #183149; font: 7.8pt Arial, sans-serif; line-height: 1.32; }
+    header, footer { position: fixed; left: 0; width: 100%; color: #647b88; font-size: 7pt; }
+    header { top: -9mm; display: flex; justify-content: space-between; border-bottom: 1px solid #c9dce1; padding-bottom: 3pt; }
+    footer { bottom: -10mm; display: flex; justify-content: space-between; border-top: 1px solid #c9dce1; padding-top: 3pt; }
+    h1, h2, h3, p { margin-top: 0; }
+    h1 { color: #102f45; font-size: 23pt; line-height: 1.02; letter-spacing: -.5pt; }
+    h2 { color: #087f8c; font-size: 14pt; }
+    h3 { margin-bottom: 4pt; color: #10384c; font-size: 9pt; }
+    p { margin-bottom: 6pt; }
+    a { color: #087f8c; text-decoration: underline; }
+    .page { margin-bottom: 10pt; }
+    .hero { padding: 13pt; border-radius: 7pt; color: white; background: linear-gradient(105deg, #102f45, #087f8c); }
+    .hero h1 { color: white; margin-bottom: 9pt; }
+    .eyebrow { color: #9de2dc; font-size: 7pt; font-weight: 700; letter-spacing: 1.1pt; text-transform: uppercase; }
+    .profile-row { display: flex; gap: 7pt; margin: 8pt 0; }
+    .profile { flex: 1; padding: 8pt; border: 1px solid #d7e5e9; border-top: 3pt solid #087f8c; border-radius: 5pt; }
+    .profile b { display: block; margin-bottom: 3pt; color: #e48b35; font-size: 13pt; }
+    .note { margin: 7pt 0; padding: 8pt 10pt; border-left: 4pt solid #e48b35; background: #fff7ea; }
+    .image-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8pt; margin: 7pt 0; }
+    figure { margin: 0; }
+    figure img, figure svg { display: block; width: 100%; height: 96pt; object-fit: cover; border: 1px solid #d7e5e9; border-radius: 6pt; }
+    figcaption { margin-top: 4pt; color: #647b88; font-size: 7.5pt; }
+    table { width: 100%; margin: 7pt 0; border-collapse: collapse; }
+    th { padding: 4pt; color: white; background: #10384c; text-align: left; }
+    td { padding: 4pt; border-bottom: 1px solid #d7e5e9; }
+    ul, ol, blockquote, pre { margin: 4pt 0 6pt; }
+    ul, ol { padding-left: 16pt; }
+    .checklist { display: grid; grid-template-columns: 1fr 1fr; gap: 5pt 18pt; }
+    .checklist li { margin-bottom: 5pt; break-inside: avoid; }
+    .small { color: #647b88; font-size: 7.5pt; }
+  </style>
+</head>
+<body>
+  <header aria-hidden="true" role="presentation"><span>PDF/A-2b + PDF/UA-1</span><span>NORTHSTAR / DOKUMENT DOSTĘPNY</span></header>
+  <footer aria-hidden="true" role="presentation"><span>Profil archiwalny i dostępny</span><span>Strona <span class="page-number"></span> z <span class="page-count"></span></span></footer>
+
+  <main role="main" aria-labelledby="document-title">
+  <section class="page" aria-labelledby="document-title">
+    <div class="hero">
+      <div class="eyebrow">Archiwizacja i dostępność w jednym wyniku</div>
+      <h1 id="document-title">Dokument trwały,<br>który można odczytać.</h1>
+      <p>PDF/A-2b zapewnia samowystarczalny profil archiwalny. PDF/UA-1 dodaje semantyczną strukturę, język, kolejność odczytu i opisy treści wizualnej.</p>
+    </div>
+    <div class="profile-row" role="list" aria-label="Dwa profile zgodności">
+      <article class="profile" role="listitem" aria-labelledby="pdfa-heading"><b>2B</b><h3 id="pdfa-heading">PDF/A</h3><p>XMP, PDF 1.7, sRGB OutputIntent, osadzone fonty i brak encryption.</p></article>
+      <article class="profile" role="listitem" aria-labelledby="pdfua-heading"><b>UA-1</b><h3 id="pdfua-heading">PDF/UA</h3><p>Struktura Document, oznaczone treści, język, tytuł, linki i alternatywy dla obrazów.</p></article>
+    </div>
+    <h2 id="semantic-content">Treść semantyczna</h2>
+    <p>Każdy nagłówek, akapit, lista, tabela i opis obrazu ma odpowiadający znacznik w strukturze PDF. Kolejność elementów odpowiada kolejności czytania dokumentu, a znaczniki są niezależne od wyglądu.</p>
+    <ul class="checklist" aria-labelledby="semantic-content">
+      <li><strong>Język:</strong> pl w katalogu PDF.</li>
+      <li><strong>Tytuł:</strong> dostępny także jako DisplayDocTitle.</li>
+      <li><strong>Tab order:</strong> /Tabs /S na stronach.</li>
+      <li><strong>Alt:</strong> Unicode tekst w Structure Tree.</li>
+      <li><strong>Link:</strong> opisowa etykieta zamiast surowego URL.</li>
+      <li><strong>Obraz:</strong> standardowy Figure z MCID.</li>
+    </ul>
+    <aside class="note" role="note" aria-labelledby="limit-heading"><strong id="limit-heading">Granica zgodności</strong><p>Generator tworzy wymagane struktury we własnym profilu dokumentowym. Formalne dopuszczenie nadal wymaga walidatora PDF/A/PDF/UA i przeglądu czytnikiem ekranu.</p></aside>
+  </section>
+
+  <section aria-labelledby="visual-content">
+    <h2 id="visual-content">Treść wizualna z opisami</h2>
+    <nav aria-label="Nawigacja wewnątrz preview">
+      <span>Kryteria pliku</span> ·
+      <span>Przykłady struktury</span>
+    </nav>
+    <div class="image-row" role="group" aria-label="Wizualna struktura profilu">
+      <div class="profile"><b>ICC</b><p>Osadzony sRGB OutputIntent wiąże kolory z deklaracją PDF/A.</p></div>
+      <div class="profile"><b>Alt</b><p>Obrazy z treścią informacyjną mają alternatywę w structure tree.</p></div>
+    </div>
+    <p class="small">Osobny specimen „PDF/UA image alt” demonstruje rzeczywisty Figure, MCID i Unicode /Alt.</p>
+
+    <h2 id="criteria">Kryteria pliku</h2>
+    <table aria-describedby="criteria-note" aria-labelledby="criteria-caption">
+      <caption id="criteria-caption">Wymagania profili i sposób kontroli</caption>
+      <thead><tr><th>Obszar</th><th>PDF/A-2b</th><th>PDF/UA-1</th><th>Weryfikacja</th></tr></thead>
+      <tbody>
+        <tr><td>Metadata</td><td>XMP pdfaid</td><td>XMP pdfuaid</td><td>qpdf / walidator</td></tr>
+        <tr><td>Struktura</td><td>nie jest głównym celem</td><td>Structure Tree + MCID</td><td>screen reader / PAC</td></tr>
+        <tr><td>Kolor</td><td>sRGB OutputIntent</td><td>bez dodatkowego profilu</td><td>veraPDF</td></tr>
+        <tr><td>Tekst</td><td>fonty osadzone</td><td>logical reading order</td><td>pdffonts / odbiór ręczny</td></tr>
+      </tbody>
+      <tfoot><tr><td colspan="4">Wynik: plik ma strukturę i wymaga formalnej walidacji zewnętrznej.</td></tr></tfoot>
+    </table>
+    <article id="semantic-samples" aria-labelledby="samples-heading">
+      <h2 id="samples-heading">Przykłady semantycznych elementów</h2>
+      <h3>Lista numerowana</h3>
+      <ol>
+        <li>Wygeneruj dokument z profilem conformance.</li>
+        <li>Sprawdź XMP, OutputIntent i structure tree.</li>
+        <li>Zweryfikuj reading order w czytniku ekranu.</li>
+      </ol>
+      <h4>Cytat</h4>
+      <blockquote><p>Dostępność dokumentu to informacja o strukturze, nie tylko wygląd strony.</p></blockquote>
+      <h5>Przykład kodu</h5>
+      <pre><code>features.conformance = PDFA_2B_PDFUA_1;</code></pre>
+      <h6>Poziom pomocniczy</h6>
+      <p>Poziomy H1–H6 są zachowywane jako struktura, nawet gdy styl wizualny jest bardziej oszczędny.</p>
+    </article>
+    <p>Pełny specimen pokazuje semantyczne role oraz katalog PDF; osobny specimen nawigacyjny w galerii pokazuje aktywne internal i external links.</p>
+    <p class="small" id="criteria-note">Dekoracyjne elementy bez znaczenia nie otrzymują alternatywy i są oznaczane jako artifact. Obrazy informacyjne bez alt/aria-label zostają odrzucone w trybie PDF/UA.</p>
+  </section>
+  </main>
+</body>
+</html>

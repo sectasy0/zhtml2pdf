@@ -335,7 +335,8 @@ jobs:
             libwebkit2gtk-4.1-dev \
             pkg-config \
             patch \
-            poppler-utils
+            poppler-utils \
+            qpdf
 
       - name: Install checksum-pinned Valgrind with pidfd support
         run: sudo sh tests/install_valgrind.sh
