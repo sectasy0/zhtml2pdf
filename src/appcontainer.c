@@ -236,7 +236,14 @@ static WCHAR *build_environment(const WCHAR *directory) {
     }
     if (path_length > 1)
         GetEnvironmentVariableW(L"PATH", search_path, path_length);
-    size_t capacity = 120 + wcslen(directory) * 2 + root_length + path_length + local_length;
+    WCHAR actions_value[6];
+    DWORD actions_length = GetEnvironmentVariableW(L"GITHUB_ACTIONS", actions_value,
+                                                   sizeof(actions_value) / sizeof(actions_value[0]));
+    const WCHAR *allow_elevated =
+        actions_length == 4 && CompareStringOrdinal(actions_value, 4, L"true", 4, TRUE) == CSTR_EQUAL
+        ? L"1"
+        : L"0";
+    size_t capacity = 180 + wcslen(directory) * 2 + root_length + path_length + local_length;
     WCHAR *environment = (WCHAR *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY,
                                              capacity * sizeof(WCHAR));
     if (!environment) {
@@ -254,6 +261,7 @@ static WCHAR *build_environment(const WCHAR *directory) {
         { L"PATH=", search_path },
         { L"SystemRoot=", system_root },
         { L"TMPDIR=", directory },
+        { L"ZHTML2PDF_INTERNAL_ALLOW_ELEVATED_APPCONTAINER=", allow_elevated },
         { L"ZHTML2PDF_INTERNAL_NO_INHERITED_HANDLES=", L"1" },
     };
     for (size_t index = 0; index < sizeof(entries) / sizeof(entries[0]); ++index) {

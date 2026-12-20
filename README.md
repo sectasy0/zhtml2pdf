@@ -36,8 +36,9 @@ that use this project.
 - Fonts covering the scripts used in your documents.
 - On Linux, the native C API requires a non-root worker, Landlock ABI 3+,
   seccomp, pidfds and `close_range` (normally Linux 6.2+). macOS runs the
-  Seatbelt-confined non-root worker. Windows rejects elevated workers and
-  assigns them to a mandatory Job Object.
+  Seatbelt-confined non-root worker. Windows rejects elevated workers unless
+  its trusted launcher identifies an elevated GitHub Actions AppContainer, and
+  assigns every worker to a mandatory Job Object.
 
 ### Linux (Ubuntu 24.04)
 

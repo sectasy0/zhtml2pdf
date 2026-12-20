@@ -24,9 +24,11 @@ Never configure Prism as the production worker.
 The Linux guarantees below do not transfer unchanged to the other operating
 systems. macOS uses a self-installed Seatbelt policy, closes inherited
 descriptors, and enforces CPU/file/descriptor limits; it does not enforce
-`RLIMIT_AS`. Windows rejects elevated workers and assigns each worker to a Job
-Object with memory, CPU, lifetime and one-process limits. The worker is launched
-as an AppContainer with no capabilities. Its package SID receives read/execute
+`RLIMIT_AS`. Windows rejects elevated workers and assigns each worker to an
+AppContainer token with no capabilities and a Job Object with memory, CPU,
+lifetime and one-process limits. The trusted launcher permits an elevated token
+only when it is running on GitHub Actions and still creates the no-capability
+AppContainer. Its package SID receives read/execute
 access to the loaded native dependency modules and their runtime package root,
 and full access only to the private job directory. With no networking
 capabilities, the worker cannot establish network connections. The package
@@ -80,7 +82,9 @@ creation and selected cross-process/bypass operations. Native threads remain
 allowed. On Windows, the AppContainer SID is part of the process token and
 creation fails explicitly if AppContainer launch is unavailable. The worker
 rechecks that its token is non-elevated and `TokenIsAppContainer` before joining
-the mandatory Job Object.
+the mandatory Job Object. On GitHub Actions, the trusted launcher sets an
+internal marker that allows the runner's inherited elevation state after the
+AppContainer check; the marker cannot bypass AppContainer or Job Object setup.
 AppContainer launch failures include the failed setup stage and its Windows
 error code in the render diagnostic. If a Windows worker exits before reporting,
 the diagnostic includes its full 32-bit process exit code.

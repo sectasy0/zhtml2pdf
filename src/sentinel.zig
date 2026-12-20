@@ -304,6 +304,19 @@ fn windowsLauncherExcludedHandles() bool {
     ) == 1 and value[0] == '1';
 }
 
+fn windowsElevatedAppContainerAllowed() bool {
+    if (builtin.os.tag != .windows) return false;
+    const kernel32 = struct {
+        extern "kernel32" fn GetEnvironmentVariableW([*:0]const u16, ?[*]u16, DWORD) callconv(.winapi) DWORD;
+    };
+    var value: [2]u16 = undefined;
+    return kernel32.GetEnvironmentVariableW(
+        std.unicode.utf8ToUtf16LeStringLiteral("ZHTML2PDF_INTERNAL_ALLOW_ELEVATED_APPCONTAINER"),
+        &value,
+        value.len,
+    ) == 1 and value[0] == '1';
+}
+
 var windows_job: if (builtin.os.tag == .windows) ?HANDLE else void = if (builtin.os.tag == .windows) null else {};
 var windows_limits: JobExtendedLimitInformation = .{};
 
@@ -519,14 +532,10 @@ fn windowsIsolate(directory: [*:0]const u8) c_int {
         return 1;
     }
     defer _ = kernel32.CloseHandle(token);
-    var elevation: DWORD = 0;
     var token_length: DWORD = 0;
+    var elevation: DWORD = 0;
     if (advapi32.GetTokenInformation(token, 20, &elevation, @sizeOf(DWORD), &token_length) == 0) {
         std.log.err("TokenElevation query failed (Windows code {d})", .{kernel32.GetLastError()});
-        return 1;
-    }
-    if (elevation != 0) {
-        std.log.err("worker token is elevated", .{});
         return 1;
     }
     var app_container: DWORD = 0;
@@ -536,6 +545,10 @@ fn windowsIsolate(directory: [*:0]const u8) c_int {
     }
     if (app_container == 0) {
         std.log.err("worker token is not an AppContainer", .{});
+        return 1;
+    }
+    if (elevation != 0 and !windowsElevatedAppContainerAllowed()) {
+        std.log.err("worker token is elevated", .{});
         return 1;
     }
 

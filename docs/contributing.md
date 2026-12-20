@@ -466,7 +466,9 @@ For two-stage/container builds, `.NET` tests can be built separately with
 `dotnet build bindings/dotnet/ZHtml2Pdf.Tests -o /path/to/tests`. Then pass
 `--dotnet-dll /path/to/tests/ZHtml2Pdf.Tests.dll` to the native runner; it runs
 the compiled tests using the runtime without SDK initialization. Actual rendering must run as a non-root user on Linux/macOS and as a
-non-elevated user on Windows.
+non-elevated no-capability AppContainer on Windows. GitHub Actions permits the
+elevated runner token because the trusted launcher still creates that
+no-capability AppContainer.
 
 Individual suites enable their native cases when `ZHTML2PDF_LIBRARY`,
 `ZHTML2PDF_FIXTURE` and `ZHTML2PDF_OUTPUT` point to the library, fixture and
