@@ -3,6 +3,7 @@ const build_options = @import("build_options");
 const embedded_worker = @import("embedded_worker");
 const base64 = @import("base64.zig");
 pub const file_io = @import("file_io.zig");
+pub const images = @import("images.zig");
 const temporary = @import("temporary.zig");
 const loom = @import("loom/loom.zig");
 const webkit = @import("webkit.zig");

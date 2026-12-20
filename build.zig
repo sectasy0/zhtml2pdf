@@ -148,31 +148,6 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
     configureTranslation(native_bindings, native_cflags, &native_packages);
-    const image_test_module = b.createModule(.{
-        .root_source_file = b.path("tests/images.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-        .imports = &.{.{
-            .name = "source",
-            .module = b.createModule(.{
-                .root_source_file = b.path("src/images.zig"),
-                .target = target,
-                .optimize = optimize,
-                .link_libc = true,
-                .imports = &.{.{ .name = "c", .module = native_bindings.createModule() }},
-            }),
-        }},
-    });
-    for (native_packages) |package| {
-        image_test_module.linkSystemLibrary(package, .{ .use_pkg_config = .yes });
-    }
-    const image_tests = b.addTest(.{ .test_runner = test_runner, .root_module = image_test_module });
-    const run_image_tests = b.addRunArtifact(image_tests);
-    run_image_tests.stdio = .inherit;
-    if (test_verbose) run_image_tests.addArg("--verbose");
-    run_image_tests.step.dependOn(&run_media_tests.step);
-    test_step.dependOn(&run_image_tests.step);
     const worker_module = b.createModule(.{
         .root_source_file = b.path("src/worker.zig"),
         .target = target,

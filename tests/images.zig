@@ -1,5 +1,5 @@
 const std = @import("std");
-const image_module = @import("source");
+const image_module = @import("zhtml2pdf").images;
 const Images = image_module.Images;
 const Image = image_module.Image;
 const canonicalizeAbsolutePath = image_module.canonicalizeAbsolutePath;

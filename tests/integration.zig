@@ -1,6 +1,7 @@
 const std = @import("std");
 comptime {
     _ = @import("compat_paint.zig");
+    _ = @import("images.zig");
 }
 const api = @import("zhtml2pdf");
 const c = @import("c");
