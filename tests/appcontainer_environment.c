@@ -313,6 +313,7 @@ int main(int argc, char **argv) {
     if (!SetEnvironmentVariableW(L"PATH", search_path) ||
         !SetEnvironmentVariableW(L"SystemRoot", system_root) ||
         !SetEnvironmentVariableW(L"LOCALAPPDATA", local_appdata) ||
+        !SetEnvironmentVariableW(L"GITHUB_ACTIONS", L"true") ||
         !SetEnvironmentVariableW(L"ZHTML2PDF_INTERNAL_NO_INHERITED_HANDLES", L"untrusted")) {
         fprintf(stderr, "setting test environment failed: %lu\n", GetLastError());
         return 1;
@@ -324,8 +325,10 @@ int main(int argc, char **argv) {
     }
 
     const WCHAR *expected[] = { L"HOME=", L"LANG=", L"LOCALAPPDATA=", L"PATH=", L"SystemRoot=", L"TMPDIR=",
+                                L"ZHTML2PDF_INTERNAL_ALLOW_ELEVATED_APPCONTAINER=",
                                 L"ZHTML2PDF_INTERNAL_NO_INHERITED_HANDLES=" };
-    const WCHAR *values[] = { directory, L"C.UTF-8", local_appdata, search_path, system_root, directory, L"1" };
+    const WCHAR *values[] = { directory, L"C.UTF-8", local_appdata, search_path, system_root, directory,
+                              L"1", L"1" };
     const WCHAR *previous = NULL;
     const WCHAR *cursor = environment;
     int ok = 1;
