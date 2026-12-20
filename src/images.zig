@@ -71,9 +71,11 @@ pub const Images = struct {
 
     pub fn init(allocator: std.mem.Allocator, input_uri: [*:0]const u8, input_path: []const u8, limits: ImageLimits, resources: []const maestro.Resource) !Images {
         const directory = std.fs.path.dirname(input_path) orelse return error.InvalidImageRoot;
-        const path = try std.fmt.allocPrintSentinel(allocator, "{s}", .{directory}, 0);
-        defer allocator.free(path);
-        const canonical = try canonicalizeAbsolutePath(allocator, path);
+        const canonical = if (limits.allow_local) blk: {
+            const path = try std.fmt.allocPrintSentinel(allocator, "{s}", .{directory}, 0);
+            defer allocator.free(path);
+            break :blk try canonicalizeAbsolutePath(allocator, path);
+        } else try allocator.dupeZ(u8, directory);
         errdefer allocator.free(canonical);
         var bytes: usize = 0;
         for (resources) |resource| {
@@ -284,6 +286,24 @@ test "canonicalizes document paths without path-prefix false positives" {
     defer std.testing.allocator.free(canonical);
     try std.testing.expect(pathWithinRoot("/srv/job/file", "/srv/job"));
     try std.testing.expect(!pathWithinRoot("/srv/job-sibling/file", "/srv/job"));
+}
+
+test "does not canonicalize when local images are disabled" {
+    const input_path = if (@import("builtin").os.tag == .windows)
+        "Z:\\zhtml2pdf-unavailable\\input.html"
+    else
+        "/zhtml2pdf-unavailable/input.html";
+    var images = try Images.init(std.testing.allocator, "file:///input.html", input_path, .{
+        .bytes = 1,
+        .total_bytes = 1,
+        .pixels = 1,
+        .total_pixels = 1,
+        .dimension = 1,
+        .allow_local = false,
+        .allow_data = false,
+    }, &.{});
+    defer images.deinit();
+    try std.testing.expectEqualStrings(std.fs.path.dirname(input_path).?, images.root);
 }
 
 fn readPng(closure: ?*anyopaque, destination: ?[*]u8, length: c_uint) callconv(.c) c.cairo_status_t {
