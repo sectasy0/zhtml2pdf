@@ -101,7 +101,7 @@ class ZigRunnerTests(unittest.TestCase):
         binary = path / "cases"
         result = subprocess.run([
             "zig", "test", str(path / "cases.zig"), "--test-no-exec",
-            "--test-runner", str(quality.ROOT / "src/test_runner.zig"), f"-femit-bin={binary}",
+            "--test-runner", str(quality.ROOT / "tests/test_runner.zig"), f"-femit-bin={binary}",
         ], text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         return binary

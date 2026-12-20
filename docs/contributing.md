@@ -50,7 +50,7 @@ python3 tests/test_production_quality.py
 
 ## Test output
 
-All Zig tests use the shared [test runner](../src/test_runner.zig):
+All Zig tests use the shared [test runner](test_runner.zig):
 
 ```text
 [RUN] 1/7 integration.test.production worker returns independent PDFs and a real C ABI

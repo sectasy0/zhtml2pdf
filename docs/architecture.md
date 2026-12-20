@@ -50,7 +50,7 @@ test builds, are not exported to C, and cannot be used by production callers.
 | [temporary.zig](../src/temporary.zig) | Unique temporary PDF paths, cleanup and URI checks for WebKit comparisons and internal regression tests. It is not the worker sandbox. |
 | [file_io.zig](../src/file_io.zig) | Bounded file reads, writes and deletion through Zig I/O. |
 | [base64.zig](../src/base64.zig) | Base64 sizing and encoding for the shared-result API. |
-| [test_runner.zig](../src/test_runner.zig) | Shared Zig test output and per-test allocator/I/O lifecycle. Reports passes, skips, failures, logged errors and leaks; not part of the rendering API. |
+| [test_runner.zig](../tests/test_runner.zig) | Shared Zig test output and per-test allocator/I/O lifecycle. Reports passes, skips, failures, logged errors and leaks; not part of the rendering API. |
 | [native.h](../src/native.h) | System declarations translated for the native worker, Prism, Sentinel and sandbox probe, without WebKit headers. |
 | [c.h](../src/c.h) | System declarations for opt-in WebKit comparison builds and integration tests. Default builds use native.h instead. |
 | [webkit.zig](../src/webkit.zig) | Transitional WebKitGTK comparison renderer and its GTK/GLib lifecycle. Not the recommended application renderer; planned for removal. |
