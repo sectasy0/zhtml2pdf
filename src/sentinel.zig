@@ -234,9 +234,9 @@ fn appendSeatbeltString(stream: *std.Io.Writer, value: []const u8) !void {
 }
 
 const windows = std.os.windows;
-const HANDLE = if (builtin.os.tag == .windows) windows.HANDLE else ?*anyopaque;
-const BOOL = i32;
-const DWORD = u32;
+pub const HANDLE = if (builtin.os.tag == .windows) windows.HANDLE else ?*anyopaque;
+pub const BOOL = i32;
+pub const DWORD = u32;
 
 const JobBasicLimitInformation = extern struct {
     per_process_user_time_limit: i64 = 0,
@@ -259,7 +259,7 @@ const IoCounters = extern struct {
     other_transfer_count: u64 = 0,
 };
 
-const JobExtendedLimitInformation = extern struct {
+pub const JobExtendedLimitInformation = extern struct {
     basic_limit_information: JobBasicLimitInformation = .{},
     io_info: IoCounters = .{},
     process_memory_limit: usize = 0,
@@ -268,15 +268,15 @@ const JobExtendedLimitInformation = extern struct {
     peak_job_memory_used: usize = 0,
 };
 
-const JobObjectExtendedLimitInformation: i32 = 9;
+pub const JobObjectExtendedLimitInformation: i32 = 9;
 const JobObjectLimitKillOnJobClose: DWORD = 0x00002000;
 const JobObjectLimitProcessMemory: DWORD = 0x00000100;
 const JobObjectLimitActiveProcess: DWORD = 0x00000008;
 const JobObjectLimitProcessTime: DWORD = 0x00000002;
-const ObjectInherit: DWORD = 0x00000002;
+pub const ObjectInherit: DWORD = 0x00000002;
 const ObjectProtectClose: DWORD = 0x00000001;
 
-const ProcessHandleEntry = extern struct {
+pub const ProcessHandleEntry = extern struct {
     handle: HANDLE,
     handle_count: usize,
     pointer_count: usize,
@@ -291,7 +291,7 @@ const ProcessHandleSnapshot = extern struct {
     reserved: usize,
 };
 
-fn windowsLauncherExcludedHandles() bool {
+pub fn windowsLauncherExcludedHandles() bool {
     if (builtin.os.tag != .windows) return false;
     const kernel32 = struct {
         extern "kernel32" fn GetEnvironmentVariableW([*:0]const u16, ?[*]u16, DWORD) callconv(.winapi) DWORD;
@@ -317,8 +317,8 @@ fn windowsElevatedAppContainerAllowed() bool {
     ) == 1 and value[0] == '1';
 }
 
-var windows_job: if (builtin.os.tag == .windows) ?HANDLE else void = if (builtin.os.tag == .windows) null else {};
-var windows_limits: JobExtendedLimitInformation = .{};
+pub var windows_job: if (builtin.os.tag == .windows) ?HANDLE else void = if (builtin.os.tag == .windows) null else {};
+pub var windows_limits: JobExtendedLimitInformation = .{};
 
 fn windowsLimits(memory: u64, cpu_seconds: u64) c_int {
     if (builtin.os.tag != .windows) return 1;
@@ -356,41 +356,7 @@ fn windowsLimits(memory: u64, cpu_seconds: u64) c_int {
     return 0;
 }
 
-test "Windows job object applies and updates process limits" {
-    if (builtin.os.tag != .windows or @sizeOf(usize) < 8) return error.SkipZigTest;
-    const kernel32 = struct {
-        extern "kernel32" fn QueryInformationJobObject(HANDLE, i32, *anyopaque, DWORD, ?*DWORD) callconv(.winapi) BOOL;
-        extern "kernel32" fn CloseHandle(HANDLE) callconv(.winapi) BOOL;
-    };
-    defer {
-        if (windows_job) |job| _ = kernel32.CloseHandle(job);
-        windows_job = null;
-        windows_limits = .{};
-    }
-    for ([_]struct { memory: usize, seconds: u64 }{
-        .{ .memory = 8 * 1024 * 1024 * 1024, .seconds = 3600 },
-        .{ .memory = 2 * 1024 * 1024 * 1024, .seconds = 61 },
-    }) |limit| {
-        try std.testing.expectEqual(@as(c_int, 0), zhtml2pdf_worker_limits(limit.memory, 1024, limit.seconds));
-        var actual: JobExtendedLimitInformation = .{};
-        try std.testing.expect(kernel32.QueryInformationJobObject(
-            windows_job.?,
-            JobObjectExtendedLimitInformation,
-            &actual,
-            @sizeOf(JobExtendedLimitInformation),
-            null,
-        ) != 0);
-        const flags = actual.basic_limit_information.limit_flags;
-        // Check the returned flags against SDK values independently of our constants.
-        const expected_flags: DWORD = 0x00002000 | 0x00000100 | 0x00000008 | 0x00000002;
-        try std.testing.expectEqual(expected_flags, flags & (expected_flags | 0x00000004));
-        try std.testing.expectEqual(@as(i64, @intCast(limit.seconds * 10_000_000)), actual.basic_limit_information.per_process_user_time_limit);
-        try std.testing.expectEqual(limit.memory, actual.process_memory_limit);
-        try std.testing.expectEqual(@as(DWORD, 1), actual.basic_limit_information.active_process_limit);
-    }
-}
-
-fn windowsHandleSnapshot() ![]align(@alignOf(ProcessHandleEntry)) u8 {
+pub fn windowsHandleSnapshot() ![]align(@alignOf(ProcessHandleEntry)) u8 {
     // ProcessHandleInformation reports real handles and OBJ_* attributes.
     const allocator = std.heap.page_allocator;
     var size: usize = 64 * 1024;
@@ -414,7 +380,7 @@ fn windowsHandleSnapshot() ![]align(@alignOf(ProcessHandleEntry)) u8 {
     return error.HandleSnapshotUnstable;
 }
 
-fn windowsHandleEntries(buffer: []align(@alignOf(ProcessHandleEntry)) u8) ![]const ProcessHandleEntry {
+pub fn windowsHandleEntries(buffer: []align(@alignOf(ProcessHandleEntry)) u8) ![]const ProcessHandleEntry {
     if (buffer.len < @sizeOf(ProcessHandleSnapshot)) return error.InvalidHandleSnapshot;
     const header: *const ProcessHandleSnapshot = @ptrCast(buffer.ptr);
     const available = (buffer.len - @sizeOf(ProcessHandleSnapshot)) / @sizeOf(ProcessHandleEntry);
@@ -437,76 +403,6 @@ fn windowsCloseInheritedHandles() c_int {
             return 1;
     }
     return 0;
-}
-
-test "Windows handle cleanup avoids invalid handles and closes inheritable handles" {
-    if (builtin.os.tag != .windows) return error.SkipZigTest;
-    const kernel32 = struct {
-        const SecurityAttributes = extern struct {
-            length: DWORD,
-            descriptor: ?*anyopaque,
-            inherit: BOOL,
-        };
-        extern "kernel32" fn CreateEventW(?*const SecurityAttributes, BOOL, BOOL, ?[*:0]const u16) callconv(.winapi) ?HANDLE;
-        extern "kernel32" fn CloseHandle(HANDLE) callconv(.winapi) BOOL;
-        extern "kernel32" fn GetStdHandle(DWORD) callconv(.winapi) ?HANDLE;
-        extern "kernel32" fn GetHandleInformation(HANDLE, *DWORD) callconv(.winapi) BOOL;
-        extern "kernel32" fn SetHandleInformation(HANDLE, DWORD, DWORD) callconv(.winapi) BOOL;
-        extern "kernel32" fn SetProcessMitigationPolicy(i32, *const anyopaque, usize) callconv(.winapi) BOOL;
-    };
-    const Snapshot = struct {
-        fn contains(entries: []const ProcessHandleEntry, handle: HANDLE) bool {
-            for (entries) |entry| if (entry.handle == handle) return true;
-            return false;
-        }
-    };
-    const attributes: kernel32.SecurityAttributes = .{
-        .length = @sizeOf(kernel32.SecurityAttributes),
-        .descriptor = null,
-        .inherit = 1,
-    };
-    const inherited = kernel32.CreateEventW(&attributes, 0, 0, null) orelse return error.CreateEventFailed;
-    const retained = kernel32.CreateEventW(null, 0, 0, null) orelse return error.CreateEventFailed;
-    defer _ = kernel32.CloseHandle(retained);
-    {
-        const buffer = try windowsHandleSnapshot();
-        defer std.heap.page_allocator.free(buffer);
-        const entries = try windowsHandleEntries(buffer);
-        try std.testing.expect(Snapshot.contains(entries, inherited));
-        try std.testing.expect(Snapshot.contains(entries, retained));
-        var flagged = false;
-        for (entries) |entry| {
-            if (entry.handle == inherited) flagged = entry.attributes & ObjectInherit != 0;
-        }
-        try std.testing.expect(flagged);
-    }
-    for ([_]i32{ -10, -11, -12 }) |which| {
-        const handle = kernel32.GetStdHandle(@bitCast(which)) orelse continue;
-        var flags: DWORD = 0;
-        if (kernel32.GetHandleInformation(handle, &flags) != 0 and flags & 1 != 0)
-            try std.testing.expect(kernel32.SetHandleInformation(handle, 1, 0) != 0);
-    }
-    const strict_policy: DWORD = 3;
-    try std.testing.expect(kernel32.SetProcessMitigationPolicy(3, &strict_policy, @sizeOf(DWORD)) != 0);
-    const environment = struct {
-        extern "kernel32" fn SetEnvironmentVariableW([*:0]const u16, ?[*:0]const u16) callconv(.winapi) BOOL;
-    };
-    const marker = std.unicode.utf8ToUtf16LeStringLiteral("ZHTML2PDF_INTERNAL_NO_INHERITED_HANDLES");
-    try std.testing.expect(environment.SetEnvironmentVariableW(marker, std.unicode.utf8ToUtf16LeStringLiteral("1")) != 0);
-    try std.testing.expectEqual(@as(c_int, 0), prepareWorkerHandles());
-    {
-        const buffer = try windowsHandleSnapshot();
-        defer std.heap.page_allocator.free(buffer);
-        try std.testing.expect(Snapshot.contains(try windowsHandleEntries(buffer), inherited));
-    }
-    try std.testing.expect(environment.SetEnvironmentVariableW(marker, null) != 0);
-    try std.testing.expect(!windowsLauncherExcludedHandles());
-    try std.testing.expectEqual(@as(c_int, 0), prepareWorkerHandles());
-    const buffer = try windowsHandleSnapshot();
-    defer std.heap.page_allocator.free(buffer);
-    const entries = try windowsHandleEntries(buffer);
-    try std.testing.expect(!Snapshot.contains(entries, inherited));
-    try std.testing.expect(Snapshot.contains(entries, retained));
 }
 
 fn windowsIsolate(directory: [*:0]const u8) c_int {

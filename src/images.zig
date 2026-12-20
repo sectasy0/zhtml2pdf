@@ -62,7 +62,7 @@ pub const Image = struct {
 pub const Images = struct {
     allocator: std.mem.Allocator,
     input_uri: [*:0]const u8,
-    root: []const u8,
+    root: [:0]const u8,
     cache: std.StringHashMapUnmanaged(*Image) = .empty,
     bytes: usize = 0,
     pixels: usize = 0,
@@ -86,12 +86,16 @@ pub const Images = struct {
     }
 
     pub fn deinit(self: *Images) void {
-        var values = self.cache.valueIterator();
-        while (values.next()) |image| {
+        var entries = self.cache.iterator();
+        while (entries.next()) |entry| {
+            const image = entry.value_ptr.*;
             if (image.*.raster) |raster| c.g_object_unref(raster);
             if (image.*.svg) |svg| c.g_object_unref(svg);
             if (image.*.surface) |surface| c.cairo_surface_destroy(surface);
+            self.allocator.destroy(image);
+            self.allocator.free(entry.key_ptr.*);
         }
+        self.cache.deinit(self.allocator);
         self.allocator.free(self.root);
     }
 
@@ -105,7 +109,6 @@ pub const Images = struct {
             const header = source[5..comma];
             if (!std.mem.startsWith(u8, header, "image/")) return error.InvalidImageSource;
             const payload = source[comma + 1 ..];
-            var bytes: []const u8 = undefined;
             if (std.mem.endsWith(u8, header, ";base64")) {
                 if (payload.len > self.limits.bytes * 4 + 8) return error.ImageTooLarge;
                 var unescaped: ?*c.GBytes = null;
@@ -122,19 +125,18 @@ pub const Images = struct {
                 const size = std.base64.standard.Decoder.calcSizeForSlice(encoded) catch return error.InvalidImageSource;
                 if (size >= self.limits.bytes) return error.ImageTooLarge;
                 const decoded = try self.allocator.alloc(u8, size);
+                defer self.allocator.free(decoded);
                 std.base64.standard.Decoder.decode(decoded, encoded) catch return error.InvalidImageSource;
-                bytes = decoded;
-            } else {
-                if (payload.len >= self.limits.bytes * 3) return error.ImageTooLarge;
-                var err: ?*c.GError = null;
-                defer reportError(err);
-                const decoded = c.g_uri_unescape_bytes(payload.ptr, @intCast(payload.len), null, &err) orelse return error.InvalidImageSource;
-                defer c.g_bytes_unref(decoded);
-                var size: c.gsize = 0;
-                const ptr = c.g_bytes_get_data(decoded, &size) orelse return error.InvalidImageSource;
-                bytes = try self.allocator.dupe(u8, @as([*]const u8, @ptrCast(ptr))[0..size]);
+                return self.loadBytes(source, decoded);
             }
-            return self.loadBytes(source, bytes);
+            if (payload.len >= self.limits.bytes * 3) return error.ImageTooLarge;
+            var err: ?*c.GError = null;
+            defer reportError(err);
+            const decoded = c.g_uri_unescape_bytes(payload.ptr, @intCast(payload.len), null, &err) orelse return error.InvalidImageSource;
+            defer c.g_bytes_unref(decoded);
+            var size: c.gsize = 0;
+            const ptr = c.g_bytes_get_data(decoded, &size) orelse return error.InvalidImageSource;
+            return self.loadBytes(source, @as([*]const u8, @ptrCast(ptr))[0..size]);
         }
         if (try local_stylesheets.resolve(self.allocator, "", source)) |name| {
             defer self.allocator.free(name);
@@ -164,6 +166,7 @@ pub const Images = struct {
             return error.ImageOutsideDocumentDirectory;
         }
         const bytes = try file_io.readFileAlloc(self.allocator, resolved, self.limits.bytes);
+        defer self.allocator.free(bytes);
         return self.loadBytes(source, bytes);
     }
 
@@ -178,6 +181,7 @@ pub const Images = struct {
             (account_bytes and data.len > self.limits.total_bytes - self.bytes))
             return error.ImageTooLarge;
         const image = try self.allocator.create(Image);
+        errdefer self.allocator.destroy(image);
         const start = std.mem.trimStart(u8, data, " \t\r\n");
         if (isPNG(data)) {
             var reader = PNGReader{ .data = data };
@@ -199,7 +203,7 @@ pub const Images = struct {
                 .width = @as(f64, @floatFromInt(pixel_width)) * 0.75,
                 .height = @as(f64, @floatFromInt(pixel_height)) * 0.75,
             };
-            try self.cache.put(self.allocator, try self.allocator.dupe(u8, key), image);
+            try self.insertCachedImage(key, image);
             self.pixels += @as(usize, @intCast(pixel_width)) * @as(usize, @intCast(pixel_height));
         } else if (std.mem.startsWith(u8, start, "<svg") or std.mem.startsWith(u8, start, "<?xml")) {
             var err: ?*c.GError = null;
@@ -219,7 +223,7 @@ pub const Images = struct {
             }
             if (!std.math.isFinite(width) or !std.math.isFinite(height) or width <= 0 or height <= 0 or width > @as(f64, @floatFromInt(self.limits.dimension)) or height > @as(f64, @floatFromInt(self.limits.dimension))) return error.InvalidImageDimensions;
             image.* = .{ .svg = svg, .width = width * 0.75, .height = height * 0.75 };
-            try self.cache.put(self.allocator, try self.allocator.dupe(u8, key), image);
+            try self.insertCachedImage(key, image);
         } else {
             var err: ?*c.GError = null;
             defer reportError(err);
@@ -239,17 +243,23 @@ pub const Images = struct {
             _ = c.g_object_ref(raster);
             errdefer c.g_object_unref(raster);
             image.* = .{ .raster = raster, .width = @as(f64, @floatFromInt(c.gdk_pixbuf_get_width(raster))) * 0.75, .height = @as(f64, @floatFromInt(c.gdk_pixbuf_get_height(raster))) * 0.75 };
-            try self.cache.put(self.allocator, try self.allocator.dupe(u8, key), image);
+            try self.insertCachedImage(key, image);
             self.pixels += guard.pixels;
         }
         if (account_bytes) self.bytes += data.len;
         return image;
     }
+
+    pub fn insertCachedImage(self: *Images, key: []const u8, image: *Image) !void {
+        const owned_key = try self.allocator.dupe(u8, key);
+        errdefer self.allocator.free(owned_key);
+        try self.cache.put(self.allocator, owned_key, image);
+    }
 };
 
 const PNGReader = struct { data: []const u8, offset: usize = 0 };
 
-fn canonicalizeAbsolutePath(allocator: std.mem.Allocator, path: []const u8) ![:0]u8 {
+pub fn canonicalizeAbsolutePath(allocator: std.mem.Allocator, path: []const u8) ![:0]u8 {
     var threaded = std.Io.Threaded.init(allocator, .{});
     defer threaded.deinit();
     return std.Io.Dir.cwd().realPathFileAlloc(threaded.io(), path, allocator);
@@ -261,7 +271,7 @@ fn isDocumentRoot(path: []const u8) bool {
     return false;
 }
 
-fn pathWithinRoot(resolved: []const u8, root: []const u8) bool {
+pub fn pathWithinRoot(resolved: []const u8, root: []const u8) bool {
     if (@import("builtin").os.tag == .windows) {
         if (resolved.len < root.len or !std.ascii.eqlIgnoreCase(resolved[0..root.len], root)) return false;
     } else {
@@ -273,37 +283,6 @@ fn pathWithinRoot(resolved: []const u8, root: []const u8) bool {
 
 fn isPNG(data: []const u8) bool {
     return data.len >= 8 and std.mem.eql(u8, data[0..8], "\x89PNG\r\n\x1a\n");
-}
-
-test "canonicalizes document paths without path-prefix false positives" {
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const cwd = try std.process.currentPathAlloc(std.testing.io, std.testing.allocator);
-    defer std.testing.allocator.free(cwd);
-    const absolute = try std.fs.path.join(std.testing.allocator, &.{ cwd, ".zig-cache", "tmp", &tmp.sub_path });
-    defer std.testing.allocator.free(absolute);
-    const canonical = try canonicalizeAbsolutePath(std.testing.allocator, absolute);
-    defer std.testing.allocator.free(canonical);
-    try std.testing.expect(pathWithinRoot("/srv/job/file", "/srv/job"));
-    try std.testing.expect(!pathWithinRoot("/srv/job-sibling/file", "/srv/job"));
-}
-
-test "does not canonicalize when local images are disabled" {
-    const input_path = if (@import("builtin").os.tag == .windows)
-        "Z:\\zhtml2pdf-unavailable\\input.html"
-    else
-        "/zhtml2pdf-unavailable/input.html";
-    var images = try Images.init(std.testing.allocator, "file:///input.html", input_path, .{
-        .bytes = 1,
-        .total_bytes = 1,
-        .pixels = 1,
-        .total_pixels = 1,
-        .dimension = 1,
-        .allow_local = false,
-        .allow_data = false,
-    }, &.{});
-    defer images.deinit();
-    try std.testing.expectEqualStrings(std.fs.path.dirname(input_path).?, images.root);
 }
 
 fn readPng(closure: ?*anyopaque, destination: ?[*]u8, length: c_uint) callconv(.c) c.cairo_status_t {

@@ -7,7 +7,7 @@ pub fn build(b: *std.Build) void {
     const optimize = b.standardOptimizeOption(.{});
     const enable_webkit = b.option(bool, "webkit", "Include the legacy WebKit comparison C API (not for production)") orelse false;
     const test_verbose = b.option(bool, "test-verbose", "Show detailed test progress and renderer diagnostics") orelse false;
-    const test_runner: std.Build.Step.Compile.TestRunner = .{ .path = b.path("src/test_runner.zig"), .mode = .simple };
+    const test_runner: std.Build.Step.Compile.TestRunner = .{ .path = b.path("tests/test_runner.zig"), .mode = .simple };
     const sanitize_thread = b.option(
         bool,
         "sanitize-thread",
@@ -25,45 +25,65 @@ pub fn build(b: *std.Build) void {
     const tests = b.addTest(.{
         .test_runner = test_runner,
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/base64.zig"),
+            .root_source_file = b.path("tests/base64.zig"),
             .target = target,
             .optimize = optimize,
+            .imports = &.{.{
+                .name = "source",
+                .module = b.createModule(.{ .root_source_file = b.path("src/base64.zig"), .target = target, .optimize = optimize }),
+            }},
         }),
     });
     const run_tests = b.addRunArtifact(tests);
     const io_tests = b.addTest(.{
         .test_runner = test_runner,
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/file_io.zig"),
+            .root_source_file = b.path("tests/file_io.zig"),
             .target = target,
             .optimize = optimize,
+            .imports = &.{.{
+                .name = "source",
+                .module = b.createModule(.{ .root_source_file = b.path("src/file_io.zig"), .target = target, .optimize = optimize }),
+            }},
         }),
     });
     const run_io_tests = b.addRunArtifact(io_tests);
     const temporary_tests = b.addTest(.{
         .test_runner = test_runner,
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/temporary.zig"),
+            .root_source_file = b.path("tests/temporary.zig"),
             .target = target,
             .optimize = optimize,
+            .imports = &.{.{
+                .name = "source",
+                .module = b.createModule(.{ .root_source_file = b.path("src/temporary.zig"), .target = target, .optimize = optimize }),
+            }},
         }),
     });
     const run_temporary_tests = b.addRunArtifact(temporary_tests);
     const css_syntax_tests = b.addTest(.{
         .test_runner = test_runner,
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/loom/css_syntax.zig"),
+            .root_source_file = b.path("tests/css_syntax.zig"),
             .target = target,
             .optimize = optimize,
+            .imports = &.{.{
+                .name = "source",
+                .module = b.createModule(.{ .root_source_file = b.path("src/loom/css_syntax.zig"), .target = target, .optimize = optimize }),
+            }},
         }),
     });
     const run_css_syntax_tests = b.addRunArtifact(css_syntax_tests);
     const media_tests = b.addTest(.{
         .test_runner = test_runner,
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/loom/media.zig"),
+            .root_source_file = b.path("tests/media.zig"),
             .target = target,
             .optimize = optimize,
+            .imports = &.{.{
+                .name = "source",
+                .module = b.createModule(.{ .root_source_file = b.path("src/loom/media.zig"), .target = target, .optimize = optimize }),
+            }},
         }),
     });
     const run_media_tests = b.addRunArtifact(media_tests);
@@ -85,11 +105,19 @@ pub fn build(b: *std.Build) void {
     if (target.result.os.tag == .windows) {
         const empty_c = b.addWriteFiles().add("empty_c.zig", "");
         const sentinel_test_module = b.createModule(.{
-            .root_source_file = b.path("src/sentinel.zig"),
+            .root_source_file = b.path("tests/sentinel.zig"),
             .target = target,
             .optimize = optimize,
+            .imports = &.{.{
+                .name = "source",
+                .module = b.createModule(.{
+                    .root_source_file = b.path("src/sentinel.zig"),
+                    .target = target,
+                    .optimize = optimize,
+                    .imports = &.{.{ .name = "c", .module = b.createModule(.{ .root_source_file = empty_c }) }},
+                }),
+            }},
         });
-        sentinel_test_module.addImport("c", b.createModule(.{ .root_source_file = empty_c }));
         const sentinel_test = b.addTest(.{ .root_module = sentinel_test_module });
         const run_sentinel_test = b.addRunArtifact(sentinel_test);
         run_sentinel_test.stdio = .inherit;
@@ -120,6 +148,31 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
     configureTranslation(native_bindings, native_cflags, &native_packages);
+    const image_test_module = b.createModule(.{
+        .root_source_file = b.path("tests/images.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{.{
+            .name = "source",
+            .module = b.createModule(.{
+                .root_source_file = b.path("src/images.zig"),
+                .target = target,
+                .optimize = optimize,
+                .link_libc = true,
+                .imports = &.{.{ .name = "c", .module = native_bindings.createModule() }},
+            }),
+        }},
+    });
+    for (native_packages) |package| {
+        image_test_module.linkSystemLibrary(package, .{ .use_pkg_config = .yes });
+    }
+    const image_tests = b.addTest(.{ .test_runner = test_runner, .root_module = image_test_module });
+    const run_image_tests = b.addRunArtifact(image_tests);
+    run_image_tests.stdio = .inherit;
+    if (test_verbose) run_image_tests.addArg("--verbose");
+    run_image_tests.step.dependOn(&run_media_tests.step);
+    test_step.dependOn(&run_image_tests.step);
     const worker_module = b.createModule(.{
         .root_source_file = b.path("src/worker.zig"),
         .target = target,
