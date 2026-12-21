@@ -185,6 +185,12 @@ pub const Style = struct {
     display: enum { block, inline_flow, inline_block, flex, grid, none } = .block,
     gap: f64 = 0,
     columns: usize = 1,
+    multi_column_count: usize = 1,
+    multi_column_width: ?Length = null,
+    multi_column_gap: f64 = 12,
+    page_name: ?[]const u8 = null,
+    running_name: ?[]const u8 = null,
+    string_name: ?[]const u8 = null,
     grid_columns_explicit: bool = false,
     space_between: bool = false,
     float_right: bool = false,
@@ -237,6 +243,7 @@ pub const Style = struct {
     bottom: ?Length = null,
     left: ?Length = null,
     right: ?Length = null,
+    footnote: bool = false,
 
     pub fn inherited(self: Style) Style {
         return .{
@@ -276,4 +283,5 @@ pub const Page = struct {
         .left = 36,
     },
     print_profile: enum { native, wkhtmltopdf } = .native,
+    name: ?[]const u8 = null,
 };

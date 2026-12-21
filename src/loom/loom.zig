@@ -121,6 +121,8 @@ const Box = struct {
     source_node: ?*c.xmlNode = null,
     barcode: ?barcodes.Spec = null,
     form: ?FormControl = null,
+    footnote_index: usize = 0,
+    page_scope: bool = false,
     navigation_runs: []const NavigationRun = &.{},
     background_images: [8]?*image_io.Image = @splat(null),
 };
@@ -129,6 +131,32 @@ const StackingChild = struct { box: *Box, x: f64, y: f64 };
 
 fn nestedStackingActive(box: *const Box) bool {
     return if (box.nested_stacking_owner) |owner| owner.nested_stacking_active else false;
+}
+
+fn paintFootnotes(self: *Renderer, include_deferred: bool) !void {
+    _ = include_deferred;
+    if (self.page_footnotes.items.len == 0) return;
+    var total_height: f64 = 0;
+    for (self.page_footnotes.items) |note| total_height += note.height + 3;
+    const left = self.page.margin.left;
+    var y = self.page.height - self.page.margin.bottom - total_height;
+    c.cairo_save(self.context);
+    defer c.cairo_restore(self.context);
+    c.cairo_set_source_rgba(self.context, 0.15, 0.25, 0.3, 0.35);
+    c.cairo_set_line_width(self.context, 0.5);
+    c.cairo_move_to(self.context, left, y - 4);
+    c.cairo_line_to(self.context, left + 90, y - 4);
+    c.cairo_stroke(self.context);
+    for (self.page_footnotes.items) |note| {
+        const had_content = self.page_has_content;
+        self.painting_footnote = true;
+        self.page_has_content = false;
+        try self.paintBox(note, left, y + self.page_offset, false);
+        self.painting_footnote = false;
+        self.page_has_content = had_content;
+        y += note.height + 3;
+    }
+    self.page_footnotes.clearRetainingCapacity();
 }
 
 fn isGridOrFlexStackingItem(parent: *const Box, child: *const Box) bool {
@@ -259,6 +287,7 @@ const OuterContaining = struct { box: *Box, stacking_root: *Box, x: f64, y: f64 
 const InlineObject = union(enum) {
     image: *PlacedImage,
     box: struct { value: *Box, baseline: f64 },
+    footnote: *Box,
 };
 
 const InlineStackingPaint = struct {
@@ -311,6 +340,18 @@ const PdfOutline = struct {
     order: usize,
 };
 
+const MarginBox = struct {
+    slot: []const u8,
+    declarations: []const u8,
+};
+
+const PageRule = struct {
+    name: ?[]const u8 = null,
+    pseudo: ?[]const u8 = null,
+    declarations: []const u8 = "",
+    margin_boxes: std.ArrayList(MarginBox) = .empty,
+};
+
 const InlineText = struct {
     text: std.ArrayList(u8) = .empty,
     attrs: *c.PangoAttrList,
@@ -341,6 +382,12 @@ const ActiveFragmentOwner = struct {
 const Renderer = struct {
     arena: std.heap.ArenaAllocator,
     rules: std.ArrayList(Rule) = .empty,
+    page_rules: std.ArrayList(PageRule) = .empty,
+    running_elements: std.StringHashMapUnmanaged(*c.xmlNode) = .empty,
+    named_strings: std.StringHashMapUnmanaged([]const u8) = .empty,
+    page_footnotes: std.ArrayList(*Box) = .empty,
+    deferred_footnotes: std.ArrayList(*Box) = .empty,
+    footnote_count: usize = 0,
     layouts: std.ArrayList(*c.PangoLayout) = .empty,
     page: Page = .{},
     output_page: Page = .{},
@@ -374,6 +421,7 @@ const Renderer = struct {
     nested_fixed_present: bool = false,
     painting_fixed: bool = false,
     painting_inline: bool = false,
+    painting_footnote: bool = false,
     collecting_inline: bool = false,
     painting_inline_image_callback: bool = false,
     pending_inline_images: std.ArrayList(PendingInlineImage) = .empty,
@@ -451,6 +499,8 @@ const Renderer = struct {
 
     fn finish(self: *Renderer) !void {
         try self.paintFixedBoxes(true);
+        try paintFootnotes(self, true);
+        try self.paintMarginBoxes(true);
         if (!self.tagged_pdf) try self.addPdfOutlines();
         if (self.recording_enabled) {
             const output_context = self.output_context orelse return error.PdfRenderingFailed;
@@ -791,11 +841,13 @@ const Renderer = struct {
             };
             const selector = trim(without_imports[cursor..open]);
             const declarations = trim(without_imports[open + 1 .. close]);
-            if (std.mem.eql(u8, selector, "@page")) {
-                if (!self.preparing_media) try self.checkDeclarations(declarations, true);
+            if (std.mem.eql(u8, selector, "@page") or std.mem.startsWith(u8, selector, "@page ")) {
+                if (!self.preparing_media and std.mem.indexOfScalar(u8, declarations, '{') == null)
+                    try self.checkDeclarations(declarations, true);
                 const width = self.page.width;
                 const height = self.page.height;
-                try applyPageDeclarations(&self.page, declarations);
+                if (std.mem.eql(u8, selector, "@page")) try applyPageDeclarations(&self.page, declarations);
+                if (!self.preparing_media) try self.addPageRule(selector, declarations);
                 if (self.media_dependent) {
                     self.page.width = width;
                     self.page.height = height;
@@ -1049,6 +1101,7 @@ const Renderer = struct {
                     break;
                 }
             }
+
             const resource = found orelse {
                 try self.unsupported("local @font-face resource is not supplied");
                 return error.UnsupportedCss;
@@ -1101,6 +1154,42 @@ const Renderer = struct {
         self.embedded_font_bytes += font_data.len;
         if (c.FcConfigBuildFonts(config) == 0) return error.FontConfigBuildFailed;
         if (self.font_map) |font_map| pango_fc_font_map_set_config(font_map, config);
+    }
+
+    fn addPageRule(self: *Renderer, selector: []const u8, block: []const u8) !void {
+        if (std.mem.indexOf(u8, block, "counter(pages)") != null) self.needs_page_count = true;
+        var rule: PageRule = .{};
+        if (selector.len > "@page".len) {
+            var tokens = std.mem.tokenizeAny(u8, selector["@page".len..], " \t\r\n");
+            while (tokens.next()) |token| {
+                if (token[0] == ':') rule.pseudo = try self.arena.allocator().dupe(u8, token) else if (rule.name == null) rule.name = try self.arena.allocator().dupe(u8, token);
+            }
+        }
+        var cursor: usize = 0;
+        while (try css_syntax.findTopLevel(block, cursor, '{')) |open| {
+            const close = (try cssBlockEnd(block, open)) orelse break;
+            const raw_selector = trim(block[cursor..open]);
+            const semicolon = if (std.mem.lastIndexOfScalar(u8, raw_selector, ';')) |index| index + 1 else 0;
+            const nested_selector = trim(raw_selector[semicolon..]);
+            if (nested_selector.len > 1 and nested_selector[0] == '@') {
+                try self.checkDeclarations(trim(block[open + 1 .. close]), false);
+                try rule.margin_boxes.append(self.arena.allocator(), .{
+                    .slot = try self.arena.allocator().dupe(u8, nested_selector[1..]),
+                    .declarations = try self.arena.allocator().dupe(u8, trim(block[open + 1 .. close])),
+                });
+            }
+            cursor = close + 1;
+        }
+        var declarations: std.ArrayList(u8) = .empty;
+        cursor = 0;
+        while (try css_syntax.findTopLevel(block, cursor, '{')) |open| {
+            const close = (try cssBlockEnd(block, open)) orelse break;
+            try declarations.appendSlice(self.arena.allocator(), trim(block[cursor..open]));
+            cursor = close + 1;
+        }
+        try declarations.appendSlice(self.arena.allocator(), trim(block[cursor..]));
+        rule.declarations = try declarations.toOwnedSlice(self.arena.allocator());
+        try self.page_rules.append(self.arena.allocator(), rule);
     }
 
     fn rejectExternalStylesheet(self: *Renderer) !void {
@@ -1200,8 +1289,38 @@ const Renderer = struct {
 
     fn collectGeneratedContent(self: *Renderer, nodes: ?*c.xmlNode) !void {
         var counters: std.StringHashMapUnmanaged(i64) = .empty;
-        try self.collectGeneratedNodes(nodes, .{}, &counters, 0);
+        var counter_stacks: std.StringHashMapUnmanaged(std.ArrayList(i64)) = .empty;
+        defer {
+            var values = counter_stacks.valueIterator();
+            while (values.next()) |stack| stack.deinit(self.arena.allocator());
+        }
+        try self.collectGeneratedNodes(nodes, .{}, &counters, &counter_stacks, 0);
         try self.injectGeneratedNodes(nodes);
+    }
+
+    fn collectPagedMedia(self: *Renderer, nodes: ?*c.xmlNode, parent: Style) !void {
+        var current = nodes;
+        while (current) |node| : (current = node.next) {
+            if (node.type != c.XML_ELEMENT_NODE) continue;
+            const style = try self.styleFor(node, parent);
+            if (style.running_name) |name|
+                try self.running_elements.put(
+                    self.arena.allocator(),
+                    try self.arena.allocator().dupe(u8, name),
+                    node,
+                );
+            if (style.string_name) |name| {
+                if (c.xmlNodeGetContent(node)) |raw| {
+                    defer freeXMLMemory(raw);
+                    try self.named_strings.put(
+                        self.arena.allocator(),
+                        try self.arena.allocator().dupe(u8, name),
+                        try self.arena.allocator().dupe(u8, trim(cString(raw))),
+                    );
+                }
+            }
+            try self.collectPagedMedia(node.children, style);
+        }
     }
 
     fn collectGeneratedNodes(
@@ -1209,6 +1328,7 @@ const Renderer = struct {
         nodes: ?*c.xmlNode,
         parent: Style,
         counters: *std.StringHashMapUnmanaged(i64),
+        counter_stacks: *std.StringHashMapUnmanaged(std.ArrayList(i64)),
         depth: usize,
     ) anyerror!void {
         if (self.policy) |policy| if (depth > policy.max_depth) return error.ResourceLimit;
@@ -1216,9 +1336,12 @@ const Renderer = struct {
         while (current) |node| : (current = node.next) {
             if (node.type != c.XML_ELEMENT_NODE) continue;
             const style = try self.styleFor(node, parent);
-            const resets = try self.applyCounterReset(node, counters);
+            const resets = try self.applyCounterReset(node, counters, counter_stacks);
             defer {
                 for (resets) |restore| {
+                    if (counter_stacks.getPtr(restore.name)) |stack| {
+                        _ = stack.pop();
+                    }
                     if (restore.old_value) |value| {
                         counters.put(self.arena.allocator(), restore.name, value) catch {};
                     } else {
@@ -1226,11 +1349,11 @@ const Renderer = struct {
                     }
                 }
             }
-            try self.applyCounterIncrement(node, counters);
+            try self.applyCounterIncrement(node, counters, counter_stacks);
             var pair: GeneratedPair = .{};
-            pair.before = try self.generatedPseudo(node, style, "before", counters);
-            try self.collectGeneratedNodes(node.children, style, counters, depth + 1);
-            pair.after = try self.generatedPseudo(node, style, "after", counters);
+            pair.before = try self.generatedPseudo(node, style, "before", counters, counter_stacks);
+            try self.collectGeneratedNodes(node.children, style, counters, counter_stacks, depth + 1);
+            pair.after = try self.generatedPseudo(node, style, "after", counters, counter_stacks);
             if (pair.before != null or pair.after != null) {
                 if (self.policy) |policy| if (depth >= policy.max_depth) return error.ResourceLimit;
                 try self.generated_pairs.put(self.arena.allocator(), node, pair);
@@ -1238,7 +1361,12 @@ const Renderer = struct {
         }
     }
 
-    fn applyCounterReset(self: *Renderer, node: *c.xmlNode, counters: *std.StringHashMapUnmanaged(i64)) ![]CounterRestore {
+    fn applyCounterReset(
+        self: *Renderer,
+        node: *c.xmlNode,
+        counters: *std.StringHashMapUnmanaged(i64),
+        counter_stacks: *std.StringHashMapUnmanaged(std.ArrayList(i64)),
+    ) ![]CounterRestore {
         const value = (try self.cascadedProperty(node, "counter-reset", null)) orelse return &.{};
         if (std.mem.eql(u8, trim(value), "none")) return &.{};
         var restores: std.ArrayList(CounterRestore) = .empty;
@@ -1262,11 +1390,20 @@ const Renderer = struct {
             }
             try restores.append(self.arena.allocator(), .{ .name = name, .old_value = counters.get(name) });
             try counters.put(self.arena.allocator(), try self.arena.allocator().dupe(u8, name), initial);
+            const stored_name = try self.arena.allocator().dupe(u8, name);
+            const entry = try counter_stacks.getOrPut(self.arena.allocator(), stored_name);
+            if (!entry.found_existing) entry.value_ptr.* = .empty;
+            try entry.value_ptr.append(self.arena.allocator(), initial);
         }
         return restores.items;
     }
 
-    fn applyCounterIncrement(self: *Renderer, node: *c.xmlNode, counters: *std.StringHashMapUnmanaged(i64)) !void {
+    fn applyCounterIncrement(
+        self: *Renderer,
+        node: *c.xmlNode,
+        counters: *std.StringHashMapUnmanaged(i64),
+        counter_stacks: *std.StringHashMapUnmanaged(std.ArrayList(i64)),
+    ) !void {
         const value = (try self.cascadedProperty(node, "counter-increment", null)) orelse return;
         if (std.mem.eql(u8, trim(value), "none")) return;
         var tokens = std.mem.tokenizeAny(u8, value, " \t\r\n");
@@ -1288,7 +1425,11 @@ const Renderer = struct {
                 } else |_| {}
             }
             const previous = counters.get(name) orelse 0;
-            try counters.put(self.arena.allocator(), try self.arena.allocator().dupe(u8, name), std.math.add(i64, previous, amount) catch return error.ResourceLimit);
+            const next = std.math.add(i64, previous, amount) catch return error.ResourceLimit;
+            try counters.put(self.arena.allocator(), try self.arena.allocator().dupe(u8, name), next);
+            if (counter_stacks.getPtr(name)) |stack| {
+                if (stack.items.len != 0) stack.items[stack.items.len - 1] = next;
+            }
         }
     }
 
@@ -1298,6 +1439,7 @@ const Renderer = struct {
         base: Style,
         pseudo: []const u8,
         counters: *std.StringHashMapUnmanaged(i64),
+        counter_stacks: *std.StringHashMapUnmanaged(std.ArrayList(i64)),
     ) !?GeneratedContent {
         var matched = false;
         var pseudo_style = base.inherited();
@@ -1312,7 +1454,7 @@ const Renderer = struct {
         }
         if (!matched) return null;
         const raw = (try self.cascadedProperty(node, "content", pseudo)) orelse return null;
-        const expanded = try self.expandGeneratedContent(node, raw, counters);
+        const expanded = try self.expandGeneratedContent(node, raw, counters, counter_stacks);
         if (expanded.len == 0) return null;
         return .{ .text = expanded, .style = pseudo_style };
     }
@@ -1322,6 +1464,7 @@ const Renderer = struct {
         node: *c.xmlNode,
         value: []const u8,
         counters: *std.StringHashMapUnmanaged(i64),
+        counter_stacks: *std.StringHashMapUnmanaged(std.ArrayList(i64)),
     ) ![]const u8 {
         const source = trim(value);
         if (std.mem.eql(u8, source, "none") or std.mem.eql(u8, source, "normal")) return "";
@@ -1369,6 +1512,25 @@ const Renderer = struct {
                     return result.items;
                 }
                 try result.appendSlice(self.arena.allocator(), try std.fmt.allocPrint(self.arena.allocator(), "{d}", .{counters.get(name) orelse 0}));
+            } else if (std.mem.eql(u8, function, "counters")) {
+                var parts = std.mem.splitScalar(u8, argument, ',');
+                const name = trim(parts.next() orelse "");
+                const raw_separator = parts.next() orelse "\".\"";
+                if (!validCounterName(name)) {
+                    try self.unsupported("unsupported counters() syntax");
+                    return result.items;
+                }
+                const separator = trim(raw_separator);
+                const separator_text = if (separator.len >= 2 and (separator[0] == '"' or separator[0] == '\''))
+                    separator[1 .. separator.len - 1]
+                else
+                    ".";
+                if (counter_stacks.get(name)) |stack| {
+                    for (stack.items, 0..) |counter_value, index| {
+                        if (index != 0) try result.appendSlice(self.arena.allocator(), separator_text);
+                        try result.appendSlice(self.arena.allocator(), try std.fmt.allocPrint(self.arena.allocator(), "{d}", .{counter_value}));
+                    }
+                } else try result.append(self.arena.allocator(), '0');
             } else {
                 try self.unsupported("unsupported generated content function");
                 return result.items;
@@ -1780,6 +1942,20 @@ const Renderer = struct {
         if (node.type != c.XML_ELEMENT_NODE) return;
         const style = try self.styleFor(node, parent);
         if (style.display == .none) return;
+        if (style.footnote) {
+            for (self.deferred_footnotes.items) |existing| {
+                if (existing.source_node == node) {
+                    try self.appendInlineObject(text, .{ .footnote = existing }, 12, 8, 7);
+                    return;
+                }
+            }
+            const note = try self.layoutNode(node, parent, text.available_width, null);
+            note.footnote_index = self.footnote_count + 1;
+            self.footnote_count += 1;
+            try self.deferred_footnotes.append(self.arena.allocator(), note);
+            try self.appendInlineObject(text, .{ .footnote = note }, 12, 8, 7);
+            return;
+        }
         try self.validateFixedStackingParent(node, style);
         if (style.display == .inline_flow and
             (style.opacity < 1 or style.isolation or style.position == .relative))
@@ -1853,6 +2029,7 @@ const Renderer = struct {
                     text.has_inline_stacking = true;
             },
             .image => {},
+            .footnote => {},
         }
         const rectangle: c.PangoRectangle = .{ .x = 0, .y = -(try pangoUnits(baseline)), .width = try pangoUnits(width), .height = try pangoUnits(height) };
         var ink = rectangle;
@@ -1868,6 +2045,12 @@ const Renderer = struct {
                 ink.y = -(try pangoUnits(value.baseline));
                 ink.width = try pangoUnits(value.value.width);
                 ink.height = try pangoUnits(value.value.height);
+            },
+            .footnote => {
+                ink.x = 0;
+                ink.y = -try pangoUnits(height);
+                ink.width = try pangoUnits(width);
+                ink.height = try pangoUnits(height);
             },
         }
         const attr: *c.PangoAttribute = @ptrCast(c.pango_attr_shape_new_with_data(&ink, &rectangle, stored, null, null) orelse return error.PangoAttributeCreationFailed);
@@ -2324,6 +2507,22 @@ const Renderer = struct {
         const style = try self.styleFor(node, parent);
         const box = try self.newBox(style);
         box.source_node = node;
+        box.page_scope = node.parent != null and tagEquals(node.parent.?, "body");
+        if (style.running_name) |name| {
+            try self.running_elements.put(self.arena.allocator(), try self.arena.allocator().dupe(u8, name), node);
+            return box;
+        }
+        if (style.string_name) |name| {
+            const raw = c.xmlNodeGetContent(node) orelse null;
+            if (raw) |value| {
+                defer freeXMLMemory(value);
+                try self.named_strings.put(
+                    self.arena.allocator(),
+                    try self.arena.allocator().dupe(u8, name),
+                    try self.arena.allocator().dupe(u8, trim(cString(value))),
+                );
+            }
+        }
         if (style.display == .none) return box;
         if (tagEquals(node, "header") or tagEquals(node, "footer")) {
             if (try self.substitutePageCounters(node, parent) and !self.refreshing_page_template) {
@@ -2379,6 +2578,8 @@ const Renderer = struct {
             try self.layoutTable(box, node, content_width);
         } else if (style.display == .flex or style.display == .grid) {
             try self.layoutColumns(box, node, content_width);
+        } else if (style.multi_column_count > 1 or style.multi_column_width != null) {
+            try self.layoutMultiColumns(box, node, style, content_width);
         } else {
             var y: f64 = 0;
             var previous_margin: f64 = 0;
@@ -2404,6 +2605,26 @@ const Renderer = struct {
                 const child_style = if (item.type == c.XML_ELEMENT_NODE) try self.styleFor(item, style) else style.inherited();
                 if (item.type == c.XML_ELEMENT_NODE and child_style.display == .none) continue;
                 if (item.type == c.XML_ELEMENT_NODE) try self.validateFixedStackingParent(item, child_style);
+                if (item.type == c.XML_ELEMENT_NODE) {
+                    if (child_style.running_name) |name| {
+                        try self.running_elements.put(
+                            self.arena.allocator(),
+                            try self.arena.allocator().dupe(u8, name),
+                            item,
+                        );
+                        continue;
+                    }
+                }
+                if (item.type == c.XML_ELEMENT_NODE and child_style.footnote) {
+                    const note = try self.layoutFlowNode(item, style, content_width, null, &.{});
+                    self.footnote_count += 1;
+                    note.footnote_index = self.footnote_count;
+                    try box.children.append(self.arena.allocator(), note);
+                    const marker = try std.fmt.allocPrint(self.arena.allocator(), "[{d}]", .{self.footnote_count});
+                    try text.text.appendSlice(self.arena.allocator(), marker);
+                    try self.addTextAttributes(&text, style, text.text.items.len - marker.len, text.text.items.len);
+                    continue;
+                }
                 if (item.type == c.XML_ELEMENT_NODE and child_style.position == .absolute) {
                     try box.absolute_nodes.append(self.arena.allocator(), .{ .node = item, .parent = style, .y = y });
                     continue;
@@ -2854,6 +3075,7 @@ const Renderer = struct {
                     try box.absolute_nodes.append(self.arena.allocator(), .{ .node = item, .parent = box.style, .y = 0 });
                     continue;
                 }
+
                 if (style.position == .fixed) {
                     if (box.style.transform.count > 0 and box.style.display != .inline_flow) {
                         try box.absolute_nodes.append(self.arena.allocator(), .{
@@ -2882,6 +3104,45 @@ const Renderer = struct {
         if (box.style.display == .grid)
             return self.layoutGrid(box, nodes.items, width);
         return self.layoutFlex(box, nodes.items, width);
+    }
+
+    fn layoutMultiColumns(self: *Renderer, box: *Box, node: *c.xmlNode, style: Style, width: f64) !void {
+        const count = if (style.multi_column_width) |column_width|
+            @max(@as(usize, 1), @as(usize, @intFromFloat(@floor(width / @max(1, column_width.resolve(width) + style.multi_column_gap)))))
+        else
+            style.multi_column_count;
+        const bounded_count = @min(@max(@as(usize, 1), count), 12);
+        const gap = style.multi_column_gap;
+        const column_width = @max(1, (width - gap * @as(f64, @floatFromInt(bounded_count - 1))) / @as(f64, @floatFromInt(bounded_count)));
+        var children: std.ArrayList(*Box) = .empty;
+        defer children.deinit(self.arena.allocator());
+        var child: ?*c.xmlNode = node.children;
+        var total_height: f64 = 0;
+        while (child) |item| : (child = item.next) {
+            if (item.type != c.XML_ELEMENT_NODE) continue;
+            const child_style = try self.styleFor(item, style);
+            if (child_style.display == .none) continue;
+            const rendered = try self.layoutFlowNode(item, style, column_width, null, &.{});
+            total_height += rendered.height + rendered.style.margin.vertical();
+            try children.append(self.arena.allocator(), rendered);
+        }
+        const target = total_height / @as(f64, @floatFromInt(bounded_count));
+        var column: usize = 0;
+        var y: f64 = 0;
+        var max_y: f64 = 0;
+        for (children.items) |rendered| {
+            const required = rendered.height + rendered.style.margin.vertical();
+            if (column + 1 < bounded_count and y > 0 and y + required > target * 1.08) {
+                column += 1;
+                y = 0;
+            }
+            rendered.x = @as(f64, @floatFromInt(column)) * (column_width + gap) + rendered.style.margin.left;
+            rendered.y = y + rendered.style.margin.top;
+            y += required;
+            max_y = @max(max_y, y);
+            try box.children.append(self.arena.allocator(), rendered);
+        }
+        box.height = max_y + box.style.padding.vertical() + box.style.border.vertical();
     }
 
     fn layoutItem(self: *Renderer, node: *c.xmlNode, parent: Style, width: f64) !*Box {
@@ -4006,6 +4267,117 @@ const Renderer = struct {
         }
     }
 
+    fn paintMarginBoxes(self: *Renderer, last_page: bool) !void {
+        if (self.page.margin.horizontal() == 0 and self.page.margin.vertical() == 0) return;
+        const named_rule = if (self.page.name) |name| blk: {
+            var found = false;
+            for (self.page_rules.items) |rule| if (rule.name) |rule_name| {
+                if (std.mem.eql(u8, rule_name, name)) found = true;
+            };
+            break :blk found;
+        } else false;
+        for (self.page_rules.items) |rule| {
+            if (named_rule and rule.name == null) continue;
+            if (rule.name != null and !self.pageNameMatches(rule.name.?)) continue;
+            if (rule.pseudo) |pseudo| {
+                if (std.mem.eql(u8, pseudo, ":first") and self.diagnostics.pages != 1) continue;
+                if (std.mem.eql(u8, pseudo, ":last") and !last_page) continue;
+                if (std.mem.eql(u8, pseudo, ":left") and self.diagnostics.pages % 2 != 0) continue;
+                if (std.mem.eql(u8, pseudo, ":right") and self.diagnostics.pages % 2 == 0) continue;
+                if (std.mem.eql(u8, pseudo, ":blank")) continue;
+            }
+            for (rule.margin_boxes.items) |margin| try self.paintMarginBox(margin);
+        }
+    }
+
+    fn pageNameMatches(self: *Renderer, name: []const u8) bool {
+        const current = self.page.name orelse return false;
+        return std.mem.eql(u8, current, name);
+    }
+
+    fn paintMarginBox(self: *Renderer, margin: MarginBox) !void {
+        var style = self.settingsBodyStyle();
+        try applyDeclarations(&style, margin.declarations, style.font_size, false, false);
+        const geometry = marginBoxRect(self.page, margin.slot) orelse return;
+        const content = try self.pageMarginContent(margin.declarations);
+        if (content.len == 0) return;
+        var text = try self.newInline();
+        defer c.pango_attr_list_unref(text.attrs);
+        try text.text.appendSlice(self.arena.allocator(), content);
+        try self.addTextAttributes(&text, style, 0, content.len);
+        const layout = try self.createLayout(text, style, geometry[2]);
+        const measured = layoutSize(layout);
+        const y = geometry[1] + (geometry[3] - measured.height) / 2;
+        c.cairo_save(self.context);
+        defer c.cairo_restore(self.context);
+        c.cairo_set_source_rgba(self.context, style.color.red, style.color.green, style.color.blue, style.color.alpha);
+        c.cairo_move_to(self.context, geometry[0], y);
+        c.pango_cairo_show_layout(self.context, layout);
+    }
+
+    fn settingsBodyStyle(self: *Renderer) Style {
+        return .{
+            .font_family = if (self.settings.font_family) |family| std.mem.span(family) else "serif",
+            .font_size = self.settings.font_size_pt,
+            .line_height = self.settings.line_height,
+            .color = rgbaColor(self.settings.text_color),
+        };
+    }
+
+    fn pageMarginContent(self: *Renderer, declarations: []const u8) ![]const u8 {
+        var declarations_split = css_syntax.Split{ .text = declarations, .delimiter = ';' };
+        while (try declarations_split.next()) |raw| {
+            const colon = std.mem.indexOfScalar(u8, raw, ':') orelse continue;
+            const name = trim(raw[0..colon]);
+            if (!std.mem.eql(u8, name, "content")) continue;
+            return self.expandPageGeneratedContent(trim(raw[colon + 1 ..]));
+        }
+        return "";
+    }
+
+    fn expandPageGeneratedContent(self: *Renderer, source: []const u8) ![]const u8 {
+        var result: std.ArrayList(u8) = .empty;
+        var cursor: usize = 0;
+        while (cursor < source.len) {
+            if (source[cursor] == '"' or source[cursor] == '\'') {
+                const quote = source[cursor];
+                cursor += 1;
+                const end = std.mem.indexOfScalarPos(u8, source, cursor, quote) orelse break;
+                try result.appendSlice(self.arena.allocator(), source[cursor..end]);
+                cursor = end + 1;
+                continue;
+            }
+            var open = cursor;
+            while (open < source.len and std.ascii.isAlphanumeric(source[open])) : (open += 1) {}
+            if (open == cursor or open >= source.len or source[open] != '(') {
+                try result.append(self.arena.allocator(), source[cursor]);
+                cursor += 1;
+                continue;
+            }
+            const close = std.mem.indexOfScalarPos(u8, source, open + 1, ')') orelse break;
+            const function = trim(source[cursor..open]);
+            const argument = trim(source[open + 1 .. close]);
+            if (std.mem.eql(u8, function, "counter")) {
+                if (std.mem.eql(u8, argument, "page")) {
+                    try result.appendSlice(self.arena.allocator(), try std.fmt.allocPrint(self.arena.allocator(), "{d}", .{self.diagnostics.pages}));
+                } else if (std.mem.eql(u8, argument, "pages")) {
+                    try result.appendSlice(self.arena.allocator(), try std.fmt.allocPrint(self.arena.allocator(), "{d}", .{self.total_pages}));
+                }
+            } else if (std.mem.eql(u8, function, "string")) {
+                if (self.named_strings.get(argument)) |value| try result.appendSlice(self.arena.allocator(), value);
+            } else if (std.mem.eql(u8, function, "element")) {
+                if (self.running_elements.get(argument)) |node| {
+                    if (c.xmlNodeGetContent(node)) |raw| {
+                        defer freeXMLMemory(raw);
+                        try result.appendSlice(self.arena.allocator(), trim(cString(raw)));
+                    }
+                }
+            }
+            cursor = close + 1;
+        }
+        return result.items;
+    }
+
     fn paintPageTemplate(self: *Renderer, original: *Box, x: f64, document_y: f64, fixed_position: bool) !void {
         const source = original.page_template.?;
         var template: Renderer = .{
@@ -4061,6 +4433,10 @@ const Renderer = struct {
                 if (self.diagnostics.pages >= policy.max_pages) return error.ResourceLimit;
             }
             try self.paintFixedBoxes(false);
+            if (!self.counting_pages) {
+                try paintFootnotes(self, false);
+                try self.paintMarginBoxes(false);
+            }
             if (!self.recording_enabled) c.cairo_show_page(self.context);
             self.diagnostics.pages += 1;
             new_page = true;
@@ -4315,6 +4691,10 @@ const Renderer = struct {
 
     fn paintBox(self: *Renderer, box: *Box, original_x: f64, original_y: f64, paginate: bool) anyerror!void {
         if (box.style.display == .none) return;
+        if (box.style.footnote and !self.painting_footnote) {
+            try self.page_footnotes.append(self.arena.allocator(), box);
+            return;
+        }
         const x = original_x + if (box.style.position == .relative) (if (box.style.left) |left| left.resolve(box.width) else if (box.style.right) |right| -right.resolve(box.width) else @as(f64, 0)) else @as(f64, 0);
         const document_y = original_y + if (box.style.position == .relative) (if (box.style.top) |top| top.resolve(box.height) else if (box.style.bottom) |lower| -lower.resolve(box.height) else @as(f64, 0)) else @as(f64, 0);
         if (self.painting_inline) {
@@ -4332,6 +4712,7 @@ const Renderer = struct {
             if (self.page_has_content) try self.nextPageAt(document_y);
             self.pending_page_break = false;
         }
+        if (box.page_scope and !self.counting_pages) self.page.name = box.style.page_name;
         const atomic = box.image != null or box.form != null or box.style.display == .inline_block;
         if (!self.painting_fixed and !self.painting_inline and (box.style.page_break_inside_avoid or (paginate and atomic)) and
             box.height <= bottom - self.page.margin.top and
@@ -5303,6 +5684,7 @@ pub fn renderFileToPdfWithPolicyAndConformance(input_uri: [*:0]const u8, options
     try renderer.collectStyles(typed_doc.children);
     if (options.css_override) |css| try renderer.addStylesheet(std.mem.span(css));
     std.mem.sort(Rule, renderer.rules.items, {}, ruleLessThan);
+    try renderer.collectPagedMedia(typed_doc.children, .{});
     try renderer.collectGeneratedContent(typed_doc.children);
     try renderer.renderDocument(typed_doc);
     try renderer.finish();
@@ -6110,6 +6492,47 @@ fn trim(text: []const u8) []const u8 {
     return std.mem.trim(u8, text, " \t\r\n");
 }
 
+fn marginBoxRect(page: Page, slot: []const u8) ?[4]f64 {
+    const left = page.margin.left;
+    const right = page.width - page.margin.right;
+    const top = page.margin.top;
+    const bottom = page.height - page.margin.bottom;
+    const third = (right - left) / 3;
+    if (std.mem.eql(u8, slot, "top-left-corner"))
+        return .{ 0, 0, left, top };
+    if (std.mem.eql(u8, slot, "top-left"))
+        return .{ left, 0, third, top };
+    if (std.mem.eql(u8, slot, "top-center"))
+        return .{ left + third, 0, third, top };
+    if (std.mem.eql(u8, slot, "top-right"))
+        return .{ left + third * 2, 0, third, top };
+    if (std.mem.eql(u8, slot, "top-right-corner"))
+        return .{ right, 0, page.margin.right, top };
+    if (std.mem.eql(u8, slot, "bottom-left-corner"))
+        return .{ 0, bottom, left, page.margin.bottom };
+    if (std.mem.eql(u8, slot, "bottom-left"))
+        return .{ left, bottom, third, page.margin.bottom };
+    if (std.mem.eql(u8, slot, "bottom-center"))
+        return .{ left + third, bottom, third, page.margin.bottom };
+    if (std.mem.eql(u8, slot, "bottom-right"))
+        return .{ left + third * 2, bottom, third, page.margin.bottom };
+    if (std.mem.eql(u8, slot, "bottom-right-corner"))
+        return .{ right, bottom, page.margin.right, page.margin.bottom };
+    if (std.mem.eql(u8, slot, "left-top"))
+        return .{ 0, top, left, (bottom - top) / 2 };
+    if (std.mem.eql(u8, slot, "left-middle"))
+        return .{ 0, top + (bottom - top) / 3, left, (bottom - top) / 3 };
+    if (std.mem.eql(u8, slot, "left-bottom"))
+        return .{ 0, top + (bottom - top) / 2, left, (bottom - top) / 2 };
+    if (std.mem.eql(u8, slot, "right-top"))
+        return .{ right, top, page.margin.right, (bottom - top) / 2 };
+    if (std.mem.eql(u8, slot, "right-middle"))
+        return .{ right, top + (bottom - top) / 3, page.margin.right, (bottom - top) / 3 };
+    if (std.mem.eql(u8, slot, "right-bottom"))
+        return .{ right, top + (bottom - top) / 2, page.margin.right, (bottom - top) / 2 };
+    return null;
+}
+
 fn setColor(context: *c.cairo_t, color: Color) void {
     c.cairo_set_source_rgba(context, color.red, color.green, color.blue, color.alpha);
 }
@@ -6187,6 +6610,7 @@ fn paintInlineImage(cr: ?*c.cairo_t, attr: ?*c.PangoAttrShape, do_path: c.gboole
                 }
             },
             .image => {},
+            .footnote => {},
         }
         return;
     }
@@ -6232,6 +6656,27 @@ fn paintInlineImage(cr: ?*c.cairo_t, attr: ?*c.PangoAttrShape, do_path: c.gboole
             renderer.paintBox(box, x + box.style.margin.left, top + renderer.page_offset, false) catch |err| {
                 renderer.paint_error = err;
             };
+        },
+        .footnote => |note| {
+            if (do_path != 0) {
+                c.cairo_rectangle(cr, x, y - 8, 12, 8);
+                return;
+            }
+            if (!renderer.counting_pages) {
+                renderer.page_footnotes.append(renderer.arena.allocator(), note) catch |err| {
+                    renderer.paint_error = err;
+                    return;
+                };
+                var number: [16]u8 = undefined;
+                const label = std.fmt.bufPrint(&number, "[{d}]", .{note.footnote_index}) catch return;
+                c.cairo_save(cr);
+                defer c.cairo_restore(cr);
+                c.cairo_select_font_face(cr, "sans-serif", c.CAIRO_FONT_SLANT_NORMAL, c.CAIRO_FONT_WEIGHT_NORMAL);
+                c.cairo_set_font_size(cr, 7);
+                c.cairo_move_to(cr, x, y - 1);
+                const terminated = renderer.arena.allocator().dupeSentinel(u8, label, 0) catch return;
+                c.cairo_show_text(cr, terminated.ptr);
+            }
         },
     }
 }

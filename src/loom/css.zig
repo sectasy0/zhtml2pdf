@@ -23,6 +23,13 @@ fn trim(text: []const u8) []const u8 {
     return std.mem.trim(u8, text, " \t\r\n");
 }
 
+fn isIdentifier(value: []const u8) bool {
+    if (value.len == 0 or value.len > 64 or (!std.ascii.isAlphabetic(value[0]) and value[0] != '-')) return false;
+    for (value[1..]) |byte|
+        if (!std.ascii.isAlphanumeric(byte) and byte != '-' and byte != '_') return false;
+    return true;
+}
+
 pub fn supportedDeclaration(pair: Declaration, page: bool) bool {
     if (!page) {
         var probe: Style = .{};
@@ -91,7 +98,8 @@ pub fn supportedDeclaration(pair: Declaration, page: bool) bool {
         "margin-left",     "padding",              "padding-top", "padding-right", "padding-bottom",    "padding-left",      "border",           "border-top",
         "border-right",    "border-bottom",        "border-left", "width",         "height",            "min-width",         "max-width",        "min-height",
         "top",             "bottom",               "left",        "right",         "gap",               "page-break-before", "page-break-after", "break-before",
-        "break-after",     "border-spacing",       "content",     "counter-reset", "counter-increment",
+        "break-after",     "border-spacing",       "content",     "counter-reset", "counter-increment", "page",              "string-set",       "column-count",
+        "column-width",    "column-gap",
     }) |property| {
         if (std.mem.eql(u8, name, property)) return true;
     }
@@ -358,9 +366,11 @@ fn applyLayoutDeclarationInner(style: *Style, pair: Declaration) ?bool {
     const name = pair.name;
     const value = pair.value;
     if (std.mem.eql(u8, name, "float")) {
-        if (!std.mem.eql(u8, value, "left") and !std.mem.eql(u8, value, "right") and !std.mem.eql(u8, value, "none")) return false;
+        if (!std.mem.eql(u8, value, "left") and !std.mem.eql(u8, value, "right") and
+            !std.mem.eql(u8, value, "none") and !std.mem.eql(u8, value, "footnote")) return false;
         style.float_left = std.mem.eql(u8, value, "left");
         style.float_right = std.mem.eql(u8, value, "right");
+        style.footnote = std.mem.eql(u8, value, "footnote");
     } else if (std.mem.eql(u8, name, "clear")) {
         style.clear = std.meta.stringToEnum(@FieldType(Style, "clear"), value) orelse return false;
     } else if (std.mem.eql(u8, name, "flex-direction")) {
@@ -384,6 +394,24 @@ fn applyLayoutDeclarationInner(style: *Style, pair: Declaration) ?bool {
         const basis = if (std.mem.eql(u8, value, "auto")) null else parseLength(value, style.font_size) orelse return false;
         if (basis != null and basis.?.value < 0) return false;
         style.flex_basis = basis;
+    } else if (std.mem.eql(u8, name, "column-count")) {
+        const count = std.fmt.parseInt(usize, value, 10) catch return false;
+        if (count == 0 or count > 12) return false;
+        style.multi_column_count = count;
+    } else if (std.mem.eql(u8, name, "column-width")) {
+        style.multi_column_width = parseLength(value, style.font_size) orelse return false;
+    } else if (std.mem.eql(u8, name, "column-gap")) {
+        const gap = parseLength(value, style.font_size) orelse return false;
+        style.multi_column_gap = @max(0, gap.value);
+        style.column_gap = @max(0, gap.value);
+    } else if (std.mem.eql(u8, name, "page")) {
+        if (std.mem.eql(u8, value, "auto")) style.page_name = null else if (isIdentifier(value)) style.page_name = value else return false;
+    } else if (std.mem.eql(u8, name, "position") and std.mem.startsWith(u8, value, "running(")) {
+        const close = std.mem.indexOfScalar(u8, value, ')') orelse return false;
+        const running_name = trim(value["running(".len..close]);
+        if (!isIdentifier(running_name)) return false;
+        style.running_name = running_name;
+        style.position = .absolute;
     } else if (std.mem.eql(u8, name, "flex")) {
         if (std.mem.eql(u8, value, "none")) {
             style.flex_grow = 0;
@@ -741,7 +769,12 @@ pub fn applyDeclarations(style: *Style, declarations: []const u8, parent_font_si
         } else if (std.mem.eql(u8, name, "box-sizing")) {
             style.border_box = std.mem.eql(u8, value, "border-box");
         } else if (std.mem.eql(u8, name, "position")) {
-            style.position = if (std.mem.eql(u8, value, "absolute")) .absolute else if (std.mem.eql(u8, value, "relative")) .relative else if (std.mem.eql(u8, value, "fixed")) .fixed else .static;
+            if (std.mem.startsWith(u8, value, "running(")) {
+                const end = std.mem.indexOfScalar(u8, value, ')') orelse continue;
+                const running_name = trim(value["running(".len..end]);
+                if (isIdentifier(running_name)) style.running_name = running_name;
+                style.position = .absolute;
+            } else style.position = if (std.mem.eql(u8, value, "absolute")) .absolute else if (std.mem.eql(u8, value, "relative")) .relative else if (std.mem.eql(u8, value, "fixed")) .fixed else .static;
         } else if (std.mem.eql(u8, name, "top")) {
             style.top = parseLength(value, style.font_size);
         } else if (std.mem.eql(u8, name, "bottom")) {
@@ -762,6 +795,18 @@ pub fn applyDeclarations(style: *Style, declarations: []const u8, parent_font_si
             }
         } else if (std.mem.eql(u8, name, "display")) {
             style.display = if (std.mem.eql(u8, value, "flex")) .flex else if (std.mem.eql(u8, value, "grid")) .grid else if (std.mem.eql(u8, value, "none")) .none else if (std.mem.eql(u8, value, "inline")) .inline_flow else if (std.mem.eql(u8, value, "inline-block")) .inline_block else .block;
+        } else if (std.mem.eql(u8, name, "page")) {
+            if (std.mem.eql(u8, value, "auto")) {
+                style.page_name = null;
+            } else if (isIdentifier(value)) style.page_name = value;
+        } else if (std.mem.eql(u8, name, "column-count")) {
+            if (std.fmt.parseInt(usize, value, 10)) |count| {
+                if (count >= 1 and count <= 12) style.multi_column_count = count;
+            } else |_| {}
+        } else if (std.mem.eql(u8, name, "column-width")) {
+            style.multi_column_width = parseLength(value, style.font_size);
+        } else if (std.mem.eql(u8, name, "column-gap")) {
+            if (parseLength(value, style.font_size)) |gap| style.multi_column_gap = @max(0, gap.value);
         } else if (std.mem.eql(u8, name, "grid-template-columns")) {
             var words = std.mem.tokenizeAny(u8, value, " \t");
             var count: usize = 0;
@@ -772,7 +817,14 @@ pub fn applyDeclarations(style: *Style, declarations: []const u8, parent_font_si
         } else if (std.mem.eql(u8, name, "justify-content")) {
             style.space_between = std.mem.eql(u8, value, "space-between");
         } else if (std.mem.eql(u8, name, "float")) {
-            style.float_right = std.mem.eql(u8, value, "right");
+            if (std.mem.eql(u8, value, "footnote")) {
+                style.footnote = true;
+                style.float_right = false;
+            } else style.float_right = std.mem.eql(u8, value, "right");
+        } else if (std.mem.eql(u8, name, "string-set")) {
+            const end = std.mem.indexOfAny(u8, value, " \t\r\n") orelse value.len;
+            const string_name = trim(value[0..end]);
+            if (isIdentifier(string_name)) style.string_name = string_name;
         } else if (std.mem.eql(u8, name, "page-break-before") or std.mem.eql(u8, name, "break-before")) {
             style.page_break_before = std.mem.eql(u8, value, "always") or std.mem.eql(u8, value, "page");
         } else if (std.mem.eql(u8, name, "page-break-after") or std.mem.eql(u8, name, "break-after")) {

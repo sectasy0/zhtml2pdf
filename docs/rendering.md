@@ -173,6 +173,39 @@ URI annotations. Fragment links such as `href="#details"` target elements with a
 matching `id`. Unsafe or unsupported URI schemes are not fetched or emitted as
 PDF actions.
 
+### Paged media
+
+Loom supports a focused native paged-media profile:
+
+- named page families with `page: <identifier>` and `@page <identifier>`;
+- `@top-left`, `@top-center`, `@top-right`, `@bottom-left`,
+  `@bottom-center`, `@bottom-right`, left/right corner and side margin boxes;
+- `position: running(<name>)` with `content: element(<name>)`;
+- `string-set: <name> content()` with `content: string(<name>)`;
+- `counter(page)`, `counter(pages)` and nested `counters(name, separator)`;
+- `float: footnote`, painted in the page's bottom area;
+- `column-count`, `column-width` and `column-gap` for balanced block flow.
+
+```css
+@page report {
+  margin: 20mm;
+  @top-left { content: element(report-header); }
+  @top-right { content: "Page " counter(page) " / " counter(pages); }
+  @bottom-left { content: string(chapter); }
+}
+
+.report { page: report; }
+.report-header { position: running(report-header); }
+.chapter { string-set: chapter content(); }
+.article { column-count: 2; column-gap: 18pt; }
+.note { float: footnote; }
+```
+
+Page rules use the same `size` and margin syntax as the existing `@page`
+profile. Margin boxes support the ordinary text/color/font declarations.
+Column layout fragments block-level children into balanced columns; arbitrary
+inline fragmentation through columns is not yet supported.
+
 Every `h1` through `h6` in a static, untransformed heading context with rendered
 text becomes a hierarchical PDF bookmark. Bookmark nesting follows heading
 levels. Headings inside positioned, transformed, opacity or isolation contexts

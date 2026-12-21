@@ -1315,6 +1315,11 @@ test "public C preflight returns versioned report without PDF bytes" {
     try std.testing.expectEqualStrings("error", issues[0].object.get("severity").?.string);
 }
 
+test "paged media fast renderer" {
+    const pdf = try renderFastPdf(@embedFile("fixtures/feature-paged-media.html"), null);
+    defer std.testing.allocator.free(pdf);
+}
+
 test "PDF/UA rejects informative images without alternative text" {
     const options: api.FastRendererOptions = .{};
     const features: api.PdfFeatures = .{ .conformance = .pdfua_1 };
@@ -1762,7 +1767,7 @@ test "compares options previews with WebKit and writes a visual comparison index
     const index = try previewIndex(entries.items);
     defer std.testing.allocator.free(index);
     try file_io.writeFileAbsolute(preview_root ++ "index.html", index);
-    try std.testing.expectEqual(@as(usize, 46) + language_fixtures.len, std.mem.count(u8, index, "<option "));
+    try std.testing.expectEqual(@as(usize, 47) + language_fixtures.len, std.mem.count(u8, index, "<option "));
 }
 
 fn variantDocument(css: []const u8, body: []const u8) ![]u8 {
@@ -2791,10 +2796,11 @@ test "preview gallery catalogs the important document classes" {
     std.mem.doNotOptimizeAway(c_abi);
     const index = try previewIndex("");
     defer std.testing.allocator.free(index);
-    try std.testing.expectEqual(language_fixtures.len + 24, std.mem.count(u8, index, "<option "));
+    try std.testing.expectEqual(language_fixtures.len + 25, std.mem.count(u8, index, "<option "));
     for ([_][]const u8{
         "preview-feature-barcodes.pdf",
         "preview-feature-forms.pdf",
+        "preview-feature-paged-media.pdf",
         "preview-feature-layout.pdf",
         "preview-feature-pagination.pdf",
         "preview-feature-navigation.pdf",
@@ -3012,6 +3018,14 @@ const visual_feature_previews = [_]VisualFeaturePreview{
         .native_only = true,
     },
     .{
+        .name = "preview-feature-paged-media.pdf",
+        .html = @embedFile("fixtures/feature-paged-media.html"),
+        .markers = &.{ "Pages become", "NORTHSTAR / PAGED MEDIA", "PAGED MEDIA / NATIVE LOOM", "PAGE 2 / 2", "Reliable running content", "Footnotes are collected", "1.1" },
+        .min_pages = 2,
+        .max_pages = 2,
+        .native_only = true,
+    },
+    .{
         .name = "preview-feature-conformance.pdf",
         .html = @embedFile("fixtures/feature-conformance.html"),
         .markers = &.{ "Dokument trwały", "PDF/A-2b + PDF/UA-1", "Treść wizualna z opisami", "Kryteria pliku", "Przykłady semantycznych elementów", "Poziom pomocniczy" },
@@ -3193,7 +3207,7 @@ test "compares language previews with WebKit and verifies script fonts and RTL" 
     const index = try previewIndex("");
     defer std.testing.allocator.free(index);
     try file_io.writeFileAbsolute(preview_root ++ "languages.html", index);
-    try std.testing.expectEqual(language_fixtures.len + 24, std.mem.count(u8, index, "<option "));
+    try std.testing.expectEqual(language_fixtures.len + 25, std.mem.count(u8, index, "<option "));
 }
 
 test "fast renderer preserves content across HTML and Unicode variants" {

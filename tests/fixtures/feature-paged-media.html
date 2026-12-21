@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Paged media feature preview</title>
+  <style>
+    @page {
+      size: A4;
+      margin: 20mm 18mm 22mm;
+      @top-left { content: element(running-brand); font-size: 7pt; color: #55717e; }
+      @top-center { content: "PAGED MEDIA / NATIVE LOOM"; font-size: 7pt; color: #087f8c; }
+      @top-right { content: "PAGE " counter(page) " / " counter(pages); font-size: 7pt; }
+      @bottom-left { content: string(chapter); font-size: 7pt; color: #55717e; }
+      @bottom-right { content: "zhtml2pdf"; font-size: 7pt; color: #087f8c; }
+    }
+    @page cover {
+      margin: 0;
+      @top-left { content: ""; }
+      @top-center { content: ""; }
+      @top-right { content: ""; }
+      @bottom-left { content: ""; }
+      @bottom-right { content: ""; }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; color: #183149; font: 9pt Arial, sans-serif; line-height: 1.42; counter-reset: section; }
+    h1, h2, p { margin-top: 0; }
+    h1 { margin-bottom: 9pt; font-size: 31pt; line-height: 1.02; letter-spacing: -.7pt; }
+    h2 { margin-bottom: 8pt; font-size: 15pt; color: #087f8c; }
+    .running { position: running(running-brand); font-size: 8pt; letter-spacing: 1pt; }
+    .chapter { string-set: chapter content(); counter-increment: section; }
+    .chapter h2::before { content: counter(section) " / "; }
+    .cover { page: cover; height: 255mm; padding: 28mm; color: white; background: #102f45; page-break-after: always; }
+    .cover .kicker { color: #9ce2dc; font-weight: 700; letter-spacing: 1.2pt; text-transform: uppercase; }
+    .cover p { width: 380pt; color: #d8ebed; font-size: 11pt; }
+    .cover-index { margin-top: 28mm; padding-top: 10pt; border-top: 1px solid #4f7483; font-size: 8pt; letter-spacing: .7pt; }
+    .columns { column-count: 2; column-gap: 20pt; margin: 14pt 0; }
+    .columns section { break-inside: avoid; margin-bottom: 12pt; padding: 10pt; border-top: 2pt solid #087f8c; background: #f6fafb; }
+    .columns h3 { margin: 0 0 5pt; font-size: 10pt; }
+    .nested { counter-reset: item; }
+    .nested li { counter-increment: item; }
+    .nested li::before { content: counters(item, ".") " "; font-weight: 700; color: #087f8c; }
+    .footnote { float: footnote; width: 100%; margin-top: 4pt; font-size: 7pt; color: #536b78; }
+    .note { margin: 12pt 0; padding-left: 10pt; border-left: 3pt solid #e48b35; }
+  </style>
+</head>
+<body>
+  <header class="running">NORTHSTAR / PAGED MEDIA</header>
+  <section class="cover">
+    <div class="kicker">Print profile 06 · complete paged media</div>
+    <h1>Pages become<br>a design system.</h1>
+    <p>Named pages, margin boxes, running elements, strings, counters, footnotes and multi-column flow share one native pagination context.</p>
+    <div class="cover-index">MARGIN BOXES · RUNNING ELEMENTS · NAMED PAGES · FOOTNOTES · MULTI-COLUMN</div>
+  </section>
+  <main>
+    <header class="chapter"><h2>Reliable running content</h2></header>
+    <p>Page furniture is generated from <b>running elements</b>, a named string and native page counters. The margin boxes remain outside the printable text area.</p>
+    <div class="columns">
+      <section><h3>Named pages</h3><p>The cover uses page: cover and a zero-margin named @page rule.</p></section>
+      <section><h3>Margin boxes</h3><p>Top, side and bottom boxes accept normal typography and generated content.</p></section>
+      <section><h3>Running strings</h3><p>Heading text is copied into the current chapter string for page furniture.</p></section>
+      <section><h3>Running elements</h3><p>The brand header is removed from flow and reused in the top-left margin box.</p></section>
+      <section><h3>Balanced columns</h3><p>Block children flow into a two-column layout with a measured column gap.</p></section>
+      <section><h3>Native counters</h3><p>Sections use counter(); nested lists demonstrate counters().</p></section>
+    </div>
+    <p class="note">An editorial note can end in a footnote.<span class="footnote">Footnotes are collected from flow and painted in the bottom page region.</span></p>
+    <ol class="nested">
+      <li>Document profile
+        <ol class="nested">
+          <li>Page family</li>
+        </ol>
+      </li>
+      <li>Nested production checks</li>
+      <li>Delivery and archive</li>
+    </ol>
+  </main>
+</body>
+</html>
