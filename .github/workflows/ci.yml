@@ -279,7 +279,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes build-essential pkg-config libgtk-3-dev \
-            libxml2-dev librsvg2-dev libqpdf-dev fonts-dejavu-core
+            libxml2-dev librsvg2-dev libqpdf-dev libzint-dev fonts-dejavu-core
       - name: Build without any WebKit package
         run: zig build -Doptimize=ReleaseSafe -Dcpu=baseline -Dwebkit-package=deliberately-unavailable-webkit
       - name: Verify native dependencies and exported API
