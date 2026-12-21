@@ -655,6 +655,16 @@ fn pdfInfoField(info: []const u8, comptime name: []const u8) ![]const u8 {
     return error.MissingPdfMetadata;
 }
 
+fn pdfDictionaryTokenCount(qdf: []const u8, token: []const u8) usize {
+    var count: usize = 0;
+    var cursor: usize = 0;
+    while (std.mem.indexOfPos(u8, qdf, cursor, token)) |index| {
+        cursor = index + token.len;
+        if (cursor < qdf.len and std.ascii.isWhitespace(qdf[cursor])) count += 1;
+    }
+    return count;
+}
+
 fn expectPdfColor(path: []const u8, x: f64, y: f64, color: [3]u8) !void {
     return expectPdfPageColor(path, 1, x, y, color);
 }
@@ -3105,7 +3115,7 @@ test "production worker writes focused layout painting and pagination feature pr
             defer std.testing.allocator.free(qdf.stderr);
             try std.testing.expect(qdf.term.success());
             try std.testing.expect(std.mem.count(u8, qdf.stdout, "/Subtype /Link") >= 60);
-            try std.testing.expect(std.mem.count(u8, qdf.stdout, "/Dest [") >= 60);
+            try std.testing.expect(pdfDictionaryTokenCount(qdf.stdout, "/Dest") >= 60);
         }
         if (std.mem.eql(u8, fixture.name, "preview-feature-forms.pdf")) {
             const qdf = try runTool(.{ .argv = &.{ "qpdf", "--qdf", "--object-streams=disable", path, "-" } });
