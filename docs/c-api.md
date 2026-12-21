@@ -204,6 +204,15 @@ Names in the header have the `ZHTML2PDF_` prefix. Use
 `zhtml2pdf_result_message()` for available diagnostics; do not treat a failure
 as an empty successful PDF or silently retry through another renderer.
 
+### Preflight
+
+`zhtml2pdf_preflight()` and `zhtml2pdf_preflight_with_resources()` use the same
+isolated worker and finalization pipeline as rendering, but do not retain PDF
+bytes. On both success and a document-validation failure, use
+`zhtml2pdf_preflight_json()` to obtain a versioned JSON report with counts and
+issues. Free the returned ordinary `zhtml2pdf_render_result` with
+`zhtml2pdf_result_free()`.
+
 ### Tasks and cancellation
 
 Create a task with `zhtml2pdf_task_create()`, pass it to `zhtml2pdf_render()`,

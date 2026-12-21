@@ -87,9 +87,17 @@ int zhtml2pdf_render_with_resources(void*, const unsigned char*, size_t,
   const zhtml2pdf_local_stylesheet*, size_t, const zhtml2pdf_resource*, size_t,
   const zhtml2pdf_pdf_options*, const zhtml2pdf_pdf_features*,
   const zhtml2pdf_render_policy*, void**);
+int zhtml2pdf_preflight(void*, const unsigned char*, size_t,
+  const zhtml2pdf_pdf_options*, const zhtml2pdf_pdf_features*,
+  const zhtml2pdf_render_policy*, void**);
+int zhtml2pdf_preflight_with_resources(void*, const unsigned char*, size_t,
+  const zhtml2pdf_local_stylesheet*, size_t, const zhtml2pdf_resource*, size_t,
+  const zhtml2pdf_pdf_options*, const zhtml2pdf_pdf_features*,
+  const zhtml2pdf_render_policy*, void**);
 const unsigned char* zhtml2pdf_result_pdf(const void*);
 size_t zhtml2pdf_result_pdf_size(const void*);
 const char* zhtml2pdf_result_message(const void*);
+const char* zhtml2pdf_preflight_json(const void*);
 void zhtml2pdf_result_free(void*);
 ';
 
@@ -290,6 +298,34 @@ class Converter {
     array $stylesheets = [],
     array $resources = []
   ): string {
+    return $this->execute(false, $html, $options, $features, $policy, $stylesheets, $resources);
+  }
+
+  public function preflight(
+    string $html,
+    $options = null,
+    $features = null,
+    $policy = null,
+    array $stylesheets = [],
+    array $resources = []
+  ): array {
+    $value = json_decode(
+      $this->execute(true, $html, $options, $features, $policy, $stylesheets, $resources),
+      true,
+      flags: JSON_THROW_ON_ERROR
+    );
+    return $value;
+  }
+
+  private function execute(
+    bool $preflight,
+    string $html,
+    $options,
+    $features,
+    $policy,
+    array $stylesheets,
+    array $resources
+  ): string {
     $this->ensureOpen();
     $optionsValues = array_merge(
       $this->defaultOptions ?? [],
@@ -345,10 +381,23 @@ class Converter {
     );
     $result = FFI::new('void*');
     try {
-      if ($resourceCount !== 0) {
+      if ($preflight && ($resourceCount !== 0 || $sheetCount !== 0)) {
+        $status = $this->library->zhtml2pdf_preflight_with_resources(
+          $this->task, $data, strlen($html),
+          $sheetCount ? FFI::addr($sheetData[0]) : null, $sheetCount,
+          $resourceCount ? FFI::addr($resourceData[0]) : null, $resourceCount,
+          FFI::addr($nativeOptions),
+          FFI::addr($nativeFeatures), FFI::addr($nativePolicy), FFI::addr($result)
+        );
+      } elseif ($resourceCount !== 0) {
         $status = $this->library->zhtml2pdf_render_with_resources(
           $this->task, $data, strlen($html), FFI::addr($sheetData[0]), $sheetCount,
           FFI::addr($resourceData[0]), $resourceCount, FFI::addr($nativeOptions),
+          FFI::addr($nativeFeatures), FFI::addr($nativePolicy), FFI::addr($result)
+        );
+      } elseif ($preflight) {
+        $status = $this->library->zhtml2pdf_preflight(
+          $this->task, $data, strlen($html), FFI::addr($nativeOptions),
           FFI::addr($nativeFeatures), FFI::addr($nativePolicy), FFI::addr($result)
         );
       } elseif ($sheetCount === 0) {
@@ -363,7 +412,7 @@ class Converter {
           FFI::addr($nativePolicy), FFI::addr($result)
         );
       }
-      if ($status !== 0) {
+      if ($status !== 0 && !$preflight) {
         $message = FFI::isNull($result) ? null : $this->library->zhtml2pdf_result_message($result);
         if ($message instanceof FFI\CData) {
           $message = FFI::isNull($message) ? null : FFI::string($message);
@@ -372,6 +421,13 @@ class Converter {
       }
       if (FFI::isNull($result)) {
         throw new RuntimeException('HTML to PDF conversion returned no result');
+      }
+      if ($preflight) {
+        $report = $this->library->zhtml2pdf_preflight_json($result);
+        if ($report === null || FFI::isNull($report)) {
+          throw new RuntimeException('preflight returned no JSON report');
+        }
+        return FFI::string($report);
       }
       $size = $this->library->zhtml2pdf_result_pdf_size($result);
       $pdf = $this->library->zhtml2pdf_result_pdf($result);

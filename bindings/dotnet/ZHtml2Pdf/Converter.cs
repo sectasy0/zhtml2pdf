@@ -190,6 +190,7 @@ public interface IBackend
 {
     byte[] Render(byte[] html);
     byte[] Render(RenderRequest request) => Render(request.Html);
+    string Preflight(RenderRequest request) => throw new NotSupportedException("backend does not support preflight");
     void Close();
     void Cancel();
     void SetTimeout(uint milliseconds);
@@ -267,6 +268,12 @@ public sealed class Converter : IDisposable
             ObjectDisposedException.ThrowIf(closed, this);
             return backend.Render(request);
         }
+    }
+
+    public string Preflight(RenderRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        lock (renderLock) return backend.Preflight(request);
     }
 
     private static void ValidateImageBudgets(RenderRequest request)
@@ -424,6 +431,8 @@ public sealed class Converter : IDisposable
         private readonly RenderDelegate render;
         private readonly RenderStylesheetsDelegate renderStylesheets;
         private readonly RenderResourcesDelegate? renderResources;
+        private readonly RenderDelegate preflight;
+        private readonly RenderResourcesDelegate preflightResources;
         private readonly OptionsInitDelegate optionsInit;
         private readonly FeaturesInitDelegate featuresInit;
         private readonly PointerDelegate pdf, message;
@@ -443,10 +452,12 @@ public sealed class Converter : IDisposable
                 freeTask = Load<TaskDelegate>("zhtml2pdf_task_free");
                 var create = Load<CreateDelegate>("zhtml2pdf_task_create");
                 render = Load<RenderDelegate>("zhtml2pdf_render");
+                preflight = Load<RenderDelegate>("zhtml2pdf_preflight");
                 renderStylesheets = Load<RenderStylesheetsDelegate>("zhtml2pdf_render_with_stylesheets");
                 renderResources = NativeLibrary.TryGetExport(handle, "zhtml2pdf_render_with_resources", out nint resourceExport)
                     ? Marshal.GetDelegateForFunctionPointer<RenderResourcesDelegate>(resourceExport)
                     : null;
+                preflightResources = Load<RenderResourcesDelegate>("zhtml2pdf_preflight_with_resources");
                 pdf = Load<PointerDelegate>("zhtml2pdf_result_pdf");
                 size = Load<SizeDelegate>("zhtml2pdf_result_pdf_size");
                 message = Load<PointerDelegate>("zhtml2pdf_result_message");
@@ -493,6 +504,34 @@ public sealed class Converter : IDisposable
                         : renderStylesheets(task, request.Html, (nuint)request.Html.Length, sheets,
                             (nuint)request.Stylesheets.Count, options, features, ref callPolicy, out result);
                 return ReadResult(status, result);
+            }
+
+            finally
+            {
+                if (result != nint.Zero) free(result);
+            }
+        }
+
+        public string Preflight(RenderRequest request)
+        {
+            using var memory = new NativeMemory();
+            nint options = request.Options is null ? nint.Zero : MarshalOptions(request.Options, memory);
+            nint features = request.Features is null ? nint.Zero : MarshalFeatures(request.Features, memory);
+            Policy callPolicy = MarshalPolicy(request.Policy, memory);
+            nint sheets = MarshalStylesheets(request.Stylesheets, memory);
+            nint resources = MarshalResources(request.Resources, memory);
+            nint result = nint.Zero;
+            try
+            {
+                int status = request.Stylesheets.Count != 0 || request.Resources.Count != 0
+                    ? preflightResources(task, request.Html, (nuint)request.Html.Length, sheets,
+                        (nuint)request.Stylesheets.Count, resources, (nuint)request.Resources.Count,
+                        options, features, ref callPolicy, out result)
+                    : preflight(task, request.Html, (nuint)request.Html.Length, options, features, ref callPolicy, out result);
+                if (result == nint.Zero) throw new InvalidOperationException("preflight returned no result");
+                nint json = Load<PointerDelegate>("zhtml2pdf_preflight_json")(result);
+                if (json == nint.Zero) throw new InvalidOperationException("preflight returned no JSON report");
+                return Marshal.PtrToStringUTF8(json) ?? throw new InvalidOperationException("preflight report is empty");
             }
             finally
             {

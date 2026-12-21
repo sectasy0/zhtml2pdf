@@ -74,6 +74,18 @@ pub export fn zhtml2pdf_render(
     return renderWithResources(task, html, html_size, &.{}, &.{}, options, features, policy, output);
 }
 
+pub export fn zhtml2pdf_preflight(
+    task: ?*RenderTask,
+    html: ?[*]const u8,
+    html_size: usize,
+    options: ?*const FastRendererOptions,
+    features: ?*const PdfFeatures,
+    policy: ?*const RenderPolicy,
+    output: ?*?*RenderResult,
+) callconv(.c) RenderStatus {
+    return preflightWithResources(task, html, html_size, &.{}, &.{}, options, features, policy, output);
+}
+
 pub export fn zhtml2pdf_render_with_stylesheets(
     task: ?*RenderTask,
     html: ?[*]const u8,
@@ -161,7 +173,77 @@ pub export fn zhtml2pdf_render_with_resources(
     return renderWithResources(task, html, html_size, native_sheets[0..sheet_count], native_resources[0..resource_count], options, features, policy, output);
 }
 
+pub export fn zhtml2pdf_preflight_with_resources(
+    task: ?*RenderTask,
+    html: ?[*]const u8,
+    html_size: usize,
+    sheets: ?[*]const LocalStylesheet,
+    sheet_count: usize,
+    resources: ?[*]const Resource,
+    resource_count: usize,
+    options: ?*const FastRendererOptions,
+    features: ?*const PdfFeatures,
+    policy: ?*const RenderPolicy,
+    output: ?*?*RenderResult,
+) callconv(.c) RenderStatus {
+    if (sheet_count > 256 or resource_count > 256 or
+        (sheet_count != 0 and sheets == null) or (resource_count != 0 and resources == null))
+    {
+        if (output) |destination| destination.* = null;
+        return .invalid_request;
+    }
+    var native_sheets: [256]maestro.Stylesheet = undefined;
+    for (0..sheet_count) |i| {
+        const sheet = sheets.?[i];
+        const name = sheet.name orelse return .invalid_request;
+        if (sheet.css_size > 16 * 1024 * 1024 or (sheet.css == null and sheet.css_size != 0)) return .invalid_request;
+        native_sheets[i] = .{ .name = std.mem.span(name), .css = if (sheet.css) |css| css[0..sheet.css_size] else "" };
+    }
+    var native_resources: [256]maestro.Resource = undefined;
+    for (0..resource_count) |i| {
+        const resource = resources.?[i];
+        const name = resource.name orelse return .invalid_request;
+        const media_type = resource.media_type orelse return .invalid_request;
+        if (resource.bytes == null and resource.byte_size != 0) return .invalid_request;
+        native_resources[i] = .{
+            .name = std.mem.span(name),
+            .media_type = std.mem.span(media_type),
+            .bytes = if (resource.bytes) |bytes| bytes[0..resource.byte_size] else "",
+        };
+    }
+    return preflightWithResources(task, html, html_size, native_sheets[0..sheet_count], native_resources[0..resource_count], options, features, policy, output);
+}
+
 fn renderWithResources(
+    task: ?*RenderTask,
+    html: ?[*]const u8,
+    html_size: usize,
+    stylesheets: []const maestro.Stylesheet,
+    resources: []const maestro.Resource,
+    options: ?*const FastRendererOptions,
+    features: ?*const PdfFeatures,
+    policy: ?*const RenderPolicy,
+    output: ?*?*RenderResult,
+) RenderStatus {
+    return executeWithResources(false, task, html, html_size, stylesheets, resources, options, features, policy, output);
+}
+
+fn preflightWithResources(
+    task: ?*RenderTask,
+    html: ?[*]const u8,
+    html_size: usize,
+    stylesheets: []const maestro.Stylesheet,
+    resources: []const maestro.Resource,
+    options: ?*const FastRendererOptions,
+    features: ?*const PdfFeatures,
+    policy: ?*const RenderPolicy,
+    output: ?*?*RenderResult,
+) RenderStatus {
+    return executeWithResources(true, task, html, html_size, stylesheets, resources, options, features, policy, output);
+}
+
+fn executeWithResources(
+    preflight_only: bool,
     task: ?*RenderTask,
     html: ?[*]const u8,
     html_size: usize,
@@ -188,16 +270,14 @@ fn renderWithResources(
         if (value.in_use.swap(true, .acq_rel)) return .busy;
     }
     defer if (task) |value| value.in_use.store(false, .release);
-    const result = maestro.render(
-        html.?[0..html_size],
-        stylesheets,
-        resources,
-        if (options) |value| value.* else .{},
-        if (features) |value| fast_options.normalizePdfFeatures(value) catch unreachable else .{},
-        if (policy) |value| value.* else .{},
-        if (task) |value| &value.cancelled else null,
-        embedded_worker.bytes,
-    ) catch |err| {
+    const native_options: FastRendererOptions = if (options) |value| value.* else .{};
+    const native_features: PdfFeatures = if (features) |value| fast_options.normalizePdfFeatures(value) catch unreachable else .{};
+    const native_policy: RenderPolicy = if (policy) |value| value.* else .{};
+    const cancellation = if (task) |value| &value.cancelled else null;
+    const result = (if (preflight_only)
+        maestro.preflight(html.?[0..html_size], stylesheets, resources, native_options, native_features, native_policy, cancellation, embedded_worker.bytes)
+    else
+        maestro.render(html.?[0..html_size], stylesheets, resources, native_options, native_features, native_policy, cancellation, embedded_worker.bytes)) catch |err| {
         std.log.warn("zhtml2pdf: supervised rendering failed: {s}", .{@errorName(err)});
         return switch (err) {
             error.InvalidRendererOptions => .invalid_request,
@@ -220,6 +300,11 @@ pub export fn zhtml2pdf_result_pdf_size(result: ?*const RenderResult) callconv(.
 
 pub export fn zhtml2pdf_result_message(result: ?*const RenderResult) callconv(.c) ?[*:0]const u8 {
     return if (result) |value| value.message.ptr else null;
+}
+
+pub export fn zhtml2pdf_preflight_json(result: ?*const RenderResult) callconv(.c) ?[*:0]const u8 {
+    const value = result orelse return null;
+    return if (value.message.len != 0 and value.message[0] == '{') value.message.ptr else null;
 }
 
 pub export fn zhtml2pdf_result_duration_ms(result: ?*const RenderResult) callconv(.c) u64 {

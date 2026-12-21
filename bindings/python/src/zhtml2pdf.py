@@ -3,6 +3,7 @@ import sys
 import math
 import threading
 import weakref
+import json
 from enum import IntEnum
 
 
@@ -291,9 +292,22 @@ class ZHtml2Pdf:
                  ctypes.POINTER(_NativePdfOptions), ctypes.POINTER(_NativePdfFeatures),
                  ctypes.POINTER(_NativeRenderPolicy), ctypes.POINTER(ctypes.c_void_p)],
                 ctypes.c_int),
+            "zhtml2pdf_preflight": (
+                [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t,
+                 ctypes.POINTER(_NativePdfOptions), ctypes.POINTER(_NativePdfFeatures),
+                 ctypes.POINTER(_NativeRenderPolicy), ctypes.POINTER(ctypes.c_void_p)],
+                ctypes.c_int),
+            "zhtml2pdf_preflight_with_resources": (
+                [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t,
+                 ctypes.POINTER(_NativeLocalStylesheet), ctypes.c_size_t,
+                 ctypes.POINTER(_NativeResource), ctypes.c_size_t,
+                 ctypes.POINTER(_NativePdfOptions), ctypes.POINTER(_NativePdfFeatures),
+                 ctypes.POINTER(_NativeRenderPolicy), ctypes.POINTER(ctypes.c_void_p)],
+                ctypes.c_int),
             "zhtml2pdf_result_pdf": ([ctypes.c_void_p], ctypes.c_void_p),
             "zhtml2pdf_result_pdf_size": ([ctypes.c_void_p], ctypes.c_size_t),
             "zhtml2pdf_result_message": ([ctypes.c_void_p], ctypes.c_char_p),
+            "zhtml2pdf_preflight_json": ([ctypes.c_void_p], ctypes.c_char_p),
             "zhtml2pdf_result_free": ([ctypes.c_void_p], None),
         }
         for name, (args, result) in signatures.items():
@@ -629,6 +643,15 @@ class ZHtml2Pdf:
 
     def convert(self, html, options=None, features=None, policy=None, stylesheets=None,
                 resources=None):
+        return self._execute(False, html, options, features, policy, stylesheets, resources)
+
+    def preflight(self, html, options=None, features=None, policy=None, stylesheets=None,
+                  resources=None):
+        return json.loads(self._execute(
+            True, html, options, features, policy, stylesheets, resources))
+
+    def _execute(self, preflight, html, options=None, features=None, policy=None,
+                 stylesheets=None, resources=None):
         if not isinstance(html, (str, bytes, bytearray, memoryview)):
             raise TypeError("html must be a string or bytes-like object")
         try:
@@ -653,7 +676,14 @@ class ZHtml2Pdf:
                 raise RuntimeError("converter is closed")
             result = ctypes.c_void_p()
             try:
-                if resource_count:
+                if preflight and (resource_count or sheet_count):
+                    status = self.lib.zhtml2pdf_preflight_with_resources(
+                        self._task, data, len(data), sheets, sheet_count,
+                        resources_native, resource_count,
+                        ctypes.byref(options_native) if options_native is not None else None,
+                        ctypes.byref(features_native) if features_native is not None else None,
+                        policy_pointer, ctypes.byref(result))
+                elif resource_count:
                     status = self.lib.zhtml2pdf_render_with_resources(
                         self._task, data, len(data), sheets, sheet_count,
                         resources_native, resource_count,
@@ -666,17 +696,28 @@ class ZHtml2Pdf:
                         ctypes.byref(options_native) if options_native is not None else None,
                         ctypes.byref(features_native) if features_native is not None else None,
                         policy_pointer, ctypes.byref(result))
+                elif preflight:
+                    status = self.lib.zhtml2pdf_preflight(
+                        self._task, data, len(data),
+                        ctypes.byref(options_native) if options_native is not None else None,
+                        ctypes.byref(features_native) if features_native is not None else None,
+                        policy_pointer, ctypes.byref(result))
                 else:
                     status = self.lib.zhtml2pdf_render(
                         self._task, data, len(data),
                         ctypes.byref(options_native) if options_native is not None else None,
                         ctypes.byref(features_native) if features_native is not None else None,
                         policy_pointer, ctypes.byref(result))
-                if status != 0:
+                if status != 0 and not preflight:
                     message = self.lib.zhtml2pdf_result_message(result) if result.value else None
                     raise RenderError(status, message.decode("utf-8") if message else "no diagnostic result")
                 if not result.value:
                     raise RuntimeError("HTML to PDF conversion returned no result")
+                if preflight:
+                    report = self.lib.zhtml2pdf_preflight_json(result)
+                    if not report:
+                        raise RuntimeError("preflight returned no JSON report")
+                    return report.decode("utf-8")
                 size = self.lib.zhtml2pdf_result_pdf_size(result)
                 pointer = self.lib.zhtml2pdf_result_pdf(result)
                 if not pointer or size == 0:

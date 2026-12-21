@@ -74,6 +74,7 @@ pub const Wire = struct {
     options: std.json.Value,
     features: std.json.Value,
     policy: std.json.Value,
+    preflight: bool = false,
 };
 
 pub const Stylesheet = struct {
@@ -310,6 +311,33 @@ pub fn render(
     cancel: ?*const std.atomic.Value(bool),
     embedded_worker: []const u8,
 ) !*Result {
+    return renderMode(html, stylesheets, resources, options, features, policy, cancel, embedded_worker, false);
+}
+
+pub fn preflight(
+    html: []const u8,
+    stylesheets: []const Stylesheet,
+    resources: []const Resource,
+    options: stencil.Options,
+    features: stencil.PdfFeatures,
+    policy: Policy,
+    cancel: ?*const std.atomic.Value(bool),
+    embedded_worker: []const u8,
+) !*Result {
+    return renderMode(html, stylesheets, resources, options, features, policy, cancel, embedded_worker, true);
+}
+
+fn renderMode(
+    html: []const u8,
+    stylesheets: []const Stylesheet,
+    resources: []const Resource,
+    options: stencil.Options,
+    features: stencil.PdfFeatures,
+    policy: Policy,
+    cancel: ?*const std.atomic.Value(bool),
+    embedded_worker: []const u8,
+    preflight_only: bool,
+) !*Result {
     const allocator = std.heap.page_allocator;
     try options.validate();
     try features.validate(options.pdf_version);
@@ -379,7 +407,7 @@ pub fn render(
         };
         encoded_resources += 1;
     }
-    const request = try std.json.Stringify.valueAlloc(allocator, .{ .html = html, .stylesheets = stylesheets, .resources = wire_resources, .options = options, .features = features, .policy = policy }, .{});
+    const request = try std.json.Stringify.valueAlloc(allocator, .{ .html = html, .stylesheets = stylesheets, .resources = wire_resources, .options = options, .features = features, .policy = policy, .preflight = preflight_only }, .{});
     defer allocator.free(request);
     if (request.len > 192 * 1024 * 1024) return error.ResourceLimit;
     try file_io.writeFileAbsolute(request_path, request);
@@ -587,10 +615,12 @@ pub fn render(
     if (result.status == .ok) {
         if (if (builtin.os.tag == .windows) windows_exit_code.? != 0 else !term.?.success())
             return error.WorkerFailed;
-        const pdf_path = try job.path("output.pdf");
-        defer allocator.free(pdf_path);
-        result.pdf = try file_io.readFileAlloc(allocator, pdf_path, policy.max_output_bytes + 1);
-        if (!std.mem.startsWith(u8, result.pdf, "%PDF-")) return error.InvalidPdfContent;
+        if (!preflight_only) {
+            const pdf_path = try job.path("output.pdf");
+            defer allocator.free(pdf_path);
+            result.pdf = try file_io.readFileAlloc(allocator, pdf_path, policy.max_output_bytes + 1);
+            if (!std.mem.startsWith(u8, result.pdf, "%PDF-")) return error.InvalidPdfContent;
+        }
     }
     returned = true;
     return result;

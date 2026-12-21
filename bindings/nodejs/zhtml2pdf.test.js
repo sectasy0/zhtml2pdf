@@ -89,9 +89,12 @@ function fakeLibrary() {
         ]]));
       return this.record(args, 'resources');
     },
+    zhtml2pdf_preflight(...args) { return this.record(args, 'plain'); },
+    zhtml2pdf_preflight_with_resources(...args) { return this.record(args, 'resources'); },
     zhtml2pdf_result_pdf() { return this.output; },
     zhtml2pdf_result_pdf_size() { return this.size; },
     zhtml2pdf_result_message: () => 'worker diagnostic',
+    zhtml2pdf_preflight_json: () => '{"schema_version":1,"ok":true,"status":"ok","pages":1,"unsupported_css":0,"missing_glyphs":0,"form_fields":0,"issues":[]}',
     zhtml2pdf_result_free() { this.freeCalls++; this.output.fill(0); },
   };
   for (const name of [
@@ -120,6 +123,19 @@ test('basic render passes UTF-8 span and persistent policy', () => {
     assert.equal(library.options, null);
     assert.equal(library.freeCalls, 1);
   } finally { converter.close(); }
+});
+
+test('preflight returns a versioned report', () => {
+  const library = fakeLibrary();
+  const converter = new Converter({ library, workerPath: '/tmp/worker' });
+  try {
+    const report = converter.preflight('<p>Document</p>');
+    assert.equal(report.schema_version, 1);
+    assert.equal(report.ok, true);
+    assert.equal(report.status, 'ok');
+  } finally {
+    converter.close();
+  }
 });
 
 test('transfers every options, features, and policy field with native defaults', () => {

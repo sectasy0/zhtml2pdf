@@ -191,6 +191,9 @@ pub trait Backend: Send + Sync {
     ) -> Result<Vec<u8>, String> {
         self.render(html)
     }
+    fn preflight_with_settings(&self, _html: &[u8], _settings: &ConversionSettings) -> Result<String, String> {
+        Err("backend does not support preflight".into())
+    }
     fn default_pdf_options(&self) -> Result<PdfOptions, String> {
         Err("backend does not support PDF options".into())
     }
@@ -284,6 +287,10 @@ impl Converter {
             resources: Vec::new(),
         };
         self.convert_with_settings(html, &settings)
+    }
+
+    pub fn preflight(&self, html: &str, settings: ConversionSettings) -> Result<String, String> {
+        self.with_rendering(|backend| backend.preflight_with_settings(html.as_bytes(), &settings))
     }
 
     fn validate_settings(settings: &ConversionSettings) -> Result<(), String> {
@@ -605,9 +612,12 @@ struct NativeBackend {
     render: RenderFn,
     render_stylesheets: RenderStylesheetsFn,
     render_resources: Option<RenderResourcesFn>,
+    preflight: RenderFn,
+    preflight_resources: Option<RenderResourcesFn>,
     pdf: unsafe extern "C" fn(*const c_void) -> *const u8,
     size: unsafe extern "C" fn(*const c_void) -> usize,
     message: unsafe extern "C" fn(*const c_void) -> *const c_char,
+    preflight_json: unsafe extern "C" fn(*const c_void) -> *const c_char,
     free: unsafe extern "C" fn(*mut c_void),
     cancel: unsafe extern "C" fn(*mut c_void) -> c_int,
     free_task: unsafe extern "C" fn(*mut c_void) -> c_int,
@@ -659,6 +669,13 @@ impl NativeBackend {
                     .get::<RenderResourcesFn>(b"zhtml2pdf_render_with_resources\0")
                     .ok()
                     .map(|symbol| *symbol),
+                preflight: *library
+                    .get(b"zhtml2pdf_preflight\0")
+                    .map_err(|e| e.to_string())?,
+                preflight_resources: library
+                    .get::<RenderResourcesFn>(b"zhtml2pdf_preflight_with_resources\0")
+                    .ok()
+                    .map(|symbol| *symbol),
                 pdf: *library
                     .get(b"zhtml2pdf_result_pdf\0")
                     .map_err(|e| e.to_string())?,
@@ -667,6 +684,9 @@ impl NativeBackend {
                     .map_err(|e| e.to_string())?,
                 message: *library
                     .get(b"zhtml2pdf_result_message\0")
+                    .map_err(|e| e.to_string())?,
+                preflight_json: *library
+                    .get(b"zhtml2pdf_preflight_json\0")
                     .map_err(|e| e.to_string())?,
                 free: *library
                     .get(b"zhtml2pdf_result_free\0")
@@ -751,6 +771,7 @@ impl NativeBackend {
         policy: *const RawPolicy,
         stylesheets: &[Stylesheet],
         resources: &[Resource],
+        preflight_only: bool,
     ) -> Result<Vec<u8>, String> {
         if stylesheets.len() > 256 {
             return Err("too many stylesheets".into());
@@ -798,7 +819,17 @@ impl NativeBackend {
             free: self.free,
         };
         let status = unsafe {
-            if !resources.is_empty() {
+            if preflight_only && (!resources.is_empty() || !stylesheets.is_empty()) {
+                let Some(preflight_resources) = self.preflight_resources else {
+                    return Err("native library does not support preflight resources".into());
+                };
+                preflight_resources(
+                    self.task, html.as_ptr(), html.len(), raw_stylesheets.as_ptr(), raw_stylesheets.len(),
+                    raw_resources.as_ptr(), raw_resources.len(), options, features, policy, &mut result.pointer,
+                )
+            } else if preflight_only {
+                (self.preflight)(self.task, html.as_ptr(), html.len(), options, features, policy, &mut result.pointer)
+            } else if !resources.is_empty() {
                 let Some(render_resources) = self.render_resources else {
                     return Err("native library does not support resources".into());
                 };
@@ -839,7 +870,7 @@ impl NativeBackend {
                 )
             }
         };
-        if status != 0 {
+        if status != 0 && !preflight_only {
             let message = if result.pointer.is_null() {
                 "no diagnostic result".into()
             } else {
@@ -856,6 +887,11 @@ impl NativeBackend {
         }
         if result.pointer.is_null() {
             return Err("HTML to PDF conversion returned no result".into());
+        }
+        if preflight_only {
+            let pointer = unsafe { (self.preflight_json)(result.pointer) };
+            if pointer.is_null() { return Err("preflight returned no JSON report".into()); }
+            return Ok(unsafe { CStr::from_ptr(pointer) }.to_bytes().to_vec());
         }
         let size = unsafe { (self.size)(result.pointer) };
         let pdf = unsafe { (self.pdf)(result.pointer) };
@@ -1148,7 +1184,7 @@ fn owned_c_string(pointer: *const c_char) -> String {
 impl Backend for NativeBackend {
     fn render(&self, html: &[u8]) -> Result<Vec<u8>, String> {
         let policy = *self.policy.lock().map_err(|_| "policy lock poisoned")?;
-        self.invoke(html, ptr::null(), ptr::null(), &policy, &[], &[])
+        self.invoke(html, ptr::null(), ptr::null(), &policy, &[], &[], false)
     }
 
     fn render_with_settings(
@@ -1183,7 +1219,27 @@ impl Backend for NativeBackend {
             &policy,
             &settings.stylesheets,
             &settings.resources,
+            false,
         )
+    }
+
+    fn preflight_with_settings(&self, html: &[u8], settings: &ConversionSettings) -> Result<String, String> {
+        let options = settings.options.as_ref().map(|value| self.initialized_options(value)).transpose()?;
+        let features = settings.features.as_ref().map(|value| self.initialized_features(value)).transpose()?;
+        let explicit_policy = settings.policy.as_ref().map(|value| self.initialized_policy(value)).transpose()?;
+        let current_policy = self.policy.lock().map_err(|_| "policy lock poisoned")?;
+        let policy = explicit_policy.as_ref().map_or(*current_policy, |value| value.raw);
+        drop(current_policy);
+        let json = self.invoke(
+            html,
+            options.as_ref().map_or(ptr::null(), |value| &value.raw),
+            features.as_ref().map_or(ptr::null(), |value| &value.raw),
+            &policy,
+            &settings.stylesheets,
+            &settings.resources,
+            true,
+        )?;
+        String::from_utf8(json).map_err(|_| "preflight report is not UTF-8".into())
     }
 
     fn default_pdf_options(&self) -> Result<PdfOptions, String> {

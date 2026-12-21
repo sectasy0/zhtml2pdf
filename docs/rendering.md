@@ -115,6 +115,38 @@ invalid rectangles fail the render. Interactive fields are deliberately not
 combined with PDF/A, PDF/X or PDF/UA conformance until dedicated appearance
 streams and accessibility structure are available for the selected profile.
 
+## Public preflight API
+
+Preflight runs the same supervised render, PDF finalization and conformance
+checks as a normal conversion, but discards the PDF bytes. It returns a
+machine-readable report instead:
+
+```json
+{
+  "schema_version": 1,
+  "ok": true,
+  "status": "ok",
+  "pages": 2,
+  "unsupported_css": 0,
+  "missing_glyphs": 0,
+  "form_fields": 13,
+  "issues": []
+}
+```
+
+On validation failure the native status remains the corresponding render
+status, while the result still carries an `ok: false` report. Every issue has a
+stable `code`, `severity`, human-readable `message`, and optional `page`/`field`.
+The C entry points are `zhtml2pdf_preflight()` and
+`zhtml2pdf_preflight_with_resources()`; read the owned JSON with
+`zhtml2pdf_preflight_json()`, then release the ordinary render result.
+
+The Python, Node.js, PHP, Ruby, Go, Rust, Java and .NET bindings expose
+`preflight` with their existing options, features, policy, stylesheets and
+resources inputs. Python, Node.js, PHP, Ruby and Go return decoded report
+objects; Rust, Java and .NET return the versioned JSON string for explicit
+deserialization.
+
 In the native profile, `<small>` renders at 83% of its inherited font size;
 an explicit CSS `font-size` takes precedence.
 `list-style-position: inside` puts list markers in the text flow; outside

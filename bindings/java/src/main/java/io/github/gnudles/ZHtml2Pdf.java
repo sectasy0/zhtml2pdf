@@ -219,9 +219,19 @@ public final class ZHtml2Pdf implements AutoCloseable {
         int zhtml2pdf_render_with_resources(Pointer task, byte[] html, SizeT htmlSize,
                 Pointer stylesheets, SizeT stylesheetCount, Pointer resources, SizeT resourceCount,
                 Pointer options, Pointer features, NativeRenderPolicy policy, PointerByReference result);
+        default int zhtml2pdf_preflight(Pointer task, byte[] html, SizeT size, Pointer options, Pointer features,
+                                        NativeRenderPolicy policy, PointerByReference result) {
+            throw new UnsupportedOperationException("backend does not support preflight");
+        }
+        default int zhtml2pdf_preflight_with_resources(Pointer task, byte[] html, SizeT htmlSize,
+                Pointer stylesheets, SizeT stylesheetCount, Pointer resources, SizeT resourceCount,
+                Pointer options, Pointer features, NativeRenderPolicy policy, PointerByReference result) {
+            throw new UnsupportedOperationException("backend does not support preflight");
+        }
         Pointer zhtml2pdf_result_pdf(Pointer result);
         SizeT zhtml2pdf_result_pdf_size(Pointer result);
         String zhtml2pdf_result_message(Pointer result);
+        default String zhtml2pdf_preflight_json(Pointer result) { return null; }
         void zhtml2pdf_result_free(Pointer result);
     }
 
@@ -279,7 +289,20 @@ public final class ZHtml2Pdf implements AutoCloseable {
         request.policy = policy;
         return convert(request);
     }
-    public synchronized byte[] convert(RenderRequest request) {
+    public byte[] convert(RenderRequest request) { return execute(request, false); }
+    public String preflight(RenderRequest request) { return executePreflight(request); }
+
+    private String executePreflight(RenderRequest request) {
+        Object value = executeInternal(request, true);
+        return (String) value;
+    }
+
+    private byte[] execute(RenderRequest request, boolean preflight) {
+        Object value = executeInternal(request, preflight);
+        return (byte[]) value;
+    }
+
+    private synchronized Object executeInternal(RenderRequest request, boolean preflight) {
         ensureOpen();
         Objects.requireNonNull(request, "request");
         validateImageBudgets(request.resources(), request.options);
@@ -293,13 +316,24 @@ public final class ZHtml2Pdf implements AutoCloseable {
         var result = new PointerByReference();
         try {
             int status;
-            if (resources != null) {
+            if (preflight && (resources != null || sheets != null)) {
+                if (resources != null) resources[0].write();
+                status = backend.zhtml2pdf_preflight_with_resources(task, html, new SizeT(html.length),
+                        sheets == null ? null : sheets[0].getPointer(),
+                        new SizeT(sheets == null ? 0 : sheets.length),
+                        resources == null ? null : resources[0].getPointer(),
+                        new SizeT(resources == null ? 0 : resources.length),
+                        pointer(nativeOptions), pointer(nativeFeatures), policy, result);
+            } else if (resources != null) {
                 resources[0].write();
                 status = backend.zhtml2pdf_render_with_resources(task, html, new SizeT(html.length),
                         sheets == null ? null : sheets[0].getPointer(),
                         new SizeT(sheets == null ? 0 : sheets.length), resources[0].getPointer(),
                         new SizeT(resources.length), pointer(nativeOptions), pointer(nativeFeatures),
                         policy, result);
+            } else if (preflight) {
+                status = backend.zhtml2pdf_preflight(task, html, new SizeT(html.length),
+                        pointer(nativeOptions), pointer(nativeFeatures), policy, result);
             } else if (sheets == null) {
                 status = backend.zhtml2pdf_render(task, html, new SizeT(html.length),
                         pointer(nativeOptions), pointer(nativeFeatures), policy, result);
@@ -310,11 +344,16 @@ public final class ZHtml2Pdf implements AutoCloseable {
                         pointer(nativeFeatures), policy, result);
             }
             Pointer value = result.getValue();
-            if (status != 0) {
+            if (status != 0 && !preflight) {
                 String message = value == null ? null : backend.zhtml2pdf_result_message(value);
                 throw new RenderException(status, message == null ? "no diagnostic result" : message);
             }
             if (value == null) throw new IllegalStateException("HTML to PDF conversion returned no result");
+            if (preflight) {
+                String report = backend.zhtml2pdf_preflight_json(value);
+                if (report == null) throw new IllegalStateException("preflight returned no JSON report");
+                return report;
+            }
             long size = backend.zhtml2pdf_result_pdf_size(value).longValue();
             Pointer pdf = backend.zhtml2pdf_result_pdf(value);
             if (pdf == null || size <= 0 || size > Integer.MAX_VALUE)

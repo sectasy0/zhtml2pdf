@@ -199,6 +199,17 @@ zhtml2pdf_status zhtml2pdf_render(
     const zhtml2pdf_render_policy* policy, 
     zhtml2pdf_render_result** output
 );
+/* Run the complete supervised render and PDF finalizer without retaining PDF
+ * bytes. The result message is a versioned JSON preflight report. */
+zhtml2pdf_status zhtml2pdf_preflight(
+    zhtml2pdf_render_task* task,
+    const unsigned char* html,
+    size_t html_size,
+    const zhtml2pdf_pdf_options* options,
+    const zhtml2pdf_pdf_features* features,
+    const zhtml2pdf_render_policy* policy,
+    zhtml2pdf_render_result** output
+);
 /* Explicit in-memory local stylesheet snapshots. No caller filesystem or
  * network access is granted to the worker. Names are relative URL paths.
  * The strings and bytes are borrowed until the call returns. */
@@ -239,9 +250,24 @@ zhtml2pdf_status zhtml2pdf_render_with_resources(
     const zhtml2pdf_render_policy* policy,
     zhtml2pdf_render_result** output
 );
+zhtml2pdf_status zhtml2pdf_preflight_with_resources(
+    zhtml2pdf_render_task* task,
+    const unsigned char* html,
+    size_t html_size,
+    const zhtml2pdf_local_stylesheet* stylesheets,
+    size_t stylesheet_count,
+    const zhtml2pdf_resource* resources,
+    size_t resource_count,
+    const zhtml2pdf_pdf_options* options,
+    const zhtml2pdf_pdf_features* features,
+    const zhtml2pdf_render_policy* policy,
+    zhtml2pdf_render_result** output
+);
 const unsigned char* zhtml2pdf_result_pdf(const zhtml2pdf_render_result* result);
 size_t zhtml2pdf_result_pdf_size(const zhtml2pdf_render_result* result);
 const char* zhtml2pdf_result_message(const zhtml2pdf_render_result* result);
+/* Null unless the result came from zhtml2pdf_preflight[_with_resources]. */
+const char* zhtml2pdf_preflight_json(const zhtml2pdf_render_result* result);
 uint64_t zhtml2pdf_result_duration_ms(const zhtml2pdf_render_result* result);
 size_t zhtml2pdf_result_peak_rss(const zhtml2pdf_render_result* result);
 void zhtml2pdf_result_free(zhtml2pdf_render_result* result);

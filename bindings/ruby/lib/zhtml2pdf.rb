@@ -1,6 +1,7 @@
 require 'ffi'
 require 'rbconfig'
 require 'thread'
+require 'json'
 
 module ZHtml2Pdf
   def self.default_library_name
@@ -213,9 +214,17 @@ module ZHtml2Pdf
                       [:pointer, :pointer, :size_t, :pointer, :size_t, :pointer, :size_t,
                        :pointer, :pointer, :pointer, :pointer], :int,
                       blocking: true
+      attach_function :zhtml2pdf_preflight,
+                      [:pointer, :pointer, :size_t, :pointer, :pointer, :pointer, :pointer], :int,
+                      blocking: true
+      attach_function :zhtml2pdf_preflight_with_resources,
+                      [:pointer, :pointer, :size_t, :pointer, :size_t, :pointer, :size_t,
+                       :pointer, :pointer, :pointer, :pointer], :int,
+                      blocking: true
       attach_function :zhtml2pdf_result_pdf, [:pointer], :pointer
       attach_function :zhtml2pdf_result_pdf_size, [:pointer], :size_t
       attach_function :zhtml2pdf_result_message, [:pointer], :string
+      attach_function :zhtml2pdf_preflight_json, [:pointer], :string
       attach_function :zhtml2pdf_result_free, [:pointer], :void
     end
   end
@@ -274,6 +283,21 @@ module ZHtml2Pdf
 
     def convert(html, stylesheets: {}, resources: {}, options: nil, features: nil, policy: nil,
                 pdf_options: nil, pdf_features: nil, render_policy: nil)
+      execute(false, html, stylesheets: stylesheets, resources: resources, options: options,
+              features: features, policy: policy, pdf_options: pdf_options,
+              pdf_features: pdf_features, render_policy: render_policy)
+    end
+
+    def preflight(html, stylesheets: {}, resources: {}, options: nil, features: nil, policy: nil,
+                  pdf_options: nil, pdf_features: nil, render_policy: nil)
+      JSON.parse(execute(true, html, stylesheets: stylesheets, resources: resources,
+                         options: options, features: features, policy: policy,
+                         pdf_options: pdf_options, pdf_features: pdf_features,
+                         render_policy: render_policy))
+    end
+
+    def execute(preflight, html, stylesheets: {}, resources: {}, options: nil, features: nil, policy: nil,
+                pdf_options: nil, pdf_features: nil, render_policy: nil)
       raise ArgumentError, 'html must be a String' unless html.is_a?(String)
       raise ArgumentError, 'settings must use either options or pdf_options' if options && pdf_options
       raise ArgumentError, 'settings must use either features or pdf_features' if features && pdf_features
@@ -299,12 +323,21 @@ module ZHtml2Pdf
         ensure_open
         result = FFI::MemoryPointer.new(:pointer)
         begin
-          status = if !resources.empty?
+          status = if preflight && (!resources.empty? || !stylesheets.empty?)
+                     @library.zhtml2pdf_preflight_with_resources(
+                       @task, data, html.bytesize, sheets, stylesheets.size,
+                       resources_native, resources.size,
+                       native_options.pointer, native_features.pointer, native_policy.pointer, result
+                     )
+                   elsif !resources.empty?
                      @library.zhtml2pdf_render_with_resources(
                        @task, data, html.bytesize, sheets, stylesheets.size,
                        resources_native, resources.size,
                        native_options.pointer, native_features.pointer, native_policy.pointer, result
                      )
+                   elsif preflight
+                     @library.zhtml2pdf_preflight(@task, data, html.bytesize, native_options.pointer,
+                                                  native_features.pointer, native_policy.pointer, result)
                    elsif stylesheets.empty?
                      @library.zhtml2pdf_render(@task, data, html.bytesize, native_options.pointer,
                                                native_features.pointer, native_policy.pointer, result)
@@ -315,11 +348,12 @@ module ZHtml2Pdf
                      )
                    end
           pointer = result.read_pointer
-          unless status.zero?
+          unless status.zero? || preflight
             message = pointer.null? ? nil : @library.zhtml2pdf_result_message(pointer)
             raise RenderError.new(status, message || 'no diagnostic result')
           end
           raise 'HTML to PDF conversion returned no result' if pointer.null?
+          return @library.zhtml2pdf_preflight_json(pointer) if preflight
 
           size = @library.zhtml2pdf_result_pdf_size(pointer)
           pdf = @library.zhtml2pdf_result_pdf(pointer)

@@ -128,6 +128,7 @@ static void free_result(void *fn, void *result) { ((void (*)(void *))fn)(result)
 import "C"
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -306,6 +307,12 @@ type settingsBackend interface {
 	DefaultRenderPolicy() (RenderPolicy, error)
 }
 
+type PreflightReport map[string]any
+
+type preflightBackend interface {
+	PreflightWithSettings(html []byte, settings ConversionSettings) (PreflightReport, error)
+}
+
 type Converter struct {
 	mu      sync.Mutex
 	taskMu  sync.Mutex
@@ -361,6 +368,7 @@ func (c *Converter) ConvertWithSettings(html string, settings ConversionSettings
 	if c.closed {
 		return nil, errors.New("converter is closed")
 	}
+
 	if err := validateResources(settings.Stylesheets, settings.Resources, settings.Options); err != nil {
 		return nil, err
 	}
@@ -386,6 +394,19 @@ func (c *Converter) ConvertWithSettings(html string, settings ConversionSettings
 		return nil, errors.New("backend does not support conversion settings")
 	}
 	return value.RenderWithSettings([]byte(html), settings)
+}
+
+func (c *Converter) Preflight(html string, settings ConversionSettings) (PreflightReport, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return nil, errors.New("converter is closed")
+	}
+	backend, ok := c.backend.(preflightBackend)
+	if !ok {
+		return nil, errors.New("backend does not support preflight")
+	}
+	return backend.PreflightWithSettings([]byte(html), settings)
 }
 
 func (c *Converter) ConvertWithOptions(html string, options *PDFOptions, features *PDFFeatures, policy *RenderPolicy, stylesheets []Stylesheet) ([]byte, error) {
@@ -482,7 +503,9 @@ type nativeBackend struct {
 	handle, task, workerPath unsafe.Pointer
 	policy                   C.render_policy
 	initPolicy, initOptions, initFeatures, create, cancel, freeTask,
-	render, renderStylesheets, renderResources, pdf, size, message, free unsafe.Pointer
+	render, renderStylesheets, renderResources, preflight, preflightResources,
+	pdf, size, message, preflightJSON, free unsafe.Pointer
+	preflightMode bool
 }
 
 func openNative(path, workerPath string) (*nativeBackend, error) {
@@ -508,9 +531,12 @@ func openNative(path, workerPath string) (*nativeBackend, error) {
 		{"zhtml2pdf_task_free", &native.freeTask},
 		{"zhtml2pdf_render", &native.render},
 		{"zhtml2pdf_render_with_stylesheets", &native.renderStylesheets},
+		{"zhtml2pdf_preflight", &native.preflight},
+		{"zhtml2pdf_preflight_with_resources", &native.preflightResources},
 		{"zhtml2pdf_result_pdf", &native.pdf},
 		{"zhtml2pdf_result_pdf_size", &native.size},
 		{"zhtml2pdf_result_message", &native.message},
+		{"zhtml2pdf_preflight_json", &native.preflightJSON},
 		{"zhtml2pdf_result_free", &native.free},
 	}
 	for _, symbol := range symbols {
@@ -602,6 +628,24 @@ func (n *nativeBackend) RenderWithSettings(html []byte, settings ConversionSetti
 	return n.renderHTML(html, options, features, &policy, settings.Stylesheets, settings.Resources)
 }
 
+func (n *nativeBackend) PreflightWithSettings(html []byte, settings ConversionSettings) (PreflightReport, error) {
+	data, err := n.renderWithPreparedSettings(html, settings)
+	if err != nil {
+		return nil, err
+	}
+	var report PreflightReport
+	if err := json.Unmarshal(data, &report); err != nil {
+		return nil, fmt.Errorf("decode preflight report: %w", err)
+	}
+	return report, nil
+}
+
+func (n *nativeBackend) renderWithPreparedSettings(html []byte, settings ConversionSettings) ([]byte, error) {
+	n.preflightMode = true
+	defer func() { n.preflightMode = false }()
+	return n.RenderWithSettings(html, settings)
+}
+
 func (n *nativeBackend) renderHTML(html []byte, options *C.pdf_options, features *C.pdf_features, policy *C.render_policy, stylesheets []Stylesheet, resources []Resource) ([]byte, error) {
 	if n.task == nil {
 		return nil, errors.New("native backend is closed")
@@ -626,7 +670,22 @@ func (n *nativeBackend) renderHTML(html []byte, options *C.pdf_options, features
 	}()
 	var result unsafe.Pointer
 	var status int
-	if len(resources) != 0 {
+	if n.preflightMode && (len(stylesheets) != 0 || len(resources) != 0) {
+		if n.preflightResources == nil {
+			return nil, errors.New("native library does not support preflight resources")
+		}
+		var stylesheetPointer *C.local_stylesheet
+		if len(stylesheetMemory) != 0 {
+			stylesheetPointer = &stylesheetMemory[0]
+		}
+		var resourcePointer *C.resource
+		if len(resourceMemory) != 0 {
+			resourcePointer = &resourceMemory[0]
+		}
+		status = int(C.render_resources(n.preflightResources, n.task, (*C.uchar)(data), C.size_t(len(html)),
+			stylesheetPointer, C.size_t(len(stylesheetMemory)), resourcePointer,
+			C.size_t(len(resourceMemory)), options, features, policy, &result))
+	} else if len(resources) != 0 {
 		if n.renderResources == nil {
 			return nil, errors.New("native library does not support resources")
 		}
@@ -638,7 +697,11 @@ func (n *nativeBackend) renderHTML(html []byte, options *C.pdf_options, features
 			stylesheetPointer, C.size_t(len(stylesheetMemory)), &resourceMemory[0],
 			C.size_t(len(resourceMemory)), options, features, policy, &result))
 	} else if len(stylesheets) == 0 {
-		status = int(C.render(n.render, n.task, (*C.uchar)(data), C.size_t(len(html)), options, features, policy, &result))
+		renderFn := n.render
+		if n.preflightMode {
+			renderFn = n.preflight
+		}
+		status = int(C.render(renderFn, n.task, (*C.uchar)(data), C.size_t(len(html)), options, features, policy, &result))
 	} else {
 		status = int(C.render_stylesheets(n.renderStylesheets, n.task, (*C.uchar)(data), C.size_t(len(html)),
 			&stylesheetMemory[0], C.size_t(len(stylesheetMemory)), options, features, policy, &result))
@@ -647,7 +710,7 @@ func (n *nativeBackend) renderHTML(html []byte, options *C.pdf_options, features
 	if result != nil {
 		defer C.free_result(n.free, result)
 	}
-	if status != 0 {
+	if status != 0 && !n.preflightMode {
 		message := "no diagnostic result"
 		if result != nil {
 			if diagnostic := C.message(n.message, result); diagnostic != nil {
@@ -658,6 +721,13 @@ func (n *nativeBackend) renderHTML(html []byte, options *C.pdf_options, features
 	}
 	if result == nil {
 		return nil, errors.New("HTML to PDF conversion returned no result")
+	}
+	if n.preflightMode {
+		pointer := C.message(n.preflightJSON, result)
+		if pointer == nil {
+			return nil, errors.New("preflight returned no JSON report")
+		}
+		return []byte(C.GoString(pointer)), nil
 	}
 	size := uint64(C.pdf_size(n.size, result))
 	pointer := C.pdf(n.pdf, result)

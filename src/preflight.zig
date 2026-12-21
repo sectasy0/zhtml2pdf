@@ -73,6 +73,56 @@ pub const Report = struct {
     }
 };
 
+pub const PublicIssue = struct {
+    code: []const u8,
+    severity: []const u8,
+    message: []const u8,
+    page: ?usize = null,
+    field: ?[]const u8 = null,
+};
+
+pub const PublicReport = struct {
+    schema_version: u8 = 1,
+    ok: bool,
+    status: []const u8,
+    pages: usize = 0,
+    unsupported_css: usize = 0,
+    missing_glyphs: usize = 0,
+    form_fields: usize = 0,
+    issues: []const PublicIssue = &.{},
+};
+
+pub fn publicIssue(allocator: std.mem.Allocator, issue: Issue) !PublicIssue {
+    return .{
+        .code = try allocator.dupe(u8, @tagName(issue.code)),
+        .severity = try allocator.dupe(u8, @tagName(issue.severity)),
+        .message = try allocator.dupe(u8, issue.message()),
+        .page = issue.page,
+        .field = if (issue.field) |field| try allocator.dupe(u8, field) else null,
+    };
+}
+
+pub fn publicReportJson(
+    allocator: std.mem.Allocator,
+    ok: bool,
+    status: []const u8,
+    pages: usize,
+    unsupported_css: usize,
+    missing_glyphs: usize,
+    form_fields: usize,
+    issues: []const PublicIssue,
+) ![]u8 {
+    return std.json.Stringify.valueAlloc(allocator, PublicReport{
+        .ok = ok,
+        .status = status,
+        .pages = pages,
+        .unsupported_css = unsupported_css,
+        .missing_glyphs = missing_glyphs,
+        .form_fields = form_fields,
+        .issues = issues,
+    }, .{});
+}
+
 pub fn validateFeatures(options: stencil.PdfWriteOptions) !void {
     var report: Report = .{};
     defer report.deinit(std.heap.page_allocator);

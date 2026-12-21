@@ -6,6 +6,7 @@ const loom = @import("loom/loom.zig");
 const metadata = @import("metadata.zig");
 const file_io = @import("file_io.zig");
 const sentinel = @import("sentinel.zig");
+const preflight = @import("preflight.zig");
 
 pub const std_options: std.Options = .{ .logFn = captureLog };
 var log_buffer: [4096]u8 = @splat(0);
@@ -37,20 +38,51 @@ pub fn main(init: std.process.Init) !void {
 
 pub fn report(allocator: std.mem.Allocator, directory: [:0]const u8) !void {
     const report_path = try std.fs.path.joinZ(allocator, &.{ directory, "report.json" });
-    const outcome = run(allocator, directory, true) catch |err| maestro.Report{
-        .status = switch (err) {
+    const outcome = run(allocator, directory, true) catch |err| blk: {
+        const status: maestro.Status = switch (err) {
             error.SandboxUnavailable => .sandbox_unavailable,
             error.ResourceLimit, error.ImageTooLarge, error.StreamTooLong, error.OutOfMemory => .resource_limit,
-            error.UnsupportedCss, error.InvalidCssSyntax, error.MissingGlyphs => .unsupported,
-            error.MissingBarcodeAlternativeText => .unsupported,
+            error.UnsupportedCss, error.InvalidCssSyntax, error.MissingGlyphs, error.MissingBarcodeAlternativeText => .unsupported,
             error.InvalidRendererOptions, error.InvalidBarcodeOptions, error.InvalidBarcodeData, error.MissingBarcodeData, error.InvalidFormField => .invalid_request,
             error.BarcodeAllocationFailed => .resource_limit,
             else => .render_failed,
-        },
-        .message = try std.fmt.allocPrint(allocator, "{s}: {s}", .{
+        };
+        const issue: preflight.Issue = .{
+            .code = switch (err) {
+                error.InvalidFormField => .missing_form_name,
+                error.PdfUaStructureMissing, error.MissingImageAlternativeText => .missing_structure_tree,
+                error.PdfOutputIntentMissing => .missing_output_intent,
+                error.PdfPageBoxInvalid => .invalid_page_box,
+                else => .unsupported_pdf_version,
+            },
+            .severity = .@"error",
+        };
+        const marker = try std.fs.path.joinZ(allocator, &.{ directory, "preflight.json" });
+        defer allocator.free(marker);
+        const is_preflight = if (file_io.readFileAlloc(allocator, marker, 2)) |value| marker_blk: {
+            allocator.free(value);
+            break :marker_blk true;
+        } else |_| false;
+        const message = if (is_preflight) report_blk: {
+            const public_issue = try preflight.publicIssue(allocator, issue);
+            break :report_blk try preflight.publicReportJson(
+                allocator,
+                false,
+                @tagName(status),
+                0,
+                0,
+                0,
+                0,
+                &.{public_issue},
+            );
+        } else try std.fmt.allocPrint(allocator, "{s}: {s}", .{
             @errorName(err),
             log_buffer[0..log_length],
-        }),
+        });
+        break :blk maestro.Report{
+            .status = status,
+            .message = message,
+        };
     };
 
     const json = try std.json.Stringify.valueAlloc(allocator, outcome, .{});
@@ -77,6 +109,10 @@ pub fn run(allocator: std.mem.Allocator, directory: [:0]const u8, enforce_isolat
 
     const parsed = try std.json.parseFromSlice(maestro.Wire, allocator, bytes, .{ .allocate = .alloc_always });
     const request = parsed.value;
+    if (request.preflight) {
+        const marker = try std.fs.path.joinZ(allocator, &.{ directory, "preflight.json" });
+        try file_io.writeFileAbsolute(marker, "1");
+    }
 
     var options = try maestro.decode(stencil.Options, allocator, request.options);
     const features = try maestro.decode(stencil.PdfFeatures, allocator, request.features);
@@ -130,17 +166,31 @@ pub fn run(allocator: std.mem.Allocator, directory: [:0]const u8, enforce_isolat
     const pdf = try metadata.finalize(allocator, raw, write_options);
     if (pdf.len > policy.max_output_bytes) return error.ResourceLimit;
 
-    const output = try std.fs.path.joinZ(allocator, &.{ directory, "output.pdf" });
-    try file_io.writeFileAbsolute(output, pdf);
+    if (!request.preflight) {
+        const output = try std.fs.path.joinZ(allocator, &.{ directory, "output.pdf" });
+        try file_io.writeFileAbsolute(output, pdf);
+    }
+
+    const diagnostic_message = if (request.preflight)
+        try preflight.publicReportJson(
+            allocator,
+            true,
+            @tagName(maestro.Status.ok),
+            diagnostics.pages,
+            diagnostics.unsupported_css,
+            diagnostics.missing_glyphs,
+            diagnostics.form_fields.len,
+            &.{},
+        )
+    else
+        try std.fmt.allocPrint(
+            allocator,
+            "pages={d}; form_fields={d}; unsupported_css={d}; missing_glyphs={d}; omitted={s}",
+            .{ diagnostics.pages, diagnostics.form_fields.len, diagnostics.unsupported_css, diagnostics.missing_glyphs, diagnostics.details[0..diagnostics.details_len] },
+        );
 
     return .{
         .status = .ok,
-        .message = try std.fmt.allocPrint(
-            allocator,
-            "pages={d}; form_fields={d}; unsupported_css={d}; missing_glyphs={d}; omitted={s}",
-            .{
-                diagnostics.pages, diagnostics.form_fields.len, diagnostics.unsupported_css, diagnostics.missing_glyphs, diagnostics.details[0..diagnostics.details_len],
-            },
-        ),
+        .message = diagnostic_message,
     };
 }

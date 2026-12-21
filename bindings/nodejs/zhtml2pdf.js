@@ -136,9 +136,17 @@ function loadLibrary(path) {
       ['void*', 'void*', 'size_t', koffi.pointer(LocalStylesheetNative), 'size_t',
         koffi.pointer(ResourceNative), 'size_t', koffi.pointer(PdfOptionsNative),
         koffi.pointer(PdfFeaturesNative), koffi.pointer(PolicyNative), koffi.out('void**')]),
+    zhtml2pdf_preflight: library.func('zhtml2pdf_preflight', 'int',
+      ['void*', 'void*', 'size_t', koffi.pointer(PdfOptionsNative),
+        koffi.pointer(PdfFeaturesNative), koffi.pointer(PolicyNative), koffi.out('void**')]),
+    zhtml2pdf_preflight_with_resources: library.func('zhtml2pdf_preflight_with_resources', 'int',
+      ['void*', 'void*', 'size_t', koffi.pointer(LocalStylesheetNative), 'size_t',
+        koffi.pointer(ResourceNative), 'size_t', koffi.pointer(PdfOptionsNative),
+        koffi.pointer(PdfFeaturesNative), koffi.pointer(PolicyNative), koffi.out('void**')]),
     zhtml2pdf_result_pdf: library.func('void* zhtml2pdf_result_pdf(void*)'),
     zhtml2pdf_result_pdf_size: library.func('size_t zhtml2pdf_result_pdf_size(void*)'),
     zhtml2pdf_result_message: library.func('str zhtml2pdf_result_message(void*)'),
+    zhtml2pdf_preflight_json: library.func('str zhtml2pdf_preflight_json(void*)'),
     zhtml2pdf_result_free: library.func('void zhtml2pdf_result_free(void*)'),
   };
   functions.library = library;
@@ -552,6 +560,31 @@ class Converter {
       return this.readResult(prepared.render.apply(this.library, prepared.args), prepared.result);
     } finally {
       this.active = false;
+    }
+  }
+
+  preflight(html, options, features, policy, stylesheets, resources) {
+      const prepared = this.request(html, options, features, policy, stylesheets, resources);
+      prepared.render = prepared.sheets.length || prepared.localResources.length
+        ? this.library.zhtml2pdf_preflight_with_resources
+        : this.library.zhtml2pdf_preflight;
+      if (prepared.sheets.length && !prepared.localResources.length)
+        prepared.args.splice(5, 0, prepared.localResources, 0);
+      this.active = true;
+      try {
+        const status = prepared.render.apply(this.library, prepared.args);
+        const pointer = prepared.result[0];
+        try {
+          if (pointer === null) throw new Error('preflight returned no result');
+          const report = this.library.zhtml2pdf_preflight_json(pointer);
+          if (!report) throw new Error('preflight returned no JSON report');
+          return JSON.parse(report);
+        } finally {
+          if (pointer !== null) this.library.zhtml2pdf_result_free(pointer);
+          void status;
+        }
+      } finally {
+        this.active = false;
     }
   }
 

@@ -1267,6 +1267,54 @@ test "supervised renderer validates form controls through shared preflight" {
     try std.testing.expect(std.mem.indexOf(u8, incompatible.message, "InvalidRendererOptions") != null);
 }
 
+test "public C preflight returns versioned report without PDF bytes" {
+    const task = api.zhtml2pdf_task_create() orelse return error.TaskAllocationFailed;
+    defer std.testing.expectEqual(api.RenderStatus.ok, api.zhtml2pdf_task_free(task)) catch unreachable;
+    var result: ?*api.RenderResult = null;
+    const html = "<html><head><style>input { display:inline-block; width:120pt; height:24pt; }</style></head><body><input name=\"reference\" value=\"42\"></body></html>";
+    const status = api.zhtml2pdf_preflight(
+        task,
+        html.ptr,
+        html.len,
+        null,
+        null,
+        &worker_policy,
+        &result,
+    );
+    try std.testing.expectEqual(api.RenderStatus.ok, status);
+    defer api.zhtml2pdf_result_free(result);
+    try std.testing.expect(result != null);
+    try std.testing.expectEqual(@as(usize, 0), api.zhtml2pdf_result_pdf_size(result));
+    const json = api.zhtml2pdf_preflight_json(result) orelse return error.MissingPreflightReport;
+    const report = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, std.mem.span(json), .{});
+    defer report.deinit();
+    try std.testing.expectEqual(@as(i64, 1), report.value.object.get("schema_version").?.integer);
+    try std.testing.expect(report.value.object.get("ok").?.bool);
+    try std.testing.expectEqual(@as(i64, 1), report.value.object.get("pages").?.integer);
+    try std.testing.expectEqual(@as(i64, 1), report.value.object.get("form_fields").?.integer);
+
+    var invalid_result: ?*api.RenderResult = null;
+    const invalid = "<input value=\"missing-name\">";
+    const invalid_status = api.zhtml2pdf_preflight(
+        task,
+        invalid.ptr,
+        invalid.len,
+        null,
+        null,
+        &worker_policy,
+        &invalid_result,
+    );
+    defer api.zhtml2pdf_result_free(invalid_result);
+    try std.testing.expectEqual(api.RenderStatus.invalid_request, invalid_status);
+    const invalid_json = api.zhtml2pdf_preflight_json(invalid_result) orelse return error.MissingPreflightReport;
+    const invalid_report = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, std.mem.span(invalid_json), .{});
+    defer invalid_report.deinit();
+    try std.testing.expect(!invalid_report.value.object.get("ok").?.bool);
+    const issues = invalid_report.value.object.get("issues").?.array.items;
+    try std.testing.expect(issues.len > 0);
+    try std.testing.expectEqualStrings("error", issues[0].object.get("severity").?.string);
+}
+
 test "PDF/UA rejects informative images without alternative text" {
     const options: api.FastRendererOptions = .{};
     const features: api.PdfFeatures = .{ .conformance = .pdfua_1 };

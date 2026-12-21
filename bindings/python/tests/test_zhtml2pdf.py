@@ -42,9 +42,13 @@ class FakeLibrary:
         self.zhtml2pdf_render = FakeFunction(self._render)
         self.zhtml2pdf_render_with_stylesheets = FakeFunction(self._render_stylesheets)
         self.zhtml2pdf_render_with_resources = FakeFunction(self._render_resources)
+        self.zhtml2pdf_preflight = FakeFunction(self._preflight)
+        self.zhtml2pdf_preflight_with_resources = FakeFunction(self._preflight_resources)
         self.zhtml2pdf_result_pdf = FakeFunction(lambda _: ctypes.addressof(self.output))
         self.zhtml2pdf_result_pdf_size = FakeFunction(lambda _: len(PDF))
         self.zhtml2pdf_result_message = FakeFunction(lambda _: b"worker diagnostic")
+        self.zhtml2pdf_preflight_json = FakeFunction(
+            lambda _: b'{"schema_version":1,"ok":true,"status":"ok","pages":1,"unsupported_css":0,"missing_glyphs":0,"form_fields":0,"issues":[]}')
         self.zhtml2pdf_result_free = FakeFunction(self._free)
 
     def _options_init(self, pointer):
@@ -136,6 +140,15 @@ class FakeLibrary:
                 ctypes.string_at(resource.bytes, resource.byte_size))
         return self._render_common(task, data, size, options, features, policy, result)
 
+    def _preflight(self, *args):
+        self.with_stylesheets = False
+        return self._render_common(*args)
+
+    def _preflight_resources(self, task, data, size, sheets, sheet_count, resources,
+                             resource_count, options, features, policy, result):
+        return self._render_resources(task, data, size, sheets, sheet_count, resources,
+                                      resource_count, options, features, policy, result)
+
     def _cancel(self, task):
         self.cancelled.set()
         return 0
@@ -157,6 +170,12 @@ class ZHtml2PdfTests(unittest.TestCase):
         self.addCleanup(cdll.stop)
         self.converter = MODULE.ZHtml2Pdf(worker_path="/tmp/worker")
         self.addCleanup(self.converter.close)
+
+    def test_preflight_returns_report_without_pdf_bytes(self):
+        report = self.converter.preflight("<p>Document</p>")
+        self.assertEqual(1, report["schema_version"])
+        self.assertTrue(report["ok"])
+        self.assertEqual("ok", report["status"])
 
     def test_basic_render_preserves_utf8_span_and_policy(self):
         html = "<p>Żółć\0after NUL</p>"

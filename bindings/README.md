@@ -61,6 +61,11 @@ name, MIME type and binary byte buffer. Timeout setters accept
 limits use native defaults, including mandatory isolation. The library admits
 at most four workers; an exhausted admission budget reports status 2 (`BUSY`).
 
+Every wrapper also exposes `preflight`, accepting the same settings, stylesheet
+snapshots and resources as conversion. It returns a versioned report with
+`ok`, render `status`, page/CSS/font/form counts and structured issues without
+retaining PDF bytes.
+
 PDF/A-2b, PDF/UA-1 and PDF/X-4 are selected with the `conformance` field on PDF features
 and the language-native `Conformance`/equivalent enum. PDF/A and PDF/X forbid
 encryption. PDF/X-4 uses PDF 1.6/AUTO, while PDF/A/PDF/UA use PDF 1.7/AUTO.
