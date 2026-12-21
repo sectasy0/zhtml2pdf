@@ -92,6 +92,64 @@ const SymbolOld = extern struct {
     alphamap: ?[*]u8,
     vector: ?*Vector,
 };
+const Symbol214 = extern struct {
+    symbology: c_int,
+    height: f32,
+    scale: f32,
+    whitespace_width: c_int,
+    whitespace_height: c_int,
+    border_width: c_int,
+    output_options: c_int,
+    fgcolour: [16]u8,
+    bgcolour: [16]u8,
+    fgcolor: ?[*]u8,
+    bgcolor: ?[*]u8,
+    outfile: [256]u8,
+    primary: [128]u8,
+    option_1: c_int,
+    option_2: c_int,
+    option_3: c_int,
+    show_hrt: c_int,
+    input_mode: c_int,
+    eci: c_int,
+    dpmm: f32,
+    dot_size: f32,
+    text_gap: f32,
+    guard_descent: f32,
+    structapp: StructApp,
+    warn_level: c_int,
+    debug: c_int,
+    text: [256]u8,
+    rows: c_int,
+    width: c_int,
+    encoded_data: [200][144]u8,
+    row_height: [200]f32,
+    errtxt: [100]u8,
+    bitmap: ?[*]u8,
+    bitmap_width: c_int,
+    bitmap_height: c_int,
+    alphamap: ?[*]u8,
+    vector: ?*Vector,
+    memfile: ?[*]u8,
+    memfile_size: c_int,
+};
+const Symbol215 = extern struct {
+    prefix: [@offsetOf(Symbol214, "text")]u8,
+    text: [256]u8,
+    text_length: c_int,
+    rows: c_int,
+    width: c_int,
+    encoded_data: [200][144]u8,
+    row_height: [200]f32,
+    errtxt: [100]u8,
+    bitmap: ?[*]u8,
+    bitmap_width: c_int,
+    bitmap_height: c_int,
+    alphamap: ?[*]u8,
+    vector: ?*Vector,
+    memfile: ?[*]u8,
+    memfile_size: c_int,
+};
 const SymbolNew = extern struct {
     symbology: c_int,
     height: f32,
@@ -334,6 +392,8 @@ pub fn draw(context: *c.cairo_t, spec: Spec, x: f64, y: f64, width: f64, height:
     defer ZBarcode_Delete(symbol);
     if (ZBarcode_Version() >= 21600) {
         try configureSymbol(@ptrCast(@alignCast(symbol)), spec);
+    } else if (ZBarcode_Version() >= 21400) {
+        try configureOldSymbol(@ptrCast(@alignCast(symbol)), spec);
     } else {
         try configureOldSymbol(@ptrCast(@alignCast(symbol)), spec);
     }
@@ -345,10 +405,7 @@ pub fn draw(context: *c.cairo_t, spec: Spec, x: f64, y: f64, width: f64, height:
         spec.rotation,
     );
     if (status >= 5) {
-        const errtxt = if (ZBarcode_Version() >= 21600)
-            std.mem.sliceTo(&@as(*SymbolNew, @ptrCast(@alignCast(symbol))).errtxt, 0)
-        else
-            std.mem.sliceTo(&@as(*SymbolOld, @ptrCast(@alignCast(symbol))).errtxt, 0);
+        const errtxt = symbolErrorText(symbol);
         std.log.warn(
             "zhtml2pdf: barcode encoding failed (Zint {d}, symbology {d}, status {d}): {s}",
             .{ ZBarcode_Version(), spec.symbology, status, errtxt },
@@ -361,10 +418,7 @@ pub fn draw(context: *c.cairo_t, spec: Spec, x: f64, y: f64, width: f64, height:
         };
     }
 
-    const vector_opt = if (ZBarcode_Version() >= 21600)
-        @as(*SymbolNew, @ptrCast(@alignCast(symbol))).vector
-    else
-        @as(*SymbolOld, @ptrCast(@alignCast(symbol))).vector;
+    const vector_opt = symbolVector(symbol);
     const vector = vector_opt orelse return drawRasterFallback(context, symbol, spec, x, y, width, height);
 
     if (vector.width <= 0 or vector.height <= 0) {
@@ -461,6 +515,57 @@ pub fn draw(context: *c.cairo_t, spec: Spec, x: f64, y: f64, width: f64, height:
 
 const BitmapView = struct { data: ?[*]u8, width: c_int, height: c_int };
 
+fn symbolErrorText(symbol: *anyopaque) []const u8 {
+    return switch (ZBarcode_Version()) {
+        21600...std.math.maxInt(c_int) => std.mem.sliceTo(
+            &@as(*SymbolNew, @ptrCast(@alignCast(symbol))).errtxt,
+            0,
+        ),
+        21500...21599 => std.mem.sliceTo(
+            &@as(*Symbol215, @ptrCast(@alignCast(symbol))).errtxt,
+            0,
+        ),
+        21400...21499 => std.mem.sliceTo(
+            &@as(*Symbol214, @ptrCast(@alignCast(symbol))).errtxt,
+            0,
+        ),
+        else => std.mem.sliceTo(
+            &@as(*SymbolOld, @ptrCast(@alignCast(symbol))).errtxt,
+            0,
+        ),
+    };
+}
+
+fn symbolVector(symbol: *anyopaque) ?*Vector {
+    return switch (ZBarcode_Version()) {
+        21600...std.math.maxInt(c_int) => @as(*SymbolNew, @ptrCast(@alignCast(symbol))).vector,
+        21500...21599 => @as(*Symbol215, @ptrCast(@alignCast(symbol))).vector,
+        21400...21499 => @as(*Symbol214, @ptrCast(@alignCast(symbol))).vector,
+        else => @as(*SymbolOld, @ptrCast(@alignCast(symbol))).vector,
+    };
+}
+
+fn symbolBitmap(symbol: *anyopaque) BitmapView {
+    return switch (ZBarcode_Version()) {
+        21600...std.math.maxInt(c_int) => b: {
+            const typed: *SymbolNew = @ptrCast(@alignCast(symbol));
+            break :b .{ .data = typed.bitmap, .width = typed.bitmap_width, .height = typed.bitmap_height };
+        },
+        21500...21599 => b: {
+            const typed: *Symbol215 = @ptrCast(@alignCast(symbol));
+            break :b .{ .data = typed.bitmap, .width = typed.bitmap_width, .height = typed.bitmap_height };
+        },
+        21400...21499 => b: {
+            const typed: *Symbol214 = @ptrCast(@alignCast(symbol));
+            break :b .{ .data = typed.bitmap, .width = typed.bitmap_width, .height = typed.bitmap_height };
+        },
+        else => b: {
+            const typed: *SymbolOld = @ptrCast(@alignCast(symbol));
+            break :b .{ .data = typed.bitmap, .width = typed.bitmap_width, .height = typed.bitmap_height };
+        },
+    };
+}
+
 fn drawRasterFallback(context: *c.cairo_t, symbol: *anyopaque, spec: Spec, x: f64, y: f64, width: f64, height: f64) !void {
     std.log.warn("zhtml2pdf: using raster barcode fallback (Zint {d}, symbology {d})", .{
         ZBarcode_Version(),
@@ -468,13 +573,7 @@ fn drawRasterFallback(context: *c.cairo_t, symbol: *anyopaque, spec: Spec, x: f6
     });
     const status = ZBarcode_Encode_and_Buffer(symbol, spec.value.ptr, @intCast(spec.value.len), spec.rotation);
     if (status >= 5) return error.BarcodeVectorUnavailable;
-    const bitmap = if (ZBarcode_Version() >= 21600) bitmap: {
-        const typed: *SymbolNew = @ptrCast(@alignCast(symbol));
-        break :bitmap BitmapView{ .data = typed.bitmap, .width = typed.bitmap_width, .height = typed.bitmap_height };
-    } else bitmap: {
-        const typed: *SymbolOld = @ptrCast(@alignCast(symbol));
-        break :bitmap BitmapView{ .data = typed.bitmap, .width = typed.bitmap_width, .height = typed.bitmap_height };
-    };
+    const bitmap = symbolBitmap(symbol);
     if (bitmap.data == null or bitmap.width <= 0 or bitmap.height <= 0) {
         std.log.warn("zhtml2pdf: barcode has no vector or raster output (Zint {d}, symbology {d})", .{
             ZBarcode_Version(),
