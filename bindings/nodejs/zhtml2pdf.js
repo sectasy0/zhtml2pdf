@@ -13,7 +13,7 @@ const Compression = Object.freeze({ PRESERVE: 0, COMPRESS: 1, UNCOMPRESSED: 2 })
 const ObjectStreams = Object.freeze({ PRESERVE: 0, DISABLE: 1, GENERATE: 2 });
 const Encryption = Object.freeze({ NONE: 0, AES_256: 1 });
 const Printing = Object.freeze({ FULL: 0, LOW_RESOLUTION: 1, NONE: 2 });
-const Conformance = Object.freeze({ NONE: 0, PDFA_2B: 1, PDFUA_1: 2, PDFA_2B_PDFUA_1: 3 });
+const Conformance = Object.freeze({ NONE: 0, PDFA_2B: 1, PDFUA_1: 2, PDFA_2B_PDFUA_1: 3, PDFX_4: 4 });
 
 const OPTION_FIELDS = [
   'paper', 'orientation', 'page_width_mm', 'page_height_mm', 'margin_top_mm',
@@ -306,12 +306,14 @@ class Converter {
       }
     }
     if (native.conformance !== Conformance.NONE) {
-      if (![PdfVersion.AUTO, PdfVersion.V1_7].includes(version)) {
-        throw new RangeError('PDF/A-2b and PDF/UA-1 require PDF 1.7 or automatic version');
+      const versions = native.conformance === Conformance.PDFX_4
+        ? [PdfVersion.AUTO, PdfVersion.V1_6] : [PdfVersion.AUTO, PdfVersion.V1_7];
+      if (!versions.includes(version)) {
+        throw new RangeError('conformance profile requires a compatible PDF version');
       }
-      if ([Conformance.PDFA_2B, Conformance.PDFA_2B_PDFUA_1].includes(native.conformance) &&
+      if ([Conformance.PDFA_2B, Conformance.PDFA_2B_PDFUA_1, Conformance.PDFX_4].includes(native.conformance) &&
           native.encryption !== Encryption.NONE) {
-        throw new RangeError('PDF/A-2b does not allow encryption');
+        throw new RangeError('PDF/A and PDF/X do not allow encryption');
       }
     }
     return native;

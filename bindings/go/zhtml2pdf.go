@@ -210,6 +210,7 @@ const (
 	ConformancePDFA2B
 	ConformancePDFUA1
 	ConformancePDFA2BPDFUA1
+	ConformancePDFX4
 )
 
 // PDFOptions mirrors all caller-configurable zhtml2pdf_pdf_options fields.

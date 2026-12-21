@@ -10,6 +10,11 @@ tables, images and pagination without starting a browser or a GUI.
 It implements a document-oriented HTML/CSS profile, not the entire web platform.
 JavaScript is not executed.
 
+The native renderer also supports barcode and QR elements, AcroForm controls,
+PDF/A-2b, PDF/UA-1 and PDF/X-4 structural output. Conformance modes share one
+preflight path and intentionally reject incompatible options such as
+encryption or interactive forms.
+
 ## Licensing
 
 zhtml2pdf is available under the GNU Affero General Public License v3.0 only
@@ -32,7 +37,7 @@ that use this project.
   and runtime data are read/execute-only.
 - **Zig 0.17.1** and a C compiler for your application.
 - **pkg-config**, libxml2, Pango/PangoCairo, Cairo, GdkPixbuf/GTK 3, Fontconfig,
-  librsvg and QPDF, including development headers when building.
+  librsvg, QPDF and Zint, including development headers when building.
 - Fonts covering the scripts used in your documents.
 - On Linux, the native C API requires a non-root worker, Landlock ABI 3+,
   seccomp, pidfds and `close_range` (normally Linux 6.2+). macOS runs the
@@ -46,6 +51,7 @@ that use this project.
 sudo apt-get update
 sudo apt-get install --yes build-essential pkg-config \
   libgtk-3-dev libxml2-dev librsvg2-dev libqpdf-dev \
+  libzint-dev \
   fonts-dejavu-core fonts-noto-core fonts-noto-cjk fonts-urw-base35 fonts-droid-fallback
 zig build -Doptimize=ReleaseSafe -Dcpu=baseline
 ```
@@ -62,7 +68,7 @@ For portable unit and binding tests, install Zig 0.17.1 and the language
 toolchains you use. Native dependency development uses Homebrew:
 
 ```sh
-brew install pkgconf gtk+3 libxml2 librsvg qpdf pango cairo fontconfig
+brew install pkgconf gtk+3 libxml2 librsvg qpdf pango cairo fontconfig zint
 ```
 
 Build with the same `zig build` command used on Linux. The binding default names
@@ -80,7 +86,8 @@ pacman -S --needed mingw-w64-ucrt-x86_64-pkgconf \
   mingw-w64-ucrt-x86_64-gtk3 mingw-w64-ucrt-x86_64-libxml2 \
   mingw-w64-ucrt-x86_64-librsvg mingw-w64-ucrt-x86_64-qpdf \
   mingw-w64-ucrt-x86_64-pango mingw-w64-ucrt-x86_64-cairo \
-  mingw-w64-ucrt-x86_64-fontconfig
+  mingw-w64-ucrt-x86_64-fontconfig \
+  mingw-w64-ucrt-x86_64-zint
 ```
 
 Use an MSYS2 UCRT64 shell for native dependencies, then build Zig with

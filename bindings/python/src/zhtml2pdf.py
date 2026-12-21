@@ -35,7 +35,7 @@ class Printing(IntEnum):
     FULL, LOW_RESOLUTION, NONE = range(3)
 
 class Conformance(IntEnum):
-    NONE, PDFA_2B, PDFUA_1, PDFA_2B_PDFUA_1 = range(4)
+    NONE, PDFA_2B, PDFUA_1, PDFA_2B_PDFUA_1, PDFX_4 = range(5)
 
 
 _UNSET = object()
@@ -449,11 +449,14 @@ class ZHtml2Pdf:
             if ctypes.string_at(native.user_password) == ctypes.string_at(native.owner_password):
                 raise ValueError("user and owner passwords must differ")
         if native.conformance != Conformance.NONE:
-            if version not in (PdfVersion.AUTO, PdfVersion.V1_7):
-                raise ValueError("PDF/A-2b and PDF/UA-1 require PDF 1.7 or automatic version")
-            if native.conformance in (Conformance.PDFA_2B, Conformance.PDFA_2B_PDFUA_1) and \
+            compatible = (PdfVersion.AUTO, PdfVersion.V1_6) if native.conformance == Conformance.PDFX_4 \
+                else (PdfVersion.AUTO, PdfVersion.V1_7)
+            if version not in compatible:
+                raise ValueError("conformance profile requires a compatible PDF version")
+            if native.conformance in (Conformance.PDFA_2B, Conformance.PDFA_2B_PDFUA_1,
+                                      Conformance.PDFX_4) and \
                     native.encryption != Encryption.NONE:
-                raise ValueError("PDF/A-2b does not allow encryption")
+                raise ValueError("PDF/A and PDF/X do not allow encryption")
         return native
 
     def _per_call_policy(self, config, keep):

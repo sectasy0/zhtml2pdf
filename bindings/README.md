@@ -61,8 +61,11 @@ name, MIME type and binary byte buffer. Timeout setters accept
 limits use native defaults, including mandatory isolation. The library admits
 at most four workers; an exhausted admission budget reports status 2 (`BUSY`).
 
-PDF/A-2b and PDF/UA-1 are selected with the `conformance` field on PDF features
-and the language-native `Conformance`/equivalent enum. PDF/A forbids encryption.
+PDF/A-2b, PDF/UA-1 and PDF/X-4 are selected with the `conformance` field on PDF features
+and the language-native `Conformance`/equivalent enum. PDF/A and PDF/X forbid
+encryption. PDF/X-4 uses PDF 1.6/AUTO, while PDF/A/PDF/UA use PDF 1.7/AUTO.
+Conformance profiles reject interactive AcroForm controls; use ordinary output
+for fillable documents.
 PDF/UA requires `<html lang>`, a document title and nonempty `alt` text for
 informative images; decorative images may use `alt=""`.
 
@@ -136,3 +139,24 @@ language-native error handling. Remote URLs are not fetched.
 
 The [binding test guide](../docs/contributing.md#binding-tests) covers portable
 wrapper tests and real native/ABI tests for all eight languages.
+
+## Barcodes and QR codes
+
+Barcode payloads are ordinary HTML boxes; wrappers do not need a separate API:
+
+```html
+<div class="barcode barcode-code128" data-value="INV-2026-001" style="width:180pt;height:48pt"></div>
+<div
+  class="barcode barcode-qr"
+  data-value="https://example.com/report"
+  data-ecc="m"
+  data-alt="QR code to the report"
+  style="width:96pt;height:96pt">
+</div>
+```
+
+The native renderer draws every symbology supported by Zint, including linear,
+postal, GS1, QR/MicroQR, Data Matrix, PDF417/MicroPDF417, Aztec, MaxiCode and
+DataBar variants. Numeric Zint IDs are accepted with `data-symbology="<id>"` or
+`barcode-id-<id>`. See [the rendering guide](../docs/rendering.md#barcode-and-qr-elements)
+for class aliases and `data-*` options.

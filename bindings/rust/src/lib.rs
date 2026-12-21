@@ -74,6 +74,7 @@ pub enum Conformance {
     PdfA2B = 1,
     PdfUa1 = 2,
     PdfA2BPdfUa1 = 3,
+    PdfX4 = 4,
 }
 
 pub type PDFVersion = PdfVersion;
@@ -1111,6 +1112,7 @@ fn read_features(raw: &RawPdfFeatures) -> PdfFeatures {
             1 => Conformance::PdfA2B,
             2 => Conformance::PdfUa1,
             3 => Conformance::PdfA2BPdfUa1,
+            4 => Conformance::PdfX4,
             _ => Conformance::None,
         },
     }

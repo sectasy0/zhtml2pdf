@@ -723,7 +723,7 @@
         <div class="title-kicker">The native print engine</div>
         <h1>ZHTML<span class="accent-two">2</span>PDF</h1>
       </div>
-      <div class="edition">Linux · Zig · C API<br>52 selected prints</div>
+      <div class="edition">Linux · Zig · C API<br>53 selected prints</div>
     </header>
 
     <section class="intro">
@@ -884,6 +884,8 @@
         <select id="variant" aria-label="Select a PDF showcase document">
           <optgroup label="Core print configurations">{{OPTIONS}}</optgroup>
           <optgroup label="Feature documents">
+            <option value="feature-barcodes" data-file="preview-feature-barcodes.pdf" data-native-only="true" data-category="Barcodes and QR" data-summary="All 99 cross-platform Zint symbologies: retail, logistics, postal, stacked, matrix, QR and composite codes sized from CSS.">All barcode and QR codes</option>
+            <option value="feature-forms" data-file="preview-feature-forms.pdf" data-native-only="true" data-category="Interactive forms" data-summary="Two-page fillable AcroForm specimen with text, textarea, select, checkbox and radio controls.">Interactive PDF forms</option>
             <option value="feature-layout" data-file="preview-feature-layout.pdf" data-category="Layout systems" data-summary="A two-page operating brief combining grid, flex, float exclusion, analytical panels and a financial service ledger.">Extended layout document</option>
             <option value="feature-painting" data-file="preview-feature-painting.pdf" data-category="Visual composition" data-summary="Gradients, borders, transforms, opacity, isolation and layered surfaces composed as one print specimen.">Painting and stacking</option>
             <option value="feature-pagination" data-file="preview-feature-pagination.pdf" data-category="Pagination" data-summary="A four-page board report with repeated furniture, stable counters and a continued transaction ledger.">Pagination &amp; page furniture</option>
@@ -916,14 +918,14 @@
           <optgroup label="Languages and scripts">{{LANGUAGES}}</optgroup>
         </select>
       </label>
-      <div class="catalog-count"><b>52</b><span>curated outputs</span></div>
+      <div class="catalog-count"><b>54</b><span>curated outputs</span></div>
     </section>
 
     <section class="specimen-lab" aria-labelledby="specimen-title">
       <div class="specimen-toolbar">
         <div>
           <h2 id="specimen-title">Choose a capability to inspect</h2>
-          <p><span id="specimen-count">52</span> specimens expose the mechanisms behind every output in the complete catalogue.</p>
+          <p><span id="specimen-count">54</span> specimens expose the mechanisms behind every output in the complete catalogue.</p>
         </div>
         <div class="filters" role="group" aria-label="Filter capability specimens">
           <button class="filter active" type="button" data-filter="all">All</button>
@@ -935,6 +937,18 @@
         </div>
       </div>
       <div class="specimen-grid">
+        <button class="specimen-card" type="button" data-pick="feature-barcodes" data-group="pdf" data-title="Complete native barcode and QR rendering" data-inspect="All 99 cross-platform Zint symbologies, from retail and industrial codes to postal and composite identifiers|QR, Data Matrix, PDF417, Aztec and every other supported 2D family|CSS width/height, alt text and vector PDF output">
+          <span class="specimen-top"><span>01 / Barcodes</span><span>7 pages</span></span>
+          <h3>Barcode and QR rendering</h3>
+          <p>The complete 99-symbology catalogue, generated directly in Loom from semantic HTML attributes.</p>
+          <span class="specimen-checks"><span>99 codes</span><span>vector 2D</span><span>CSS sizing</span></span>
+        </button>
+        <button class="specimen-card" type="button" data-pick="feature-forms" data-group="pdf" data-title="Interactive AcroForm controls" data-inspect="Text, multiline and select fields retain values and choices|Independent checkboxes and grouped radio controls|CSS box geometry, required/readonly flags and native widget annotations">
+          <span class="specimen-top"><span>02 / Forms</span><span>2 pages</span></span>
+          <h3>Interactive PDF forms</h3>
+          <p>A complete fillable print-order form generated from semantic HTML controls.</p>
+          <span class="specimen-checks"><span>13 fields</span><span>radio groups</span><span>AcroForm</span></span>
+        </button>
         <button class="specimen-card active" type="button" data-pick="feature-layout" data-group="layout" data-title="Extended layout system" data-inspect="Flex rows and grid tracks|Float exclusion and wrapped text|Tables, spacing and consistent typography">
           <span class="specimen-top"><span>01 / Layout</span><span>2 pages</span></span>
           <h3>Extended layout system</h3>

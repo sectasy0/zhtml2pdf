@@ -2,6 +2,8 @@ const std = @import("std");
 const c = @import("c");
 const PdfWriteOptions = @import("stencil.zig").PdfWriteOptions;
 const Conformance = @import("stencil.zig").Conformance;
+const preflight = @import("preflight.zig");
+const stencil = @import("stencil.zig");
 const srgb_profile = @embedFile("srgb.icc");
 
 pub fn setProducer(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
@@ -10,6 +12,7 @@ pub fn setProducer(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
 
 pub fn finalize(allocator: std.mem.Allocator, input: []const u8, options: PdfWriteOptions) ![]u8 {
     try options.features.validate(options.version);
+    try preflight.validateFeatures(options);
     var pdf: c.qpdf_data = c.qpdf_init();
     if (pdf == null) return error.PdfMetadataInitializationFailed;
     defer c.qpdf_cleanup(&pdf);
@@ -45,6 +48,13 @@ pub fn finalize(allocator: std.mem.Allocator, input: []const u8, options: PdfWri
     }
     if (needsPdfA(options.features.conformance)) {
         try addPdfAConformance(allocator, pdf);
+    }
+    if (needsPdfX(options.features.conformance)) {
+        try addPdfXConformance(pdf);
+    }
+    if (options.form_fields.len != 0) {
+        try preflight.validateFormFields(options.form_fields);
+        try addAcroForm(allocator, pdf, options.form_fields);
     }
     if (options.features.conformance != .none) {
         try addConformanceXmp(allocator, pdf, info, options.features.conformance);
@@ -91,7 +101,7 @@ pub fn finalize(allocator: std.mem.Allocator, input: []const u8, options: PdfWri
     try checkError(pdf);
     switch (options.version) {
         .auto => if (options.features.conformance != .none) {
-            c.qpdf_force_pdf_version(pdf, "1.7");
+            c.qpdf_force_pdf_version(pdf, if (needsPdfX(options.features.conformance)) "1.6" else "1.7");
         } else {
             if (options.features.encryption == .aes_256) c.qpdf_force_pdf_version(pdf, "2.0");
         },
@@ -107,6 +117,7 @@ pub fn finalize(allocator: std.mem.Allocator, input: []const u8, options: PdfWri
         else => return error.InvalidRendererOptions,
     }
     try checkError(pdf);
+    try preflight.validateFinalPdf(pdf, options.features.conformance);
     _ = c.qpdf_write(pdf);
     try checkError(pdf);
     const size = c.qpdf_get_buffer_length(pdf);
@@ -131,6 +142,10 @@ fn needsPdfA(conformance: Conformance) bool {
 
 fn needsPdfUa(conformance: Conformance) bool {
     return conformance == .pdfua_1 or conformance == .pdfa_2b_pdfua_1;
+}
+
+fn needsPdfX(conformance: Conformance) bool {
+    return conformance == .pdfx_4;
 }
 
 fn addPdfUaMetadata(pdf: c.qpdf_data, info: c.qpdf_oh, language: []const u8) !void {
@@ -236,6 +251,179 @@ fn addPdfAConformance(_: std.mem.Allocator, pdf: c.qpdf_data) !void {
     try checkError(pdf);
 }
 
+fn addPdfXConformance(pdf: c.qpdf_data) !void {
+    const root = c.qpdf_get_root(pdf);
+    const profile = c.qpdf_oh_new_stream(pdf);
+    const profile_dict = c.qpdf_oh_get_dict(pdf, profile);
+    c.qpdf_oh_replace_key(pdf, profile_dict, "/N", c.qpdf_oh_new_integer(pdf, 3));
+    c.qpdf_oh_replace_stream_data(
+        pdf,
+        profile,
+        srgb_profile.ptr,
+        srgb_profile.len,
+        c.qpdf_oh_new_null(pdf),
+        c.qpdf_oh_new_null(pdf),
+    );
+    const intent = c.qpdf_oh_new_dictionary(pdf);
+    replaceKeyName(pdf, intent, "/Type", "/OutputIntent");
+    replaceKeyName(pdf, intent, "/S", "/GTS_PDFX");
+    replaceKeyString(pdf, intent, "/OutputConditionIdentifier", "sRGB IEC61966-2.1");
+    replaceKeyString(pdf, intent, "/RegistryName", "http://www.color.org");
+    replaceKeyString(pdf, intent, "/Info", "sRGB IEC61966-2.1");
+    c.qpdf_oh_replace_key(pdf, intent, "/DestOutputProfile", profile);
+    const intents = c.qpdf_oh_new_array(pdf);
+    c.qpdf_oh_append_item(pdf, intents, intent);
+    c.qpdf_oh_replace_key(pdf, root, "/OutputIntents", intents);
+    const info = c.qpdf_oh_get_key(pdf, c.qpdf_get_trailer(pdf), "/Info");
+    replaceKeyString(pdf, info, "/GTS_PDFXVersion", "PDF/X-4");
+    const pages = c.qpdf_get_num_pages(pdf);
+    for (0..@intCast(pages)) |index| {
+        const page = c.qpdf_get_page_n(pdf, index);
+        const media = c.qpdf_oh_get_key(pdf, page, "/MediaBox");
+        if (c.qpdf_oh_is_array(pdf, media) == 0) return error.PdfPageBoxInvalid;
+        c.qpdf_oh_replace_key(pdf, page, "/TrimBox", cloneArray(pdf, media));
+        c.qpdf_oh_replace_key(pdf, page, "/BleedBox", cloneArray(pdf, media));
+    }
+    try checkError(pdf);
+}
+
+fn addAcroForm(allocator: std.mem.Allocator, pdf: c.qpdf_data, fields: []const stencil.PdfFormField) !void {
+    const root = c.qpdf_get_root(pdf);
+    const form = c.qpdf_oh_new_dictionary(pdf);
+    const field_list = c.qpdf_oh_new_array(pdf);
+
+    var groups = std.StringHashMap(c.qpdf_oh).init(allocator);
+    defer groups.deinit();
+
+    for (fields) |field| {
+        if (field.page >= @as(usize, @intCast(c.qpdf_get_num_pages(pdf)))) {
+            return error.InvalidFormField;
+        }
+
+        const page = c.qpdf_get_page_n(pdf, @intCast(field.page));
+        const annotation = c.qpdf_oh_new_dictionary(pdf);
+        replaceKeyName(pdf, annotation, "/Type", "/Annot");
+        replaceKeyName(pdf, annotation, "/Subtype", "/Widget");
+
+        c.qpdf_oh_replace_key(pdf, annotation, "/Rect", newRectangle(pdf, field.rect));
+        c.qpdf_oh_replace_key(pdf, annotation, "/P", page);
+        c.qpdf_oh_replace_key(pdf, annotation, "/F", c.qpdf_oh_new_integer(pdf, 28));
+
+        try configureWidget(allocator, pdf, annotation, field.name);
+
+        const readonly_flag: c_int = if (field.readonly) 1 else 0;
+        const required_flag: c_int = if (field.required) 2 else 0;
+        const type_flags: c_int = if (field.multiline)
+            4096
+        else if (field.kind == .choice)
+            131072
+        else
+            0;
+        const flags = readonly_flag | required_flag | type_flags;
+
+        if (field.kind == .radio) {
+            var group = groups.get(field.name);
+            if (group == null) {
+                const parent = c.qpdf_make_indirect_object(pdf, c.qpdf_oh_new_dictionary(pdf));
+                replaceKeyName(pdf, parent, "/FT", "/Btn");
+                replaceKeyInteger(pdf, parent, "/Ff", 32768 | flags);
+                replaceKeyString(pdf, parent, "/DA", "/Helv 9 Tf 0 g");
+
+                try replaceKeyUnicodeString(allocator, pdf, parent, "/T", field.name);
+                try replaceKeyUnicodeString(allocator, pdf, parent, "/TU", field.name);
+
+                c.qpdf_oh_replace_key(pdf, parent, "/Kids", c.qpdf_oh_new_array(pdf));
+                c.qpdf_oh_replace_key(pdf, parent, "/V", c.qpdf_oh_new_name(pdf, "/Off"));
+                c.qpdf_oh_append_item(pdf, field_list, parent);
+
+                try groups.put(field.name, parent);
+                group = parent;
+            }
+
+            const parent = group.?;
+            c.qpdf_oh_replace_key(pdf, annotation, "/Parent", parent);
+            replaceKeyString(pdf, annotation, "/DA", "/Helv 9 Tf 0 g");
+            var state_buffer: [40:0]u8 = undefined;
+            const formatted_state = try std.fmt.bufPrint(
+                &state_buffer,
+                "/R{x}",
+                .{std.hash.Wyhash.hash(0, field.value)},
+            );
+
+            state_buffer[formatted_state.len] = 0;
+            const state: [:0]const u8 = state_buffer[0..formatted_state.len :0];
+            try addButtonAppearance(allocator, pdf, annotation, field.rect, state, true);
+
+            c.qpdf_oh_replace_key(pdf, annotation, "/AS", c.qpdf_oh_new_name(pdf, if (field.checked) state.ptr else "/Off"));
+
+            if (field.checked) c.qpdf_oh_replace_key(pdf, parent, "/V", c.qpdf_oh_new_name(pdf, state.ptr));
+            const widget = c.qpdf_make_indirect_object(pdf, annotation);
+            c.qpdf_oh_append_item(pdf, c.qpdf_oh_get_key(pdf, parent, "/Kids"), widget);
+            appendPageAnnotation(pdf, page, widget);
+
+            continue;
+        }
+
+        replaceKeyName(pdf, annotation, "/FT", switch (field.kind) {
+            .text => "/Tx",
+            .choice => "/Ch",
+            .checkbox, .radio => "/Btn",
+        });
+
+        replaceKeyInteger(pdf, annotation, "/Ff", flags);
+        try replaceKeyUnicodeString(allocator, pdf, annotation, "/T", field.name);
+
+        if (field.kind == .text or field.kind == .choice) {
+            try replaceKeyUnicodeString(allocator, pdf, annotation, "/V", field.value);
+            try replaceKeyUnicodeString(allocator, pdf, annotation, "/DV", field.value);
+            replaceKeyString(pdf, annotation, "/DA", "/Helv 9 Tf 0 g");
+            replaceKeyString(pdf, annotation, "/DS", "font: 9pt Helvetica; text-align: left;");
+
+            if (field.kind == .choice) {
+                if (field.options.len == 0) return error.InvalidFormField;
+
+                const options = c.qpdf_oh_new_array(pdf);
+                for (field.options) |option| {
+                    const sentinel = try allocator.dupeSentinel(u8, option, 0);
+                    defer allocator.free(sentinel);
+
+                    c.qpdf_oh_append_item(
+                        pdf,
+                        options,
+                        c.qpdf_oh_new_unicode_string(pdf, sentinel.ptr),
+                    );
+                }
+                c.qpdf_oh_replace_key(pdf, annotation, "/Opt", options);
+            }
+
+            try addTextAppearance(allocator, pdf, annotation, field.rect, field.value, field.kind == .choice);
+        } else {
+            replaceKeyName(pdf, annotation, "/V", if (field.checked) "/Yes" else "/Off");
+            replaceKeyName(pdf, annotation, "/DV", if (field.checked) "/Yes" else "/Off");
+            replaceKeyName(pdf, annotation, "/AS", if (field.checked) "/Yes" else "/Off");
+            try addButtonAppearance(allocator, pdf, annotation, field.rect, "/Yes", false);
+        }
+        const widget = c.qpdf_make_indirect_object(pdf, annotation);
+        c.qpdf_oh_append_item(pdf, field_list, widget);
+        appendPageAnnotation(pdf, page, widget);
+    }
+
+    c.qpdf_oh_replace_key(pdf, form, "/Fields", field_list);
+    replaceKeyBool(pdf, form, "/NeedAppearances", false);
+    const resources = c.qpdf_oh_new_dictionary(pdf);
+    const fonts = c.qpdf_oh_new_dictionary(pdf);
+    const helvetica = c.qpdf_oh_new_dictionary(pdf);
+    replaceKeyName(pdf, helvetica, "/Type", "/Font");
+    replaceKeyName(pdf, helvetica, "/Subtype", "/Type1");
+    replaceKeyName(pdf, helvetica, "/BaseFont", "/Helvetica");
+    replaceKeyName(pdf, helvetica, "/Encoding", "/WinAnsiEncoding");
+    c.qpdf_oh_replace_key(pdf, fonts, "/Helv", helvetica);
+    c.qpdf_oh_replace_key(pdf, resources, "/Font", fonts);
+    c.qpdf_oh_replace_key(pdf, form, "/DR", resources);
+    c.qpdf_oh_replace_key(pdf, root, "/AcroForm", c.qpdf_make_indirect_object(pdf, form));
+    try checkError(pdf);
+}
+
 fn addConformanceXmp(allocator: std.mem.Allocator, pdf: c.qpdf_data, info: c.qpdf_oh, conformance: Conformance) !void {
     const title_owned = try infoStringAlloc(allocator, pdf, info, "/Title");
     defer if (title_owned) |value| allocator.free(value);
@@ -258,7 +446,8 @@ fn addConformanceXmp(allocator: std.mem.Allocator, pdf: c.qpdf_data, info: c.qpd
         "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">" ++
         "<rdf:Description rdf:about=\"\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:pdf=\"http://ns.adobe.com/pdf/1.3/\"" ++
         " xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\"" ++
-        " xmlns:pdfaid=\"http://www.aiim.org/pdfa/ns/id/\" xmlns:pdfuaid=\"http://www.aiim.org/pdfua/ns/id/\" " ++
+        " xmlns:pdfaid=\"http://www.aiim.org/pdfa/ns/id/\" xmlns:pdfuaid=\"http://www.aiim.org/pdfua/ns/id/\"" ++
+        " xmlns:pdfxid=\"http://www.npes.org/pdfx/ns/id/\" " ++
         "pdf:Producer=\"zhtml2pdf\" dc:format=\"application/pdf\">");
     try xml.appendSlice(allocator, "<dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">");
     try appendXmlEscaped(&xml, allocator, title);
@@ -289,6 +478,8 @@ fn addConformanceXmp(allocator: std.mem.Allocator, pdf: c.qpdf_data, info: c.qpd
         try xml.appendSlice(allocator, "<pdfaid:part>2</pdfaid:part><pdfaid:conformance>B</pdfaid:conformance>");
     if (needsPdfUa(conformance))
         try xml.appendSlice(allocator, "<pdfuaid:part>1</pdfuaid:part>");
+    if (needsPdfX(conformance))
+        try xml.appendSlice(allocator, "<pdfxid:GTS_PDFXVersion>PDF/X-4</pdfxid:GTS_PDFXVersion><pdfxid:GTS_PDFXConformance>PDF/X-4</pdfxid:GTS_PDFXConformance>");
     try xml.appendSlice(allocator, "</rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end=\"w\"?>");
 
     const metadata = c.qpdf_oh_new_stream(pdf);
@@ -394,6 +585,208 @@ fn replaceKeyString(pdf: c.qpdf_data, object: c.qpdf_oh, key: [*:0]const u8, val
 
 fn replaceKeyBool(pdf: c.qpdf_data, object: c.qpdf_oh, key: [*:0]const u8, value: bool) void {
     c.qpdf_oh_replace_key(pdf, object, key, c.qpdf_oh_new_bool(pdf, @intFromBool(value)));
+}
+
+fn replaceKeyInteger(pdf: c.qpdf_data, object: c.qpdf_oh, key: [*:0]const u8, value: c_int) void {
+    c.qpdf_oh_replace_key(pdf, object, key, c.qpdf_oh_new_integer(pdf, value));
+}
+
+fn replaceKeyUnicodeString(
+    allocator: std.mem.Allocator,
+    pdf: c.qpdf_data,
+    object: c.qpdf_oh,
+    key: [*:0]const u8,
+    value: []const u8,
+) !void {
+    const sentinel = try allocator.dupeSentinel(u8, value, 0);
+    defer allocator.free(sentinel);
+    c.qpdf_oh_replace_key(pdf, object, key, c.qpdf_oh_new_unicode_string(pdf, sentinel.ptr));
+}
+
+fn configureWidget(
+    allocator: std.mem.Allocator,
+    pdf: c.qpdf_data,
+    annotation: c.qpdf_oh,
+    tooltip: []const u8,
+) !void {
+    replaceKeyName(pdf, annotation, "/H", "/N");
+    c.qpdf_oh_replace_key(pdf, annotation, "/Q", c.qpdf_oh_new_integer(pdf, 0));
+    const border = c.qpdf_oh_new_dictionary(pdf);
+    c.qpdf_oh_replace_key(pdf, border, "/W", c.qpdf_oh_new_real_from_double(pdf, 0, 2));
+    replaceKeyName(pdf, border, "/S", "/S");
+    c.qpdf_oh_replace_key(pdf, annotation, "/BS", border);
+    const appearance = c.qpdf_oh_new_dictionary(pdf);
+    const background = c.qpdf_oh_new_array(pdf);
+    inline for (.{ 1.0, 1.0, 1.0 }) |component|
+        c.qpdf_oh_append_item(pdf, background, c.qpdf_oh_new_real_from_double(pdf, component, 2));
+    c.qpdf_oh_replace_key(pdf, appearance, "/BG", background);
+    c.qpdf_oh_replace_key(pdf, annotation, "/MK", appearance);
+    try replaceKeyUnicodeString(allocator, pdf, annotation, "/TU", tooltip);
+}
+
+fn newRectangle(pdf: c.qpdf_data, rect: [4]f64) c.qpdf_oh {
+    const array = c.qpdf_oh_new_array(pdf);
+    for (rect) |value| c.qpdf_oh_append_item(pdf, array, c.qpdf_oh_new_real_from_double(pdf, value, 4));
+    return array;
+}
+
+fn appendPageAnnotation(pdf: c.qpdf_data, page: c.qpdf_oh, annotation: c.qpdf_oh) void {
+    var annotations = c.qpdf_oh_get_key(pdf, page, "/Annots");
+    if (c.qpdf_oh_is_array(pdf, annotations) == 0) {
+        annotations = c.qpdf_oh_new_array(pdf);
+        c.qpdf_oh_replace_key(pdf, page, "/Annots", annotations);
+    }
+    c.qpdf_oh_append_item(pdf, annotations, annotation);
+}
+
+fn addButtonAppearance(
+    allocator: std.mem.Allocator,
+    pdf: c.qpdf_data,
+    annotation: c.qpdf_oh,
+    rect: [4]f64,
+    active_state: [:0]const u8,
+    radio: bool,
+) !void {
+    const width = rect[2] - rect[0];
+    const height = rect[3] - rect[1];
+    const size = @min(width, height);
+    const x = (width - size) / 2;
+    const y = (height - size) / 2;
+    const off_data = try allocator.dupe(u8, "q Q");
+    defer allocator.free(off_data);
+    const on_data = if (radio)
+        try std.fmt.allocPrint(
+            allocator,
+            "q 0.05 0.45 0.5 rg {d:.3} {d:.3} {d:.3} {d:.3} re f Q",
+            .{
+                x + size * 0.36, y + size * 0.36,
+                size * 0.28,     size * 0.28,
+            },
+        )
+    else
+        try std.fmt.allocPrint(
+            allocator,
+            "q 0.05 0.45 0.5 RG 1.5 w {d:.3} {d:.3} m {d:.3} {d:.3} l {d:.3} {d:.3} l S Q",
+            .{
+                x + size * 0.2,
+                y + size * 0.48,
+                x + size * 0.42,
+                y + size * 0.24,
+                x + size * 0.8,
+                y + size * 0.76,
+            },
+        );
+    defer allocator.free(on_data);
+    const off = c.qpdf_oh_new_stream(pdf);
+    configureAppearanceStream(pdf, off, width, height, off_data);
+    const on = c.qpdf_oh_new_stream(pdf);
+    configureAppearanceStream(pdf, on, width, height, on_data);
+    const states = c.qpdf_oh_new_dictionary(pdf);
+    c.qpdf_oh_replace_key(pdf, states, "/Off", off);
+    c.qpdf_oh_replace_key(pdf, states, active_state.ptr, on);
+    const normal = c.qpdf_oh_new_dictionary(pdf);
+    c.qpdf_oh_replace_key(pdf, normal, "/N", states);
+    c.qpdf_oh_replace_key(pdf, annotation, "/AP", normal);
+}
+
+fn addTextAppearance(
+    allocator: std.mem.Allocator,
+    pdf: c.qpdf_data,
+    annotation: c.qpdf_oh,
+    rect: [4]f64,
+    value: []const u8,
+    dropdown: bool,
+) !void {
+    const width = rect[2] - rect[0];
+    const height = rect[3] - rect[1];
+    var escaped: std.ArrayList(u8) = .empty;
+    defer escaped.deinit(allocator);
+    var lines: std.ArrayList([]const u8) = .empty;
+    defer lines.deinit(allocator);
+    var start: usize = 0;
+    for (value, 0..) |byte, index| if (byte == '\n') {
+        try lines.append(allocator, value[start..index]);
+        start = index + 1;
+    };
+    try lines.append(allocator, value[start..]);
+
+    for (lines.items, 0..) |line, index| {
+        if (index != 0) try escaped.appendSlice(allocator, " T* ");
+        try escaped.append(allocator, '(');
+        for (line) |byte| {
+            if (byte == '\\' or byte == '(' or byte == ')') try escaped.append(allocator, '\\');
+            if (byte >= 0x20 and byte <= 0x7e) {
+                try escaped.append(allocator, byte);
+            } else {
+                try escaped.append(allocator, '?');
+            }
+        }
+        try escaped.appendSlice(allocator, ") Tj");
+    }
+    const baseline = @max(5, height - 11);
+    const base_data = try std.fmt.allocPrint(
+        allocator,
+        "q 0.1 0.2 0.25 rg BT /Helv 9 Tf 11 TL 1 0 0 1 5 {d:.3} Tm {s} ET Q",
+        .{ baseline, escaped.items },
+    );
+    const data = if (dropdown) combine: {
+        const arrow = try std.fmt.allocPrint(
+            allocator,
+            "q 0.35 0.48 0.55 RG 1.25 w {d:.3} {d:.3} m {d:.3} {d:.3} l {d:.3} {d:.3} l S Q",
+            .{
+                width - 13,
+                height / 2 + 2,
+                width - 9,
+                height / 2 - 2,
+                width - 5,
+                height / 2 + 2,
+            },
+        );
+        defer allocator.free(arrow);
+        const combined = try std.mem.concat(allocator, u8, &.{ base_data, " ", arrow });
+        allocator.free(base_data);
+        break :combine combined;
+    } else base_data;
+    defer allocator.free(data);
+    const stream = c.qpdf_oh_new_stream(pdf);
+    configureAppearanceStream(pdf, stream, width, height, data);
+    const dict = c.qpdf_oh_get_dict(pdf, stream);
+    const resources = c.qpdf_oh_new_dictionary(pdf);
+    const fonts = c.qpdf_oh_new_dictionary(pdf);
+    const helvetica = c.qpdf_oh_new_dictionary(pdf);
+    replaceKeyName(pdf, helvetica, "/Type", "/Font");
+    replaceKeyName(pdf, helvetica, "/Subtype", "/Type1");
+    replaceKeyName(pdf, helvetica, "/BaseFont", "/Helvetica");
+    replaceKeyName(pdf, helvetica, "/Encoding", "/WinAnsiEncoding");
+    c.qpdf_oh_replace_key(pdf, fonts, "/Helv", helvetica);
+    c.qpdf_oh_replace_key(pdf, resources, "/Font", fonts);
+    c.qpdf_oh_replace_key(pdf, dict, "/Resources", resources);
+    const appearance = c.qpdf_oh_new_dictionary(pdf);
+    c.qpdf_oh_replace_key(pdf, appearance, "/N", stream);
+    c.qpdf_oh_replace_key(pdf, annotation, "/AP", appearance);
+}
+
+fn configureAppearanceStream(pdf: c.qpdf_data, stream: c.qpdf_oh, width: f64, height: f64, data: []const u8) void {
+    const dict = c.qpdf_oh_get_dict(pdf, stream);
+    replaceKeyName(pdf, dict, "/Type", "/XObject");
+    replaceKeyName(pdf, dict, "/Subtype", "/Form");
+    c.qpdf_oh_replace_key(pdf, dict, "/BBox", newRectangle(pdf, .{ 0, 0, width, height }));
+    c.qpdf_oh_replace_stream_data(
+        pdf,
+        stream,
+        @ptrCast(data.ptr),
+        data.len,
+        c.qpdf_oh_new_null(pdf),
+        c.qpdf_oh_new_null(pdf),
+    );
+}
+
+fn cloneArray(pdf: c.qpdf_data, source: c.qpdf_oh) c.qpdf_oh {
+    const copy = c.qpdf_oh_new_array(pdf);
+    const count = c.qpdf_oh_get_array_n_items(pdf, source);
+    for (0..@intCast(count)) |index|
+        c.qpdf_oh_append_item(pdf, copy, c.qpdf_oh_get_array_item(pdf, source, @intCast(index)));
+    return copy;
 }
 
 fn reportWarnings(pdf: c.qpdf_data) void {

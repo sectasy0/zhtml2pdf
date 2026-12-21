@@ -4,6 +4,7 @@ const embedded_worker = @import("embedded_worker");
 const base64 = @import("base64.zig");
 pub const file_io = @import("file_io.zig");
 pub const images = @import("images.zig");
+pub const barcodes = @import("barcodes.zig");
 const temporary = @import("temporary.zig");
 const loom = @import("loom/loom.zig");
 const webkit = @import("webkit.zig");
@@ -436,6 +437,7 @@ pub fn renderTrustedWithPdfFeaturesForTesting(
             error.InvalidTableSpan,
             error.TableSpanTooTall,
             error.InvalidRendererOptions,
+            error.InvalidFormField,
             => std.log.warn("zhtml2pdf-fast: rejected input: {s}", .{@errorName(err)}),
             else => std.log.err("zhtml2pdf-fast: unable to render PDF: {s}", .{@errorName(err)}),
         }
@@ -446,6 +448,7 @@ pub fn renderTrustedWithPdfFeaturesForTesting(
     var write_options = settings.pdfWriteOptions();
     write_options.features = pdf_features;
     write_options.language = diagnostics.language[0..diagnostics.language_len];
+    write_options.form_fields = diagnostics.form_fields;
     if (pdf_features.conformance == .pdfua_1 or pdf_features.conformance == .pdfa_2b_pdfua_1) {
         write_options.image_alternatives = diagnostics.image_alternatives;
         keep_lock = readPdf(output.path, write_options);

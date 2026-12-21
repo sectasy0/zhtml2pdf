@@ -10,7 +10,7 @@ public enum Compression { Preserve, Compress, Uncompressed }
 public enum ObjectStreams { Preserve, Disable, Generate }
 public enum Encryption { None, Aes256 }
 public enum Printing { Full, LowResolution, None }
-public enum Conformance { None, PdfA2B, PdfUa1, PdfA2BPdfUa1 }
+public enum Conformance { None, PdfA2B, PdfUa1, PdfA2BPdfUa1, PdfX4 }
 
 public sealed class PdfOptions
 {

@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Interactive PDF form feature preview</title>
+  <style>
+    @page { size: A4; margin: 13mm 15mm; }
+    * { box-sizing: border-box; }
+    body { margin: 0; color: #183149; font: 9pt Arial, sans-serif; line-height: 1.4; }
+    h1, h2, h3, p { margin-top: 0; }
+    h1 { margin-bottom: 7pt; font-size: 25pt; letter-spacing: -.5pt; }
+    h2 { margin-bottom: 9pt; color: #087f8c; font-size: 15pt; }
+    h3 { margin-bottom: 4pt; font-size: 10pt; }
+    .topline { display: flex; justify-content: space-between; align-items: center; padding-bottom: 8pt; border-bottom: 1px solid #c9dce1; color: #647b87; font-size: 7pt; letter-spacing: .7pt; text-transform: uppercase; }
+    .hero { display: grid; grid-template-columns: 1.35fr .65fr; gap: 16pt; margin: 14pt 0; padding: 18pt; border-radius: 9pt; background: #102f45; color: white; }
+    .hero p { max-width: 360pt; margin-bottom: 0; color: #d8ebed; }
+    .hero-stat { align-self: end; padding: 10pt; border: 1px solid #62818e; border-radius: 6pt; text-align: center; }
+    .hero-stat b { display: block; color: #9ce2dc; font-size: 24pt; }
+    .hero-stat span { font-size: 7pt; letter-spacing: .8pt; text-transform: uppercase; }
+    .intro-grid, .columns { display: grid; grid-template-columns: 1fr 1fr; gap: 11pt; }
+    .panel { padding: 11pt; border: 1px solid #d5e3e7; border-top: 3pt solid #087f8c; border-radius: 6pt; background: #f8fbfb; }
+    .panel p, .note { color: #5d7480; font-size: 8pt; }
+    .form-block { margin-top: 12pt; padding: 14pt; border: 1px solid #d3e1e5; border-radius: 7pt; background: white; }
+    .field { margin-bottom: 10pt; }
+    .field:last-child { margin-bottom: 0; }
+    label { display: block; margin-bottom: 3pt; color: #294a5c; font-size: 7.5pt; font-weight: 700; letter-spacing: .2pt; }
+    input, textarea, select { display: block; width: 100%; height: 24pt; padding: 5pt 7pt; border: 1px solid #95adb7; border-radius: 3pt; color: #183149; background: #fff; font: 8.5pt Arial, sans-serif; }
+    textarea { height: 56pt; }
+    .readonly { color: #617681; background: #edf3f5; }
+    .choice-row { display: grid; grid-template-columns: 18pt 1fr; gap: 6pt; align-items: center; margin: 7pt 0; }
+    input[type="checkbox"], input[type="radio"] { display: inline-block; width: 14pt; height: 14pt; padding: 0; border-radius: 2pt; }
+    input[type="radio"] { border-radius: 7pt; }
+    .choice-row span { font-size: 8.5pt; }
+    .page-two { page-break-before: always; padding-top: 3pt; }
+    .check-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 11pt; margin: 12pt 0; }
+    .check-card { min-height: 130pt; padding: 11pt; border: 1px solid #d6e4e8; border-radius: 6pt; }
+    .check-card h3 { padding-bottom: 5pt; border-bottom: 1px solid #dce8eb; }
+    .footer-note { margin-top: 13pt; padding: 10pt 12pt; border-left: 4pt solid #e48b35; background: #fff6e9; color: #79501f; }
+    footer { margin-top: 13pt; padding-top: 7pt; border-top: 1px solid #c9dce1; color: #718591; font-size: 6.8pt; }
+  </style>
+</head>
+<body>
+  <header class="topline"><span>NORTHSTAR / INTERACTIVE PDF</span><span>FEATURE PREVIEW · 01</span></header>
+  <section class="hero">
+    <div>
+      <h1>Fillable PDF, written as HTML.</h1>
+      <p>Native AcroForm widgets retain their values, names, choices and geometry after the Loom document is finalized.</p>
+    </div>
+    <div class="hero-stat"><b>6</b><span>control types</span></div>
+  </section>
+
+  <section class="intro-grid">
+    <article class="panel"><h2>Text and choices</h2><p>Text inputs, multiline notes and select controls become PDF fields with current values and available options.</p></article>
+    <article class="panel"><h2>Decisions and groups</h2><p>Checkboxes remain independent. Radio controls sharing one name become a single interactive field group.</p></article>
+  </section>
+
+  <section class="form-block">
+    <h2>Print order request</h2>
+    <div class="columns">
+      <div>
+        <div class="field">
+          <label for="reference">Order reference · required</label>
+          <input id="reference" name="reference" value="ORD-2026-042" required>
+        </div>
+        <div class="field">
+          <label for="company">Company</label>
+          <input id="company" name="company" value="Northstar Paperworks">
+        </div>
+        <div class="field">
+          <label for="paper-stock">Paper stock · choice field</label>
+          <select id="paper-stock" name="paper_stock">
+            <option>120 gsm uncoated</option>
+            <option selected>170 gsm silk</option>
+            <option>250 gsm recycled</option>
+          </select>
+        </div>
+      </div>
+      <div>
+        <div class="field">
+          <label for="contact">Prepared by</label>
+          <input id="contact" name="prepared_by" value="P. Markiewicz">
+        </div>
+        <div class="field">
+          <label for="locked-code">Job code · read-only</label>
+          <input class="readonly" id="locked-code" name="job_code" value="PRESS-17B" readonly>
+        </div>
+        <div class="field">
+          <label for="notes">Production notes · multiline</label>
+          <textarea id="notes" name="notes">Keep artwork inside the trim area.
+Approve a contract proof before output.</textarea>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <footer>FORM PREVIEW / PAGE 1 · CSS sizing controls widget rectangles</footer>
+
+  <section class="page-two">
+    <header class="topline"><span>NORTHSTAR / INTERACTIVE PDF</span><span>FIELD BEHAVIOR · 02</span></header>
+    <h1>Selections survive PDF export.</h1>
+    <p class="note">The visible state is painted by Loom and the same data is copied into AcroForm dictionaries.</p>
+
+    <section class="check-grid">
+      <article class="check-card">
+        <h3>Independent checkboxes</h3>
+        <div class="choice-row"><input type="checkbox" name="contract_proof" checked><span>Contract proof approved</span></div>
+        <div class="choice-row"><input type="checkbox" name="bleed_checked" checked><span>3 mm bleed checked</span></div>
+        <div class="choice-row"><input type="checkbox" name="spot_colours"><span>Spot colours requested</span></div>
+      </article>
+      <article class="check-card">
+        <h3>Radio group: finish</h3>
+        <div class="choice-row"><input type="radio" name="finish" value="matte" checked><span>Matte lamination</span></div>
+        <div class="choice-row"><input type="radio" name="finish" value="gloss"><span>Gloss lamination</span></div>
+        <div class="choice-row"><input type="radio" name="finish" value="soft-touch"><span>Soft-touch finish</span></div>
+      </article>
+    </section>
+
+    <section class="columns">
+      <article class="panel">
+        <h2>Delivery method</h2>
+        <div class="choice-row"><input type="radio" name="delivery" value="courier" checked><span>Courier</span></div>
+        <div class="choice-row"><input type="radio" name="delivery" value="pickup"><span>Pickup at print shop</span></div>
+      </article>
+      <article class="panel">
+        <h2>Final authorization</h2>
+        <label for="approval-name">Authorized by</label>
+        <input id="approval-name" name="authorized_by" value="Operations manager">
+        <div class="choice-row"><input type="checkbox" name="release_to_print" required><span>Release to print</span></div>
+      </article>
+    </section>
+
+    <p class="footer-note"><b>Preflight boundary:</b> interactive controls are available in ordinary PDF output. PDF/A, PDF/UA and PDF/X profiles reject them until appearance streams and profile-specific accessibility/prepress semantics are fully implemented.</p>
+    <footer>FORM PREVIEW / PAGE 2 · 13 fields and 16 widget annotations</footer>
+  </section>
+</body>
+</html>

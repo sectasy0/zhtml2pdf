@@ -185,15 +185,20 @@ that an error includes a result object.
 | `WORKER_FAILED` | Worker launch/termination did not produce an expected report |
 | `INTERNAL_ERROR` | Other supervisory/internal failure |
 
-### PDF/A and PDF/UA
+### PDF/A, PDF/UA and PDF/X
 
 `zhtml2pdf_pdf_features.conformance` selects `ZHTML2PDF_CONFORMANCE_PDFA_2B`,
-`ZHTML2PDF_CONFORMANCE_PDFUA_1`, or
-`ZHTML2PDF_CONFORMANCE_PDFA_2B_PDFUA_1`. PDF/UA mapping requires `<html lang>`,
+`ZHTML2PDF_CONFORMANCE_PDFUA_1`,
+`ZHTML2PDF_CONFORMANCE_PDFA_2B_PDFUA_1`, or
+`ZHTML2PDF_CONFORMANCE_PDFX_4`. PDF/UA mapping requires `<html lang>`,
 a meaningful HTML title and `alt` text on informative images; decorative images
-must use `alt=""` or `role="presentation"`. PDF/A does not allow encryption.
-See [PDF/A-2b and PDF/UA-1](rendering.md#pdfa-2b-and-pdfua-1) for the structural
-and validation limits.
+must use `alt=""` or `role="presentation"`. PDF/A and PDF/X do not allow
+encryption. PDF/X-4 requires PDF 1.6/AUTO, while PDF/A/PDF/UA require 1.7/AUTO.
+See [PDF/A-2b and PDF/UA-1](rendering.md#pdfa-2b-and-pdfua-1) and
+[PDF/X-4](rendering.md#pdfx-4) for structural and validation limits.
+
+Named HTML form controls are converted to AcroForm widgets for ordinary,
+unprofiled output. Conformance modes reject interactive forms.
 
 Names in the header have the `ZHTML2PDF_` prefix. Use
 `zhtml2pdf_result_message()` for available diagnostics; do not treat a failure

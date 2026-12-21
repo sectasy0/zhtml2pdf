@@ -30,6 +30,7 @@ const ZHTML2PDF_CONFORMANCE_NONE = 0;
 const ZHTML2PDF_CONFORMANCE_PDFA_2B = 1;
 const ZHTML2PDF_CONFORMANCE_PDFUA_1 = 2;
 const ZHTML2PDF_CONFORMANCE_PDFA_2B_PDFUA_1 = 3;
+const ZHTML2PDF_CONFORMANCE_PDFX_4 = 4;
 
 const ZHTML2PDF_TYPES = '
 typedef struct {
@@ -214,7 +215,7 @@ class Converter {
   private const ENUM_RANGES = [
     'paper' => [0, 5], 'orientation' => [0, 2], 'pdf_version' => [0, 5],
     'compression' => [0, 2], 'object_streams' => [0, 2],
-    'encryption' => [0, 1], 'printing' => [0, 2], 'conformance' => [0, 3],
+    'encryption' => [0, 1], 'printing' => [0, 2], 'conformance' => [0, 4],
   ];
   private const LIMIT_RANGES = [
     'max_input_bytes' => [1, 33554432],
@@ -525,8 +526,9 @@ class Converter {
     if (in_array($features->conformance, [
       ZHTML2PDF_CONFORMANCE_PDFA_2B,
       ZHTML2PDF_CONFORMANCE_PDFA_2B_PDFUA_1,
+      ZHTML2PDF_CONFORMANCE_PDFX_4,
     ], true) && $features->encryption !== ZHTML2PDF_ENCRYPTION_NONE) {
-      throw new InvalidArgumentException('PDF/A-2b does not allow encryption');
+      throw new InvalidArgumentException('PDF/A and PDF/X do not allow encryption');
     }
     if ($features->encryption === 0) {
       if (!FFI::isNull($features->user_password) || !FFI::isNull($features->owner_password) ||

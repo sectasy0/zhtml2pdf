@@ -12,6 +12,7 @@ RUN apt-get update \
         libqpdf29t64 \
         librsvg2-2 \
         libxml2 \
+        libzint2.13 \
     && rm -rf /var/lib/apt/lists \
     && useradd --create-home --uid 10001 renderer
 
@@ -29,6 +30,7 @@ RUN apt-get update \
         libqpdf-dev \
         librsvg2-dev \
         libxml2-dev \
+        libzint-dev \
         pkg-config \
         xz-utils \
     && rm -rf /var/lib/apt/lists

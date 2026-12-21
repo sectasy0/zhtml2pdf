@@ -114,7 +114,8 @@ typedef enum {
     ZHTML2PDF_CONFORMANCE_NONE = 0,
     ZHTML2PDF_CONFORMANCE_PDFA_2B = 1,
     ZHTML2PDF_CONFORMANCE_PDFUA_1 = 2,
-    ZHTML2PDF_CONFORMANCE_PDFA_2B_PDFUA_1 = 3
+    ZHTML2PDF_CONFORMANCE_PDFA_2B_PDFUA_1 = 3,
+    ZHTML2PDF_CONFORMANCE_PDFX_4 = 4
 } zhtml2pdf_conformance;
 
 /* Separate from pdf_options to preserve its ABI. Initialize with the sized
@@ -122,7 +123,8 @@ typedef enum {
  * distinct and nonempty; Unicode password normalization is not implemented.
  * AES-256/R6 requires PDF 1.7 extension 8 or 2.0; AUTO selects 2.0.
  * Permissions require encryption and depend on reader enforcement.
- * PDF/A-2b and PDF/UA-1 require PDF 1.7/AUTO; PDF/A forbids encryption. */
+ * PDF/A-2b and PDF/UA-1 require PDF 1.7/AUTO; PDF/X-4 requires PDF 1.6/AUTO.
+ * PDF/A and PDF/X forbid encryption. */
 typedef struct {
     size_t struct_size;
     unsigned int abi_version;

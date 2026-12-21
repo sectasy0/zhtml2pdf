@@ -1,0 +1,678 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>All cross-platform barcode and QR symbologies</title>
+  <style>
+    @page { size: A4 landscape; margin: 9mm; }
+    * { box-sizing: border-box; }
+    body { margin: 0; color: #183149; font: 8pt Arial, sans-serif; }
+    .sheet { break-after: page; }
+    .sheet:last-child { break-after: auto; }
+    .page-head { display: flex; justify-content: space-between; align-items: end; min-height: 34pt; margin-bottom: 7pt; padding-bottom: 5pt; border-bottom: 2pt solid #087f8c; }
+    h1 { margin: 0; font-size: 17pt; letter-spacing: -.3pt; }
+    .page-head p { margin: 0; color: #607482; font-size: 7pt; text-align: right; }
+    .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7pt; }
+    .card { min-width: 0; min-height: 103pt; padding: 7pt; border: 1px solid #cfe1e5; border-top: 3pt solid #087f8c; border-radius: 5pt; background: #f8fbfb; break-inside: avoid; }
+    .kind { display: block; margin-bottom: 2pt; color: #087f8c; font-size: 6pt; letter-spacing: .7pt; text-transform: uppercase; }
+    h2 { margin: 0; font-size: 9pt; line-height: 1.15; }
+    .barcode { margin: 7pt auto 4pt; color: #102f45; }
+    .linear { width: 160pt; height: 34pt; }
+    .matrix { width: 58pt; height: 58pt; }
+    .caption { margin: 3pt 0 0; color: #607482; font-size: 5.8pt; line-height: 1.15; text-align: center; }
+    code { color: #274d62; font-size: 5.8pt; }
+  </style>
+</head>
+<body>
+  <section class="sheet">
+    <header class="page-head">
+      <h1>Native barcode and QR catalogue.</h1>
+      <p>Page 1 of 7<br>99 Zint symbologies · 1–16</p>
+    </header>
+    <main class="grid">
+      <article class="card">
+        <span class="kind">Zint 1 · linear / stacked</span>
+        <h2>Code11</h2>
+        <div class="barcode barcode-id-1 linear" data-value="1234567890" data-hrt="false" data-alt="CODE11 sample" ></div>
+        <p class="caption"><code>1234567890</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 2 · linear / stacked</span>
+        <h2>2 Of 5 Standard</h2>
+        <div class="barcode barcode-id-2 linear" data-value="1234567890" data-hrt="false" data-alt="C25STANDARD sample" ></div>
+        <p class="caption"><code>1234567890</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 3 · linear / stacked</span>
+        <h2>2 Of 5 Inter</h2>
+        <div class="barcode barcode-id-3 linear" data-value="1234567890" data-hrt="false" data-alt="C25INTER sample" ></div>
+        <p class="caption"><code>1234567890</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 4 · linear / stacked</span>
+        <h2>2 Of 5 Iata</h2>
+        <div class="barcode barcode-id-4 linear" data-value="1234567890" data-hrt="false" data-alt="C25IATA sample" ></div>
+        <p class="caption"><code>1234567890</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 6 · linear / stacked</span>
+        <h2>2 Of 5 Logic</h2>
+        <div class="barcode barcode-id-6 linear" data-value="1234567890" data-hrt="false" data-alt="C25LOGIC sample" ></div>
+        <p class="caption"><code>1234567890</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 7 · linear / stacked</span>
+        <h2>2 Of 5 Ind</h2>
+        <div class="barcode barcode-id-7 linear" data-value="1234567890" data-hrt="false" data-alt="C25IND sample" ></div>
+        <p class="caption"><code>1234567890</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 8 · linear / stacked</span>
+        <h2>Code39</h2>
+        <div class="barcode barcode-id-8 linear" data-value="1234567890" data-hrt="false" data-alt="CODE39 sample" ></div>
+        <p class="caption"><code>1234567890</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 9 · linear / stacked</span>
+        <h2>Excode39</h2>
+        <div class="barcode barcode-id-9 linear" data-value="1234567890" data-hrt="false" data-alt="EXCODE39 sample" ></div>
+        <p class="caption"><code>1234567890</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 13 · linear / stacked</span>
+        <h2>EAN</h2>
+        <div class="barcode barcode-id-13 linear" data-value="590123412345" data-hrt="false" data-alt="EAN sample" ></div>
+        <p class="caption"><code>590123412345</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 14 · linear / stacked</span>
+        <h2>EAN with check digit</h2>
+        <div class="barcode barcode-id-14 linear" data-value="5901234123457" data-hrt="false" data-alt="EAN with check digit sample" ></div>
+        <p class="caption"><code>5901234123457</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 16 · linear / stacked</span>
+        <h2>Gs1 128</h2>
+        <div class="barcode barcode-id-16 linear" data-value="[01]12345678901231" data-hrt="false" data-alt="GS1 128 sample" data-gs1="true"></div>
+        <p class="caption"><code>[01]12345678901231</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 18 · linear / stacked</span>
+        <h2>Codabar</h2>
+        <div class="barcode barcode-id-18 linear" data-value="A1234567890B" data-hrt="false" data-alt="CODABAR sample" ></div>
+        <p class="caption"><code>A1234567890B</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 20 · linear / stacked</span>
+        <h2>Code128</h2>
+        <div class="barcode barcode-id-20 linear" data-value="1234567890" data-hrt="false" data-alt="CODE128 sample" ></div>
+        <p class="caption"><code>1234567890</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 21 · linear / stacked</span>
+        <h2>Dpleit</h2>
+        <div class="barcode barcode-id-21 linear" data-value="1234567890" data-hrt="false" data-alt="DPLEIT sample" ></div>
+        <p class="caption"><code>1234567890</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 22 · linear / stacked</span>
+        <h2>Dpident</h2>
+        <div class="barcode barcode-id-22 linear" data-value="1234567890" data-hrt="false" data-alt="DPIDENT sample" ></div>
+        <p class="caption"><code>1234567890</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 23 · linear / stacked</span>
+        <h2>Code16K</h2>
+        <div class="barcode barcode-id-23 linear" data-value="1234567890" data-hrt="false" data-alt="CODE16K sample" ></div>
+        <p class="caption"><code>1234567890</code></p>
+      </article>
+    </main>
+  </section>
+  <section class="sheet">
+    <header class="page-head">
+      <h1>Native barcode and QR catalogue.</h1>
+      <p>Page 2 of 7<br>99 Zint symbologies · 17–32</p>
+    </header>
+    <main class="grid">
+      <article class="card">
+        <span class="kind">Zint 24 · linear / stacked</span>
+        <h2>Code49</h2>
+        <div class="barcode barcode-id-24 linear" data-value="ABC123" data-hrt="false" data-alt="CODE49 sample" ></div>
+        <p class="caption"><code>ABC123</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 25 · linear / stacked</span>
+        <h2>Code93</h2>
+        <div class="barcode barcode-id-25 linear" data-value="CODE93" data-hrt="false" data-alt="CODE93 sample" ></div>
+        <p class="caption"><code>CODE93</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 28 · linear / stacked</span>
+        <h2>Flat</h2>
+        <div class="barcode barcode-id-28 linear" data-value="1234567890" data-hrt="false" data-alt="FLAT sample" ></div>
+        <p class="caption"><code>1234567890</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 29 · linear / stacked</span>
+        <h2>Databar  Omn</h2>
+        <div class="barcode barcode-id-29 linear" data-value="1234567890123" data-hrt="false" data-alt="DBAR OMN sample" ></div>
+        <p class="caption"><code>1234567890123</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 30 · linear / stacked</span>
+        <h2>Databar  Ltd</h2>
+        <div class="barcode barcode-id-30 linear" data-value="1234567890123" data-hrt="false" data-alt="DBAR LTD sample" ></div>
+        <p class="caption"><code>1234567890123</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 31 · linear / stacked</span>
+        <h2>Databar  Exp</h2>
+        <div class="barcode barcode-id-31 linear" data-value="[01]12345678901231" data-hrt="false" data-alt="DBAR EXP sample" data-gs1="true"></div>
+        <p class="caption"><code>[01]12345678901231</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 32 · linear / stacked</span>
+        <h2>Telepen</h2>
+        <div class="barcode barcode-id-32 linear" data-value="1234567890" data-hrt="false" data-alt="TELEPEN sample" ></div>
+        <p class="caption"><code>1234567890</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 34 · linear / stacked</span>
+        <h2>UPCa</h2>
+        <div class="barcode barcode-id-34 linear" data-value="01234567890" data-hrt="false" data-alt="UPCA sample" ></div>
+        <p class="caption"><code>01234567890</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 35 · linear / stacked</span>
+        <h2>UPCa Chk</h2>
+        <div class="barcode barcode-id-35 linear" data-value="012345678905" data-hrt="false" data-alt="UPCA CHK sample" ></div>
+        <p class="caption"><code>012345678905</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 37 · linear / stacked</span>
+        <h2>UPCe</h2>
+        <div class="barcode barcode-id-37 linear" data-value="0123456" data-hrt="false" data-alt="UPCE sample" ></div>
+        <p class="caption"><code>0123456</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 38 · linear / stacked</span>
+        <h2>UPCe Chk</h2>
+        <div class="barcode barcode-id-38 linear" data-value="01234565" data-hrt="false" data-alt="UPCE CHK sample" ></div>
+        <p class="caption"><code>01234565</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 40 · linear / stacked</span>
+        <h2>Postnet</h2>
+        <div class="barcode barcode-id-40 linear" data-value="1234567890" data-hrt="false" data-alt="POSTNET sample" ></div>
+        <p class="caption"><code>1234567890</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 47 · linear / stacked</span>
+        <h2>Msi Plessey</h2>
+        <div class="barcode barcode-id-47 linear" data-value="1234567890" data-hrt="false" data-alt="MSI PLESSEY sample" ></div>
+        <p class="caption"><code>1234567890</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 49 · linear / stacked</span>
+        <h2>Fim</h2>
+        <div class="barcode barcode-id-49 linear" data-value="A" data-hrt="false" data-alt="FIM sample" ></div>
+        <p class="caption"><code>A</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 50 · linear / stacked</span>
+        <h2>Logmars</h2>
+        <div class="barcode barcode-id-50 linear" data-value="1234567890" data-hrt="false" data-alt="LOGMARS sample" ></div>
+        <p class="caption"><code>1234567890</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 51 · linear / stacked</span>
+        <h2>Pharma</h2>
+        <div class="barcode barcode-id-51 linear" data-value="12345" data-hrt="false" data-alt="PHARMA sample" ></div>
+        <p class="caption"><code>12345</code></p>
+      </article>
+    </main>
+  </section>
+  <section class="sheet">
+    <header class="page-head">
+      <h1>Native barcode and QR catalogue.</h1>
+      <p>Page 3 of 7<br>99 Zint symbologies · 33–48</p>
+    </header>
+    <main class="grid">
+      <article class="card">
+        <span class="kind">Zint 52 · linear / stacked</span>
+        <h2>Pzn</h2>
+        <div class="barcode barcode-id-52 linear" data-value="1234567" data-hrt="false" data-alt="PZN sample" ></div>
+        <p class="caption"><code>1234567</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 53 · linear / stacked</span>
+        <h2>Pharma Two</h2>
+        <div class="barcode barcode-id-53 linear" data-value="123456" data-hrt="false" data-alt="PHARMA TWO sample" ></div>
+        <p class="caption"><code>123456</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 54 · linear / stacked</span>
+        <h2>Cepnet</h2>
+        <div class="barcode barcode-id-54 linear" data-value="1234567890" data-hrt="false" data-alt="CEPNET sample" ></div>
+        <p class="caption"><code>1234567890</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 55 · matrix / 2D</span>
+        <h2>PDF417</h2>
+        <div class="barcode barcode-id-55 matrix" data-value="1234567890" data-hrt="false" data-alt="PDF417 sample" ></div>
+        <p class="caption"><code>1234567890</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 56 · matrix / 2D</span>
+        <h2>Compact PDF417</h2>
+        <div class="barcode barcode-id-56 matrix" data-value="1234567890" data-hrt="false" data-alt="PDF417COMP sample" ></div>
+        <p class="caption"><code>1234567890</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 57 · matrix / 2D</span>
+        <h2>MaxiCode</h2>
+        <div class="barcode barcode-id-57 matrix" data-value="PACKAGE 12345" data-hrt="false" data-alt="MAXICODE sample" data-primary="000840012345" data-option-2="2"></div>
+        <p class="caption"><code>PACKAGE 12345</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 58 · matrix / 2D</span>
+        <h2>QR Code</h2>
+        <div class="barcode barcode-id-58 matrix" data-value="1234567890" data-hrt="false" data-alt="QRCODE sample" ></div>
+        <p class="caption"><code>1234567890</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 60 · linear / stacked</span>
+        <h2>Code128Ab</h2>
+        <div class="barcode barcode-id-60 linear" data-value="1234567890" data-hrt="false" data-alt="CODE128AB sample" ></div>
+        <p class="caption"><code>1234567890</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 63 · linear / stacked</span>
+        <h2>Auspost</h2>
+        <div class="barcode barcode-id-63 linear" data-value="12345678" data-hrt="false" data-alt="AUSPOST sample" ></div>
+        <p class="caption"><code>12345678</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 66 · linear / stacked</span>
+        <h2>Ausreply</h2>
+        <div class="barcode barcode-id-66 linear" data-value="12345678" data-hrt="false" data-alt="AUSREPLY sample" ></div>
+        <p class="caption"><code>12345678</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 67 · linear / stacked</span>
+        <h2>Ausroute</h2>
+        <div class="barcode barcode-id-67 linear" data-value="12345678" data-hrt="false" data-alt="AUSROUTE sample" ></div>
+        <p class="caption"><code>12345678</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 68 · linear / stacked</span>
+        <h2>Ausredirect</h2>
+        <div class="barcode barcode-id-68 linear" data-value="12345678" data-hrt="false" data-alt="AUSREDIRECT sample" ></div>
+        <p class="caption"><code>12345678</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 69 · linear / stacked</span>
+        <h2>ISBN</h2>
+        <div class="barcode barcode-id-69 linear" data-value="0306406152" data-hrt="false" data-alt="ISBNX sample" ></div>
+        <p class="caption"><code>0306406152</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 70 · linear / stacked</span>
+        <h2>Rm4Scomposite</h2>
+        <div class="barcode barcode-id-70 linear" data-value="1234567890" data-hrt="false" data-alt="RM4SCC sample" ></div>
+        <p class="caption"><code>1234567890</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 71 · matrix / 2D</span>
+        <h2>Data Matrix</h2>
+        <div class="barcode barcode-id-71 matrix" data-value="1234567890" data-hrt="false" data-alt="DATAMATRIX sample" ></div>
+        <p class="caption"><code>1234567890</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 72 · linear / stacked</span>
+        <h2>EAN14</h2>
+        <div class="barcode barcode-id-72 linear" data-value="1234567890" data-hrt="false" data-alt="EAN14 sample" ></div>
+        <p class="caption"><code>1234567890</code></p>
+      </article>
+    </main>
+  </section>
+  <section class="sheet">
+    <header class="page-head">
+      <h1>Native barcode and QR catalogue.</h1>
+      <p>Page 4 of 7<br>99 Zint symbologies · 49–64</p>
+    </header>
+    <main class="grid">
+      <article class="card">
+        <span class="kind">Zint 73 · linear / stacked</span>
+        <h2>Vin</h2>
+        <div class="barcode barcode-id-73 linear" data-value="1HGCM82633A004352" data-hrt="false" data-alt="VIN sample" ></div>
+        <p class="caption"><code>1HGCM82633A004352</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 74 · matrix / 2D</span>
+        <h2>Codablockf</h2>
+        <div class="barcode barcode-id-74 matrix" data-value="1234567890" data-hrt="false" data-alt="CODABLOCKF sample" ></div>
+        <p class="caption"><code>1234567890</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 75 · linear / stacked</span>
+        <h2>Nve18</h2>
+        <div class="barcode barcode-id-75 linear" data-value="00123456789012345" data-hrt="false" data-alt="NVE18 sample" ></div>
+        <p class="caption"><code>00123456789012345</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 76 · linear / stacked</span>
+        <h2>Japanpost</h2>
+        <div class="barcode barcode-id-76 linear" data-value="1234567-1" data-hrt="false" data-alt="JAPANPOST sample" ></div>
+        <p class="caption"><code>1234567-1</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 77 · linear / stacked</span>
+        <h2>Koreapost</h2>
+        <div class="barcode barcode-id-77 linear" data-value="123456" data-hrt="false" data-alt="KOREAPOST sample" ></div>
+        <p class="caption"><code>123456</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 79 · matrix / 2D</span>
+        <h2>Databar  Stk</h2>
+        <div class="barcode barcode-id-79 matrix" data-value="1234567890123" data-hrt="false" data-alt="DBAR STK sample" ></div>
+        <p class="caption"><code>1234567890123</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 80 · matrix / 2D</span>
+        <h2>Databar  Omnstk</h2>
+        <div class="barcode barcode-id-80 matrix" data-value="1234567890123" data-hrt="false" data-alt="DBAR OMNSTK sample" ></div>
+        <p class="caption"><code>1234567890123</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 81 · matrix / 2D</span>
+        <h2>Databar  Expstk</h2>
+        <div class="barcode barcode-id-81 matrix" data-value="[01]12345678901231" data-hrt="false" data-alt="DBAR EXPSTK sample" data-gs1="true"></div>
+        <p class="caption"><code>[01]12345678901231</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 82 · linear / stacked</span>
+        <h2>Planet</h2>
+        <div class="barcode barcode-id-82 linear" data-value="1234567890" data-hrt="false" data-alt="PLANET sample" ></div>
+        <p class="caption"><code>1234567890</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 84 · matrix / 2D</span>
+        <h2>MicroPDF417</h2>
+        <div class="barcode barcode-id-84 matrix" data-value="1234567890" data-hrt="false" data-alt="MICROPDF417 sample" ></div>
+        <p class="caption"><code>1234567890</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 85 · linear / stacked</span>
+        <h2>USPS Intelligent Mail</h2>
+        <div class="barcode barcode-id-85 linear" data-value="01234567890123456789" data-hrt="false" data-alt="USPS IMAIL sample" ></div>
+        <p class="caption"><code>01234567890123456789</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 86 · linear / stacked</span>
+        <h2>Plessey</h2>
+        <div class="barcode barcode-id-86 linear" data-value="1234567890" data-hrt="false" data-alt="PLESSEY sample" ></div>
+        <p class="caption"><code>1234567890</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 87 · linear / stacked</span>
+        <h2>Telepen Num</h2>
+        <div class="barcode barcode-id-87 linear" data-value="1234567890" data-hrt="false" data-alt="TELEPEN NUM sample" ></div>
+        <p class="caption"><code>1234567890</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 89 · linear / stacked</span>
+        <h2>Itf14</h2>
+        <div class="barcode barcode-id-89 linear" data-value="1234567890123" data-hrt="false" data-alt="ITF14 sample" ></div>
+        <p class="caption"><code>1234567890123</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 90 · linear / stacked</span>
+        <h2>Kix</h2>
+        <div class="barcode barcode-id-90 linear" data-value="1234AB" data-hrt="false" data-alt="KIX sample" ></div>
+        <p class="caption"><code>1234AB</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 92 · matrix / 2D</span>
+        <h2>Aztec</h2>
+        <div class="barcode barcode-id-92 matrix" data-value="1234567890" data-hrt="false" data-alt="AZTEC sample" ></div>
+        <p class="caption"><code>1234567890</code></p>
+      </article>
+    </main>
+  </section>
+  <section class="sheet">
+    <header class="page-head">
+      <h1>Native barcode and QR catalogue.</h1>
+      <p>Page 5 of 7<br>99 Zint symbologies · 65–80</p>
+    </header>
+    <main class="grid">
+      <article class="card">
+        <span class="kind">Zint 93 · linear / stacked</span>
+        <h2>Daft</h2>
+        <div class="barcode barcode-id-93 linear" data-value="DAFT" data-hrt="false" data-alt="DAFT sample" ></div>
+        <p class="caption"><code>DAFT</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 96 · linear / stacked</span>
+        <h2>Dpd</h2>
+        <div class="barcode barcode-id-96 linear" data-value="123456789012345678901234567" data-hrt="false" data-alt="DPD sample" ></div>
+        <p class="caption"><code>123456789012345678901234567</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 97 · matrix / 2D</span>
+        <h2>Microqr</h2>
+        <div class="barcode barcode-id-97 matrix" data-value="1234567890" data-hrt="false" data-alt="MICROQR sample" ></div>
+        <p class="caption"><code>1234567890</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 98 · linear / stacked</span>
+        <h2>Hibc 128</h2>
+        <div class="barcode barcode-id-98 linear" data-value="1234567890" data-hrt="false" data-alt="HIBC 128 sample" ></div>
+        <p class="caption"><code>1234567890</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 99 · linear / stacked</span>
+        <h2>Hibc 39</h2>
+        <div class="barcode barcode-id-99 linear" data-value="1234567890" data-hrt="false" data-alt="HIBC 39 sample" ></div>
+        <p class="caption"><code>1234567890</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 102 · matrix / 2D</span>
+        <h2>Hibc Dm</h2>
+        <div class="barcode barcode-id-102 matrix" data-value="1234567890" data-hrt="false" data-alt="HIBC DM sample" ></div>
+        <p class="caption"><code>1234567890</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 104 · matrix / 2D</span>
+        <h2>Hibc QR</h2>
+        <div class="barcode barcode-id-104 matrix" data-value="1234567890" data-hrt="false" data-alt="HIBC QR sample" ></div>
+        <p class="caption"><code>1234567890</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 106 · matrix / 2D</span>
+        <h2>Hibc PDF</h2>
+        <div class="barcode barcode-id-106 matrix" data-value="1234567890" data-hrt="false" data-alt="HIBC PDF sample" ></div>
+        <p class="caption"><code>1234567890</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 108 · matrix / 2D</span>
+        <h2>Hibc Micpdf</h2>
+        <div class="barcode barcode-id-108 matrix" data-value="1234567890" data-hrt="false" data-alt="HIBC MICPDF sample" ></div>
+        <p class="caption"><code>1234567890</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 110 · matrix / 2D</span>
+        <h2>Hibc Blockf</h2>
+        <div class="barcode barcode-id-110 matrix" data-value="1234567890" data-hrt="false" data-alt="HIBC BLOCKF sample" ></div>
+        <p class="caption"><code>1234567890</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 112 · matrix / 2D</span>
+        <h2>Hibc Aztec</h2>
+        <div class="barcode barcode-id-112 matrix" data-value="1234567890" data-hrt="false" data-alt="HIBC AZTEC sample" ></div>
+        <p class="caption"><code>1234567890</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 115 · matrix / 2D</span>
+        <h2>Dotcode</h2>
+        <div class="barcode barcode-id-115 matrix" data-value="1234567890" data-hrt="false" data-alt="DOTCODE sample" ></div>
+        <p class="caption"><code>1234567890</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 116 · matrix / 2D</span>
+        <h2>Hanxin</h2>
+        <div class="barcode barcode-id-116 matrix" data-value="1234567890" data-hrt="false" data-alt="HANXIN sample" ></div>
+        <p class="caption"><code>1234567890</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 119 · matrix / 2D</span>
+        <h2>Royal Mail 2D Mailmark</h2>
+        <div class="barcode barcode-id-119 matrix" data-value="011234567123456780SW1A1AA1A0&#32;&#32;&#32;&#32;&#32;&#32;&#32;&#32;&#32;&#32;&#32;&#32;&#32;&#32;&#32;&#32;&#32;" data-hrt="false" data-alt="MAILMARK 2D sample" ></div>
+        <p class="caption"><code>011234567123456780SW1A1AA1A0 + 17 spaces</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 120 · linear / stacked</span>
+        <h2>UPU S10</h2>
+        <div class="barcode barcode-id-120 linear" data-value="EE123456785GB" data-hrt="false" data-alt="UPU S10 sample" ></div>
+        <p class="caption"><code>EE123456785GB</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 121 · linear / stacked</span>
+        <h2>Royal Mail 4-State Mailmark</h2>
+        <div class="barcode barcode-id-121 linear" data-value="01111111111111111SW1A1AA1A" data-hrt="false" data-alt="MAILMARK 4S sample" ></div>
+        <p class="caption"><code>01111111111111111SW1A1AA1A</code></p>
+      </article>
+    </main>
+  </section>
+  <section class="sheet">
+    <header class="page-head">
+      <h1>Native barcode and QR catalogue.</h1>
+      <p>Page 6 of 7<br>99 Zint symbologies · 81–96</p>
+    </header>
+    <main class="grid">
+      <article class="card">
+        <span class="kind">Zint 128 · matrix / 2D</span>
+        <h2>Azrune</h2>
+        <div class="barcode barcode-id-128 matrix" data-value="42" data-hrt="false" data-alt="AZRUNE sample" ></div>
+        <p class="caption"><code>42</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 129 · linear / stacked</span>
+        <h2>Code32</h2>
+        <div class="barcode barcode-id-129 linear" data-value="12345678" data-hrt="false" data-alt="CODE32 sample" ></div>
+        <p class="caption"><code>12345678</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 130 · matrix / 2D</span>
+        <h2>EAN Composite</h2>
+        <div class="barcode barcode-id-130 matrix" data-value="[10]LOT42" data-hrt="false" data-alt="EAN Composite sample" data-gs1="true" data-primary="5901234123457"></div>
+        <p class="caption"><code>[10]LOT42</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 131 · matrix / 2D</span>
+        <h2>Gs1 128 Composite</h2>
+        <div class="barcode barcode-id-131 matrix" data-value="[10]LOT42" data-hrt="false" data-alt="GS1 128 CC sample" data-gs1="true" data-primary="[01]12345678901231"></div>
+        <p class="caption"><code>[10]LOT42</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 132 · matrix / 2D</span>
+        <h2>Databar  Omn Composite</h2>
+        <div class="barcode barcode-id-132 matrix" data-value="[10]LOT42" data-hrt="false" data-alt="DBAR OMN CC sample" data-gs1="true" data-primary="1234567890123"></div>
+        <p class="caption"><code>[10]LOT42</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 133 · matrix / 2D</span>
+        <h2>Databar  Ltd Composite</h2>
+        <div class="barcode barcode-id-133 matrix" data-value="[10]LOT42" data-hrt="false" data-alt="DBAR LTD CC sample" data-gs1="true" data-primary="1234567890123"></div>
+        <p class="caption"><code>[10]LOT42</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 134 · matrix / 2D</span>
+        <h2>Databar  Exp Composite</h2>
+        <div class="barcode barcode-id-134 matrix" data-value="[10]LOT42" data-hrt="false" data-alt="DBAR EXP CC sample" data-gs1="true" data-primary="[01]12345678901231"></div>
+        <p class="caption"><code>[10]LOT42</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 135 · matrix / 2D</span>
+        <h2>UPCa Composite</h2>
+        <div class="barcode barcode-id-135 matrix" data-value="[10]LOT42" data-hrt="false" data-alt="UPCA CC sample" data-gs1="true" data-primary="012345678905"></div>
+        <p class="caption"><code>[10]LOT42</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 136 · matrix / 2D</span>
+        <h2>UPCe Composite</h2>
+        <div class="barcode barcode-id-136 matrix" data-value="[10]LOT42" data-hrt="false" data-alt="UPCE CC sample" data-gs1="true" data-primary="01234565"></div>
+        <p class="caption"><code>[10]LOT42</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 137 · matrix / 2D</span>
+        <h2>Databar  Stk Composite</h2>
+        <div class="barcode barcode-id-137 matrix" data-value="[10]LOT42" data-hrt="false" data-alt="DBAR STK CC sample" data-gs1="true" data-primary="1234567890123"></div>
+        <p class="caption"><code>[10]LOT42</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 138 · matrix / 2D</span>
+        <h2>Databar  Omnstk Composite</h2>
+        <div class="barcode barcode-id-138 matrix" data-value="[10]LOT42" data-hrt="false" data-alt="DBAR OMNSTK CC sample" data-gs1="true" data-primary="1234567890123"></div>
+        <p class="caption"><code>[10]LOT42</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 139 · matrix / 2D</span>
+        <h2>Databar  Expstk Composite</h2>
+        <div class="barcode barcode-id-139 matrix" data-value="[10]LOT42" data-hrt="false" data-alt="DBAR EXPSTK CC sample" data-gs1="true" data-primary="[01]12345678901231"></div>
+        <p class="caption"><code>[10]LOT42</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 140 · linear / stacked</span>
+        <h2>Channel</h2>
+        <div class="barcode barcode-id-140 linear" data-value="123" data-hrt="false" data-alt="CHANNEL sample" ></div>
+        <p class="caption"><code>123</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 141 · matrix / 2D</span>
+        <h2>Codeone</h2>
+        <div class="barcode barcode-id-141 matrix" data-value="1234567890" data-hrt="false" data-alt="CODEONE sample" ></div>
+        <p class="caption"><code>1234567890</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 142 · matrix / 2D</span>
+        <h2>Gridmatrix</h2>
+        <div class="barcode barcode-id-142 matrix" data-value="1234567890" data-hrt="false" data-alt="GRIDMATRIX sample" ></div>
+        <p class="caption"><code>1234567890</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 143 · matrix / 2D</span>
+        <h2>Upnqr</h2>
+        <div class="barcode barcode-id-143 matrix" data-value="1234567890123" data-hrt="false" data-alt="UPNQR sample" ></div>
+        <p class="caption"><code>1234567890123</code></p>
+      </article>
+    </main>
+  </section>
+  <section class="sheet">
+    <header class="page-head">
+      <h1>Native barcode and QR catalogue.</h1>
+      <p>Page 7 of 7<br>99 Zint symbologies · 97–99</p>
+    </header>
+    <main class="grid">
+      <article class="card">
+        <span class="kind">Zint 144 · matrix / 2D</span>
+        <h2>Ultra</h2>
+        <div class="barcode barcode-id-144 matrix" data-value="1234567890" data-hrt="false" data-alt="ULTRA sample" ></div>
+        <p class="caption"><code>1234567890</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 145 · matrix / 2D</span>
+        <h2>Rectangular Micro QR</h2>
+        <div class="barcode barcode-id-145 matrix" data-value="1234567890" data-hrt="false" data-alt="RMQR sample" ></div>
+        <p class="caption"><code>1234567890</code></p>
+      </article>
+      <article class="card">
+        <span class="kind">Zint 146 · linear / stacked</span>
+        <h2>Bc412</h2>
+        <div class="barcode barcode-id-146 linear" data-value="A123456" data-hrt="false" data-alt="BC412 sample" ></div>
+        <p class="caption"><code>A123456</code></p>
+      </article>
+    </main>
+  </section>
+</body>
+</html>

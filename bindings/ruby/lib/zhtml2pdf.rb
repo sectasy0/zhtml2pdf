@@ -67,6 +67,7 @@ module ZHtml2Pdf
     PDFA_2B = 1
     PDFUA_1 = 2
     PDFA_2B_PDFUA_1 = 3
+    PDFX_4 = 4
   end
 
   class ConfigurationStruct < FFI::Struct
@@ -223,7 +224,7 @@ module ZHtml2Pdf
     INTEGER_RANGES = {
       paper: [0, 5], orientation: [0, 2], pdf_version: [0, 5],
       compression: [0, 2], object_streams: [0, 2], encryption: [0, 1],
-      printing: [0, 2], conformance: [0, 3]
+      printing: [0, 2], conformance: [0, 4]
     }.freeze
     FLAG_FIELDS = %i[
       print_backgrounds print_fixed_elements include_dates linearize
@@ -518,9 +519,9 @@ module ZHtml2Pdf
     end
 
     def validate_pdf_features!(features)
-      if [Conformance::PDFA_2B, Conformance::PDFA_2B_PDFUA_1].include?(features[:conformance]) &&
+      if [Conformance::PDFA_2B, Conformance::PDFA_2B_PDFUA_1, Conformance::PDFX_4].include?(features[:conformance]) &&
          features[:encryption] != Encryption::NONE
-        raise ArgumentError, 'PDF/A-2b does not allow encryption'
+        raise ArgumentError, 'PDF/A and PDF/X do not allow encryption'
       end
       return validate_no_encryption!(features) if features[:encryption].zero?
       %i[user_password owner_password].each do |field|

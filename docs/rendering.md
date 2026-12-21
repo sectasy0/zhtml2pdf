@@ -22,6 +22,98 @@ consistent between development and deployment.
 | Pages | A4/A5/Letter/Legal/custom sizes, orientation, text/table pagination |
 | Furniture | Direct-body fixed headers/footers with `top`/`bottom` and optional `left`, repeated on each page or limited to the first/last page; logos can be included |
 | Navigation | Active external and internal links, hierarchical PDF bookmarks from `h1`-`h6`, and generated tables of contents |
+| Barcodes | Native linear and 2D barcode boxes encoded by Zint, including QR, Code 128/39/93, EAN/UPC, ITF, Codabar, PDF417, Data Matrix, Aztec, postal and composite symbologies |
+| Forms | AcroForm text fields, multiline text, choice lists, checkboxes and radio groups generated from HTML controls |
+
+### Barcode and QR elements
+
+Add a normal box with the `barcode` class, a Zint symbology class, and
+`data-value`:
+
+```html
+<div class="barcode barcode-code128"
+     data-value="ZHTML-2026-001"
+     style="width: 180pt; height: 48pt"></div>
+
+<div class="barcode barcode-qr"
+     data-value="https://example.com/report"
+     data-ecc="m"
+     data-alt="QR code for the online report"
+     style="width: 96pt; height: 96pt"></div>
+```
+
+Barcodes are painted natively as vector geometry and participate in the normal
+box model. `width`, `height`, `margin`, `padding`, `border`, position, page
+placement and `color` come from CSS. Matrix codes default to 96 × 96 pt;
+linear codes default to 180 × 48 pt. Without explicit dimensions, PDF417 uses
+180 × 72 pt.
+
+The preferred class names include:
+
+- `barcode-code128`, `barcode-code128ab`, `barcode-gs1-128`, `barcode-code39`,
+  `barcode-excode39`, `barcode-code93`, `barcode-code11`, `barcode-code32`;
+- `barcode-ean8`, `barcode-ean13`, `barcode-ean14`, `barcode-upca`,
+  `barcode-upce`, `barcode-isbn`;
+- `barcode-itf`, `barcode-itf14`, `barcode-codabar`, `barcode-code25`,
+  `barcode-msi`, `barcode-plessey`, `barcode-telepen`;
+- `barcode-qr`, `barcode-microqr`, `barcode-rmqr`, `barcode-datamatrix`,
+  `barcode-pdf417`, `barcode-micropdf417`, `barcode-aztec`, `barcode-maxicode`,
+  `barcode-dotcode`, `barcode-hanxin`, `barcode-gridmatrix`, `barcode-ultracode`;
+- postal/industry identifiers such as `barcode-postnet`, `barcode-planet`,
+  `barcode-usps-imail`, `barcode-rm4scc`, `barcode-kix`, `barcode-mailmark`,
+  `barcode-japanpost`, `barcode-koreapost`, `barcode-auspost`, `barcode-upu-s10`,
+  `barcode-vin`, `barcode-hibc-*`, `barcode-dbar-*` and `barcode-gs1-128-cc`.
+
+Every Zint symbology can also be selected without an alias by
+`class="barcode barcode-id-<id>"`, `data-symbology="<id or name>"` or
+`data-type="<id or name>"`. This deliberately exposes the full current Zint
+set instead of limiting HTML to a short list.
+
+Supported attributes are:
+
+- `data-value` (required); if absent, trimmed element text is used;
+- `data-ecc` = `l`/`m`/`q`/`h` or `1`–`4` for QR family;
+- `data-primary` for composite/MaxiCode primary data;
+- `data-gs1="true"`, `data-eci`;
+- `data-option-1`, `data-option-2`, `data-option-3` for symbology-specific Zint
+  options;
+- `data-hrt`, `data-quiet-zone`, `data-whitespace-width`,
+  `data-whitespace-height`, `data-border-width`, `data-rotate`;
+- `data-alt`, required for `PDF/UA-1`; decorative barcodes may use
+  `role="presentation"` or `data-alt=""`.
+
+Invalid data, a wrong checksum, unsupported combinations and invalid Zint
+options fail the render explicitly. Binary values are UTF-8; the normal
+document input limit applies. Human-readable text, foreground vector color and
+the quiet-zone background are painted inside the PDF page bounds.
+
+### Interactive form controls
+
+Named HTML form controls become real AcroForm widgets. The supported elements
+are `<input>` (ordinary text types), `<textarea>`, `<input type="checkbox">`,
+`<input type="radio">` and `<select>`. Every control requires a nonempty `name`.
+`value`, `checked`, `selected`, `required`, `readonly`, `disabled` and textarea
+content are transferred to the PDF field.
+
+```html
+<label>Reference
+  <input name="reference" value="ORD-42" required>
+</label>
+<textarea name="notes">Customer notes</textarea>
+<input type="checkbox" name="approved" checked>
+<input type="radio" name="finish" value="matte" checked>
+<input type="radio" name="finish" value="gloss">
+<select name="stock">
+  <option selected>Uncoated</option>
+  <option>Coated</option>
+</select>
+```
+
+CSS controls the visible box size and placement. Radio controls sharing a
+`name` become one field group. Missing names, duplicate incompatible fields and
+invalid rectangles fail the render. Interactive fields are deliberately not
+combined with PDF/A, PDF/X or PDF/UA conformance until dedicated appearance
+streams and accessibility structure are available for the selected profile.
 
 In the native profile, `<small>` renders at 83% of its inherited font size;
 an explicit CSS `font-size` takes precedence.
@@ -842,7 +934,7 @@ An incompatible initializer size is rejected without writing to the buffer.
 | `allow_modify` | `1` | `1` permits modifications; `0` restricts document assembly, annotations, forms and other editing categories together. Requires encryption when set to `0`. |
 | `printing` | `ZHTML2PDF_PRINT_FULL` | Printing permission; all values are listed below. Restrictions require encryption. |
 | `encrypt_metadata` | `1` | `1` encrypts metadata when encryption is enabled; `0` requires encryption and excludes metadata from encryption. Does not make every information-dictionary string public. |
-| `conformance` | `ZHTML2PDF_CONFORMANCE_NONE` | `PDFA_2B`, `PDFUA_1`, or both. Conformance requires PDF 1.7/AUTO, an unencrypted PDF for PDF/A, and tagged source content for PDF/UA. |
+| | `conformance` | `ZHTML2PDF_CONFORMANCE_NONE` | `PDFA_2B`, `PDFUA_1`, `PDFX_4`, or PDF/A + PDF/UA. PDF/X-4 requires PDF 1.6/AUTO; archival and print profiles reject encryption and interactive fields. |
 
 AES passwords must be distinct, nonempty, NUL-terminated printable ASCII
 strings of 1..127 bytes (characters `0x20..0x7e`). Unicode password normalization
@@ -922,6 +1014,20 @@ These modes produce the required internal structures and are covered by
 structural tests. They are not a certification claim: formal conformance must be
 checked with an approved PDF/A/PDF/UA validator and reviewed with assistive
 technology, especially for reading order and complex layouts.
+
+## PDF/X-4
+
+Select `ZHTML2PDF_CONFORMANCE_PDFX_4` to produce a PDF 1.6 print-exchange
+document. The finalizer identifies the profile in XMP and the Info dictionary,
+adds a `/GTS_PDFX` output intent with the embedded sRGB ICC profile, and writes
+TrimBox and BleedBox entries for every page. The current default color intent is
+`sRGB IEC61966-2.1`; this is an RGB output condition, not a CMYK press profile.
+
+The shared preflight rejects encryption, JavaScript/external dependencies and
+interactive forms for PDF/X output. Page MediaBox and TrimBox geometry are
+verified before the file is written. As with PDF/A and PDF/UA, this emits the
+required internal structures but does not replace validation by the printer's
+selected PDF/X preflight and ICC workflow.
 
 The owner password permits unrestricted access. PDF permission flags depend on
 reader enforcement and are not a security boundary against a reader that ignores

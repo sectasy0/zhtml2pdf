@@ -7,7 +7,7 @@ pub const Compression = enum(c_int) { preserve = 0, compress = 1, uncompressed =
 pub const ObjectStreams = enum(c_int) { preserve = 0, disable = 1, generate = 2, _ };
 pub const Encryption = enum(c_int) { none = 0, aes_256 = 1, _ };
 pub const Printing = enum(c_int) { full = 0, low_resolution = 1, none = 2, _ };
-pub const Conformance = enum(c_int) { none = 0, pdfa_2b = 1, pdfua_1 = 2, pdfa_2b_pdfua_1 = 3, _ };
+pub const Conformance = enum(c_int) { none = 0, pdfa_2b = 1, pdfua_1 = 2, pdfa_2b_pdfua_1 = 3, pdfx_4 = 4, _ };
 
 pub const PdfFeaturesV1 = extern struct {
     struct_size: usize = @sizeOf(PdfFeaturesV1),
@@ -50,7 +50,7 @@ pub const PdfFeatures = extern struct {
             else => return error.InvalidRendererOptions,
         }
         switch (self.conformance) {
-            .none, .pdfa_2b, .pdfua_1, .pdfa_2b_pdfua_1 => {},
+            .none, .pdfa_2b, .pdfua_1, .pdfa_2b_pdfua_1, .pdfx_4 => {},
             else => return error.InvalidRendererOptions,
         }
         for ([_]c_uint{ self.allow_copy, self.allow_modify, self.encrypt_metadata }) |flag| {
@@ -58,8 +58,12 @@ pub const PdfFeatures = extern struct {
         }
         if (self.object_streams == .generate and version == .v1_4) return error.InvalidRendererOptions;
         if (self.conformance != .none) {
-            if (version != .auto and version != .v1_7) return error.InvalidRendererOptions;
-            if (self.conformance == .pdfa_2b or self.conformance == .pdfa_2b_pdfua_1) {
+            const version_ok = if (self.conformance == .pdfx_4)
+                version == .auto or version == .v1_6
+            else
+                version == .auto or version == .v1_7;
+            if (!version_ok) return error.InvalidRendererOptions;
+            if (self.conformance == .pdfa_2b or self.conformance == .pdfa_2b_pdfua_1 or self.conformance == .pdfx_4) {
                 if (self.encryption != .none) return error.InvalidRendererOptions;
             }
         }
@@ -118,6 +122,22 @@ pub const PdfWriteOptions = struct {
     features: PdfFeatures = .{},
     language: []const u8 = "en",
     image_alternatives: []const []const u8 = &.{},
+    form_fields: []const PdfFormField = &.{},
+};
+
+pub const PdfFormKind = enum { text, checkbox, radio, choice };
+
+pub const PdfFormField = struct {
+    kind: PdfFormKind,
+    page: usize,
+    rect: [4]f64,
+    name: []const u8,
+    value: []const u8,
+    options: []const []const u8 = &.{},
+    checked: bool = false,
+    multiline: bool = false,
+    readonly: bool = false,
+    required: bool = false,
 };
 
 pub const Options = extern struct {

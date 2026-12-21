@@ -21,7 +21,7 @@ public final class ZHtml2Pdf implements AutoCloseable {
     public enum ObjectStreams { PRESERVE, DISABLE, GENERATE }
     public enum Encryption { NONE, AES_256 }
     public enum Printing { FULL, LOW_RESOLUTION, NONE }
-    public enum Conformance { NONE, PDFA_2B, PDFUA_1, PDFA_2B_PDFUA_1 }
+    public enum Conformance { NONE, PDFA_2B, PDFUA_1, PDFA_2B_PDFUA_1, PDFX_4 }
 
     public static String defaultLibraryName() {
         String os = System.getProperty("os.name").toLowerCase(java.util.Locale.ROOT);

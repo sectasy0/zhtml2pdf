@@ -2,6 +2,7 @@ const std = @import("std");
 const maestro = @import("../maestro.zig");
 const c = @import("c");
 const file_io = @import("../file_io.zig");
+const barcodes = @import("../barcodes.zig");
 const local_stylesheets = @import("local_stylesheets.zig");
 const image_io = @import("../images.zig");
 const stencil = @import("../stencil.zig");
@@ -60,6 +61,17 @@ const Rule = struct {
     order: usize,
 };
 
+const FormControl = struct {
+    kind: stencil.PdfFormKind,
+    name: []const u8,
+    value: []const u8,
+    options: []const []const u8 = &.{},
+    checked: bool = false,
+    multiline: bool = false,
+    readonly: bool = false,
+    required: bool = false,
+};
+
 const GeneratedContent = struct { text: []const u8, style: Style };
 
 const GeneratedPair = struct {
@@ -107,6 +119,8 @@ const Box = struct {
     has_inline_stacking: bool = false,
     document_order: usize = 0,
     source_node: ?*c.xmlNode = null,
+    barcode: ?barcodes.Spec = null,
+    form: ?FormControl = null,
     navigation_runs: []const NavigationRun = &.{},
     background_images: [8]?*image_io.Image = @splat(null),
 };
@@ -372,6 +386,7 @@ const Renderer = struct {
     settings: stencil.Options,
     tagged_pdf: bool = false,
     image_alternatives: std.ArrayList([]u8) = .empty,
+    form_fields: std.ArrayList(stencil.PdfFormField) = .empty,
     policy: ?maestro.Policy = null,
     diagnostics: Diagnostics = .{},
     boxes: usize = 0,
@@ -577,10 +592,28 @@ const Renderer = struct {
     }
 
     fn semanticTag(self: *Renderer, box: *const Box) !?SemanticTag {
-        _ = self;
         const node = box.source_node orelse return null;
         if (node.type != c.XML_ELEMENT_NODE) return null;
         const tag = nodeTag(node);
+        if (box.barcode) |spec| {
+            _ = spec;
+            if (c.xmlGetProp(node, "role")) |raw_role| {
+                defer freeXMLMemory(raw_role);
+                if (std.ascii.eqlIgnoreCase(cString(raw_role), "presentation") or std.ascii.eqlIgnoreCase(cString(raw_role), "none"))
+                    return .{ .name = "Artifact" };
+            }
+            const alt = c.xmlGetProp(node, "data-alt") orelse return error.MissingBarcodeAlternativeText;
+            defer freeXMLMemory(alt);
+            if (cString(alt).len == 0) return .{ .name = "Artifact" };
+            try self.image_alternatives.append(
+                std.heap.page_allocator,
+                try std.heap.page_allocator.dupe(u8, cString(alt)),
+            );
+            return .{
+                .name = "Figure",
+                .attributes = try self.structureAttribute("alt", cString(alt)),
+            };
+        }
         if (c.xmlGetProp(node, "aria-hidden")) |hidden| {
             defer freeXMLMemory(hidden);
             if (std.ascii.eqlIgnoreCase(cString(hidden), "true") or std.mem.eql(u8, cString(hidden), "1"))
@@ -648,6 +681,23 @@ const Renderer = struct {
                 0, '\n', '\r' => {},
                 else => try result.append(self.arena.allocator(), byte),
             }
+        }
+        try result.append(self.arena.allocator(), '\'');
+        return result.toOwnedSliceSentinel(self.arena.allocator(), 0);
+    }
+
+    fn structureAttribute(self: *Renderer, name: []const u8, value: []const u8) ![:0]const u8 {
+        var result: std.ArrayList(u8) = .empty;
+        try result.appendSlice(self.arena.allocator(), name);
+        try result.appendSlice(self.arena.allocator(), "='");
+        for (value) |byte| {
+            switch (byte) {
+                '\\', '\'' => try result.append(self.arena.allocator(), '\\'),
+                0, '\n', '\r' => {},
+                else => {},
+            }
+            if (byte != 0 and byte != '\n' and byte != '\r')
+                try result.append(self.arena.allocator(), byte);
         }
         try result.append(self.arena.allocator(), '\'');
         return result.toOwnedSliceSentinel(self.arena.allocator(), 0);
@@ -2302,6 +2352,24 @@ const Renderer = struct {
         const content_width = @max(1, box.width - extra);
         const left = style.padding.left + style.border.left.width;
         const top = style.padding.top + style.border.top.width;
+        const extra_y = style.padding.vertical() + style.border.vertical();
+        if (try parseBarcode(self, node)) |barcode| {
+            const defaults = barcodes.defaultSize(barcode.symbology);
+            const barcode_width = if (style.width) |width| width.resolve(available) else defaults.width + extra;
+            const barcode_height = if (style.height) |height| height.resolve(defaults.height) else defaults.height + extra_y;
+            box.width = @max(extra + 1, barcode_width);
+            box.height = @max(extra_y + 1, barcode_height);
+            box.barcode = barcode;
+            return box;
+        }
+        if (try parseFormControl(self, node)) |form| {
+            const width = if (style.width) |value| value.resolve(available) else 180 + extra;
+            const height = if (style.height) |value| value.resolve(28) else if (form.multiline) 72 + extra_y else 24 + extra_y;
+            box.width = @max(extra + 1, width);
+            box.height = @max(extra_y + 1, height);
+            box.form = form;
+            return box;
+        }
         if (tagEquals(node, "img") or tagEquals(node, "svg")) {
             box.image = try self.placeImage(node, style, available);
             box.width = box.image.?.width;
@@ -4219,6 +4287,32 @@ const Renderer = struct {
         c.cairo_tag_end(context, c.CAIRO_TAG_DEST);
     }
 
+    fn recordFormField(self: *Renderer, box: *Box, form: FormControl, x: f64, y: f64) !void {
+        if (self.counting_pages) return;
+        if (!std.math.isFinite(x) or !std.math.isFinite(y) or
+            !std.math.isFinite(box.width) or !std.math.isFinite(box.height) or
+            box.width <= 0 or box.height <= 0)
+            return error.InvalidFormField;
+        const page = if (self.recording_page_index) |index| index else self.diagnostics.pages - 1;
+        const left = (x + box.style.border.left.width) * self.print_scale;
+        const right = (x + box.width - box.style.border.right.width) * self.print_scale;
+        const top = self.output_page.height - (y + box.style.border.top.width) * self.print_scale;
+        const bottom = self.output_page.height - (y + box.height - box.style.border.bottom.width) * self.print_scale;
+        if (right <= left or top <= bottom) return error.InvalidFormField;
+        try self.form_fields.append(self.arena.allocator(), .{
+            .kind = form.kind,
+            .page = page,
+            .rect = .{ left, bottom, right, top },
+            .name = form.name,
+            .value = form.value,
+            .options = form.options,
+            .checked = form.checked,
+            .multiline = form.multiline,
+            .readonly = form.readonly,
+            .required = form.required,
+        });
+    }
+
     fn paintBox(self: *Renderer, box: *Box, original_x: f64, original_y: f64, paginate: bool) anyerror!void {
         if (box.style.display == .none) return;
         const x = original_x + if (box.style.position == .relative) (if (box.style.left) |left| left.resolve(box.width) else if (box.style.right) |right| -right.resolve(box.width) else @as(f64, 0)) else @as(f64, 0);
@@ -4238,7 +4332,7 @@ const Renderer = struct {
             if (self.page_has_content) try self.nextPageAt(document_y);
             self.pending_page_break = false;
         }
-        const atomic = box.image != null or box.style.display == .inline_block;
+        const atomic = box.image != null or box.form != null or box.style.display == .inline_block;
         if (!self.painting_fixed and !self.painting_inline and (box.style.page_break_inside_avoid or (paginate and atomic)) and
             box.height <= bottom - self.page.margin.top and
             document_y - self.page_offset + box.height > bottom)
@@ -4386,6 +4480,7 @@ const Renderer = struct {
         };
         try self.paintBoxBackground(box, x, y);
         if (box.nested_stacking_active) self.paintBorders(box, x, y);
+        if (box.form) |form| try self.recordFormField(box, form, x, y);
         const fragment_owner_len = self.active_fragment_owners.items.len;
         defer self.active_fragment_owners.items.len = fragment_owner_len;
         const border = box.style.border;
@@ -4408,7 +4503,22 @@ const Renderer = struct {
             c.pango_cairo_show_layout(self.context, marker);
             self.page_has_content = true;
         }
-        if (box.image) |image| {
+        if (box.barcode) |barcode| {
+            const content_width = @max(1, box.width - box.style.padding.horizontal() - box.style.border.horizontal());
+            const content_height = @max(1, box.height - box.style.padding.vertical() - box.style.border.vertical());
+            try barcodes.draw(
+                self.context,
+                barcode,
+                x + box.style.padding.left + box.style.border.left.width,
+                y + box.style.padding.top + box.style.border.top.width,
+                content_width,
+                content_height,
+                .{ box.style.color.red, box.style.color.green, box.style.color.blue, box.style.color.alpha },
+            );
+            self.page_has_content = true;
+        } else if (box.form != null and box.form.?.kind != .text) {
+            self.page_has_content = true;
+        } else if (box.image) |image| {
             try drawPlacedImage(self, image, self.context, x, y);
             if (self.tagged_pdf and !self.counting_pages and image.source_node != null) {
                 const tag = try self.imageSemanticTag(image.source_node.?);
@@ -5126,10 +5236,18 @@ pub const Diagnostics = struct {
     details: [4096]u8 = @splat(0),
     details_len: usize = 0,
     image_alternatives: [][]u8 = &.{},
+    form_fields: []stencil.PdfFormField = &.{},
 
     pub fn deinit(self: Diagnostics) void {
         for (self.image_alternatives) |alternative| std.heap.page_allocator.free(alternative);
         std.heap.page_allocator.free(self.image_alternatives);
+        for (self.form_fields) |field| {
+            std.heap.page_allocator.free(field.name);
+            std.heap.page_allocator.free(field.value);
+            for (field.options) |option| std.heap.page_allocator.free(option);
+            std.heap.page_allocator.free(field.options);
+        }
+        std.heap.page_allocator.free(self.form_fields);
     }
 };
 
@@ -5194,12 +5312,54 @@ pub fn renderFileToPdfWithPolicyAndConformance(input_uri: [*:0]const u8, options
     renderer.diagnostics.language_len = @min(language.len, renderer.diagnostics.language.len);
     @memcpy(renderer.diagnostics.language[0..renderer.diagnostics.language_len], language[0..renderer.diagnostics.language_len]);
     renderer.diagnostics.image_alternatives = try renderer.image_alternatives.toOwnedSlice(std.heap.page_allocator);
+    renderer.diagnostics.form_fields = try ownFormFields(renderer.form_fields.items);
     return renderer.diagnostics;
+}
+
+fn ownFormFields(fields: []const stencil.PdfFormField) ![]stencil.PdfFormField {
+    const owned = try std.heap.page_allocator.alloc(stencil.PdfFormField, fields.len);
+    var initialized: usize = 0;
+    errdefer {
+        for (owned[0..initialized]) |field| {
+            std.heap.page_allocator.free(field.name);
+            std.heap.page_allocator.free(field.value);
+            std.heap.page_allocator.free(field.options);
+        }
+        std.heap.page_allocator.free(owned);
+    }
+    for (fields, 0..) |field, index| {
+        const options = try std.heap.page_allocator.alloc([]const u8, field.options.len);
+        errdefer std.heap.page_allocator.free(options);
+        var copied_options: usize = 0;
+        errdefer for (options[0..copied_options]) |option| std.heap.page_allocator.free(option);
+        for (field.options, 0..) |option, option_index| {
+            options[option_index] = try std.heap.page_allocator.dupe(u8, option);
+            copied_options += 1;
+        }
+        owned[index] = field;
+        owned[index].name = try std.heap.page_allocator.dupe(u8, field.name);
+        errdefer std.heap.page_allocator.free(owned[index].name);
+        owned[index].value = try std.heap.page_allocator.dupe(u8, field.value);
+        owned[index].options = options;
+        initialized += 1;
+    }
+    return owned;
 }
 
 fn validatePdfUaImages(node_list: ?*c.xmlNode) !void {
     var current = node_list;
     while (current) |node| : (current = node.next) {
+        if (node.type == c.XML_ELEMENT_NODE and barcodeSymbology(node) != null) {
+            if (c.xmlGetProp(node, "role")) |role| {
+                defer freeXMLMemory(role);
+                if (std.ascii.eqlIgnoreCase(cString(role), "presentation") or std.ascii.eqlIgnoreCase(cString(role), "none"))
+                    continue;
+            }
+            const alt = c.xmlGetProp(node, "data-alt") orelse return error.MissingBarcodeAlternativeText;
+            defer freeXMLMemory(alt);
+            if (std.mem.trim(u8, cString(alt), " \t\r\n").len == 0)
+                return error.MissingBarcodeAlternativeText;
+        }
         if (node.type == c.XML_ELEMENT_NODE and (tagEquals(node, "img") or tagEquals(node, "svg"))) {
             if (c.xmlGetProp(node, "role")) |role| {
                 defer freeXMLMemory(role);
@@ -5212,6 +5372,166 @@ fn validatePdfUaImages(node_list: ?*c.xmlNode) !void {
         }
         try validatePdfUaImages(node.children);
     }
+}
+
+fn barcodeSymbology(node: *c.xmlNode) ?c_int {
+    const explicit = c.xmlGetProp(node, "data-symbology");
+    defer if (explicit != null) freeXMLMemory(explicit);
+    if (explicit) |value| if (barcodes.symbologyFromName(cString(value))) |id| return id;
+    const explicit_type = c.xmlGetProp(node, "data-type");
+    defer if (explicit_type != null) freeXMLMemory(explicit_type);
+    if (explicit_type) |value| if (barcodes.symbologyFromName(cString(value))) |id| return id;
+    const class = c.xmlGetProp(node, "class") orelse return null;
+    defer freeXMLMemory(class);
+    var tokens = std.mem.tokenizeAny(u8, cString(class), " \t\r\n");
+    var barcode_marker = false;
+    while (tokens.next()) |token| {
+        if (std.mem.eql(u8, token, "barcode")) barcode_marker = true;
+        if (std.mem.startsWith(u8, token, "barcode-"))
+            if (barcodes.symbologyFromName(token["barcode-".len..])) |id| return id;
+    }
+    return if (barcode_marker) null else null;
+}
+
+fn hasBarcodeClass(node: *c.xmlNode) bool {
+    const class = c.xmlGetProp(node, "class") orelse return false;
+    defer freeXMLMemory(class);
+    var tokens = std.mem.tokenizeAny(u8, cString(class), " \t\r\n");
+    while (tokens.next()) |token| {
+        if (std.mem.eql(u8, token, "barcode") or std.mem.startsWith(u8, token, "barcode-"))
+            return true;
+    }
+    return false;
+}
+
+fn parseIntAttribute(node: *c.xmlNode, name: [*:0]const u8, fallback: c_int) !c_int {
+    const raw = c.xmlGetProp(node, name) orelse return fallback;
+    defer freeXMLMemory(raw);
+    return std.fmt.parseInt(c_int, cString(raw), 10) catch return error.InvalidBarcodeOptions;
+}
+
+fn parseBoolAttribute(node: *c.xmlNode, name: [*:0]const u8, fallback: bool) bool {
+    const raw = c.xmlGetProp(node, name) orelse return fallback;
+    defer freeXMLMemory(raw);
+    const value = cString(raw);
+    return if (std.ascii.eqlIgnoreCase(value, "false") or std.mem.eql(u8, value, "0")) false else if (std.ascii.eqlIgnoreCase(value, "true") or std.mem.eql(u8, value, "1")) true else fallback;
+}
+
+fn parseBarcode(self: *Renderer, node: *c.xmlNode) !?barcodes.Spec {
+    const symbology = barcodeSymbology(node) orelse {
+        const explicit = c.xmlGetProp(node, "data-symbology") orelse c.xmlGetProp(node, "data-type");
+        defer if (explicit != null) freeXMLMemory(explicit);
+        if (explicit != null or hasBarcodeClass(node)) return error.InvalidBarcodeOptions;
+        return null;
+    };
+    const arena_allocator = self.arena.allocator();
+    const attribute_value = c.xmlGetProp(node, "data-value");
+    const raw_value = attribute_value orelse c.xmlNodeGetContent(node) orelse return error.MissingBarcodeData;
+    defer freeXMLMemory(raw_value);
+    const value = if (attribute_value != null) cString(raw_value) else std.mem.trim(u8, cString(raw_value), " \t\r\n");
+    if (value.len == 0 or value.len > 65535) return error.InvalidBarcodeData;
+    const primary_raw = c.xmlGetProp(node, "data-primary");
+    defer if (primary_raw != null) freeXMLMemory(primary_raw);
+    const ecc_raw = c.xmlGetProp(node, "data-ecc");
+    defer if (ecc_raw != null) freeXMLMemory(ecc_raw);
+    const gs1_raw = c.xmlGetProp(node, "data-gs1");
+    defer if (gs1_raw != null) freeXMLMemory(gs1_raw);
+    const spec: barcodes.Spec = .{
+        .symbology = symbology,
+        .value = try arena_allocator.dupe(u8, value),
+        .primary = if (primary_raw) |raw| try arena_allocator.dupe(u8, cString(raw)) else "",
+        .ecc = if (ecc_raw) |raw| barcodes.parseEcc(cString(raw)) orelse try parseIntAttribute(node, "data-ecc", 0) else 0,
+        .option_1 = try parseIntAttribute(node, "data-option-1", 0),
+        .option_2 = try parseIntAttribute(node, "data-option-2", 0),
+        .option_3 = try parseIntAttribute(node, "data-option-3", 0),
+        .eci = try parseIntAttribute(node, "data-eci", 0),
+        .input_mode = if (gs1_raw != null and parseBoolAttribute(node, "data-gs1", false)) 2 else 1,
+        .show_hrt = parseBoolAttribute(node, "data-hrt", true),
+        .quiet_zone = parseBoolAttribute(node, "data-quiet-zone", true),
+        .whitespace_width = try parseIntAttribute(node, "data-whitespace-width", 0),
+        .whitespace_height = try parseIntAttribute(node, "data-whitespace-height", 0),
+        .border_width = try parseIntAttribute(node, "data-border-width", 0),
+        .rotation = try parseIntAttribute(node, "data-rotate", 0),
+    };
+    return spec;
+}
+
+fn parseFormControl(self: *Renderer, node: *c.xmlNode) !?FormControl {
+    const is_input = tagEquals(node, "input");
+    const is_textarea = tagEquals(node, "textarea");
+    const is_select = tagEquals(node, "select");
+    if (!is_input and !is_textarea and !is_select) return null;
+
+    const type_raw = c.xmlGetProp(node, "type");
+    defer if (type_raw != null) freeXMLMemory(type_raw);
+    const input_type = if (type_raw) |value| cString(value) else "text";
+    const kind: stencil.PdfFormKind = if (std.ascii.eqlIgnoreCase(input_type, "checkbox"))
+        .checkbox
+    else if (std.ascii.eqlIgnoreCase(input_type, "radio"))
+        .radio
+    else if (is_select)
+        .choice
+    else if (!is_textarea and (std.ascii.eqlIgnoreCase(input_type, "button") or
+        std.ascii.eqlIgnoreCase(input_type, "submit") or
+        std.ascii.eqlIgnoreCase(input_type, "reset") or
+        std.ascii.eqlIgnoreCase(input_type, "image") or
+        std.ascii.eqlIgnoreCase(input_type, "hidden") or
+        std.ascii.eqlIgnoreCase(input_type, "file")))
+        return null
+    else
+        .text;
+
+    const name_raw = c.xmlGetProp(node, "name") orelse return error.InvalidFormField;
+    defer freeXMLMemory(name_raw);
+    const name = std.mem.trim(u8, cString(name_raw), " \t\r\n");
+    if (name.len == 0) return error.InvalidFormField;
+
+    const value_raw = c.xmlGetProp(node, "value");
+    defer if (value_raw != null) freeXMLMemory(value_raw);
+    const content = if (is_textarea) c.xmlNodeGetContent(node) else null;
+    defer if (content != null) freeXMLMemory(content);
+    const value = if (value_raw) |raw|
+        cString(raw)
+    else if (content) |raw|
+        cString(raw)
+    else if (kind == .radio or kind == .checkbox)
+        "Yes"
+    else
+        "";
+
+    var options: std.ArrayList([]const u8) = .empty;
+    var selected_value: []const u8 = "";
+    if (is_select) {
+        var child: ?*c.xmlNode = node.children;
+        while (child) |option| : (child = option.next) {
+            if (option.type != c.XML_ELEMENT_NODE or !tagEquals(option, "option")) continue;
+            const option_content = c.xmlNodeGetContent(option) orelse continue;
+            defer freeXMLMemory(option_content);
+            const option_value_raw = c.xmlGetProp(option, "value");
+            defer if (option_value_raw != null) freeXMLMemory(option_value_raw);
+            const option_value = if (option_value_raw) |raw| cString(raw) else std.mem.trim(u8, cString(option_content), " \t\r\n");
+            try options.append(self.arena.allocator(), try self.arena.allocator().dupe(u8, option_value));
+            if (xmlHasAttribute(option, "selected") or selected_value.len == 0)
+                selected_value = options.items[options.items.len - 1];
+        }
+        if (options.items.len == 0) return error.InvalidFormField;
+    }
+    return .{
+        .kind = kind,
+        .name = try self.arena.allocator().dupe(u8, name),
+        .value = try self.arena.allocator().dupe(u8, if (kind == .choice) selected_value else value),
+        .options = try options.toOwnedSlice(self.arena.allocator()),
+        .checked = xmlHasAttribute(node, "checked"),
+        .multiline = is_textarea,
+        .readonly = xmlHasAttribute(node, "readonly") or xmlHasAttribute(node, "disabled"),
+        .required = xmlHasAttribute(node, "required"),
+    };
+}
+
+fn xmlHasAttribute(node: *c.xmlNode, name: [*:0]const u8) bool {
+    const raw = c.xmlGetProp(node, name) orelse return false;
+    defer freeXMLMemory(raw);
+    return true;
 }
 
 fn checkDocument(nodes: ?*c.xmlNode, policy: maestro.Policy) !void {

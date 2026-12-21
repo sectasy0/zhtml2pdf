@@ -42,7 +42,9 @@ pub fn report(allocator: std.mem.Allocator, directory: [:0]const u8) !void {
             error.SandboxUnavailable => .sandbox_unavailable,
             error.ResourceLimit, error.ImageTooLarge, error.StreamTooLong, error.OutOfMemory => .resource_limit,
             error.UnsupportedCss, error.InvalidCssSyntax, error.MissingGlyphs => .unsupported,
-            error.InvalidRendererOptions => .invalid_request,
+            error.MissingBarcodeAlternativeText => .unsupported,
+            error.InvalidRendererOptions, error.InvalidBarcodeOptions, error.InvalidBarcodeData, error.MissingBarcodeData, error.InvalidFormField => .invalid_request,
+            error.BarcodeAllocationFailed => .resource_limit,
             else => .render_failed,
         },
         .message = try std.fmt.allocPrint(allocator, "{s}: {s}", .{
@@ -123,6 +125,7 @@ pub fn run(allocator: std.mem.Allocator, directory: [:0]const u8, enforce_isolat
     write_options.features = features;
     write_options.language = diagnostics.language[0..diagnostics.language_len];
     write_options.image_alternatives = diagnostics.image_alternatives;
+    write_options.form_fields = diagnostics.form_fields;
 
     const pdf = try metadata.finalize(allocator, raw, write_options);
     if (pdf.len > policy.max_output_bytes) return error.ResourceLimit;
@@ -134,9 +137,9 @@ pub fn run(allocator: std.mem.Allocator, directory: [:0]const u8, enforce_isolat
         .status = .ok,
         .message = try std.fmt.allocPrint(
             allocator,
-            "pages={d}; unsupported_css={d}; missing_glyphs={d}; omitted={s}",
+            "pages={d}; form_fields={d}; unsupported_css={d}; missing_glyphs={d}; omitted={s}",
             .{
-                diagnostics.pages, diagnostics.unsupported_css, diagnostics.missing_glyphs, diagnostics.details[0..diagnostics.details_len],
+                diagnostics.pages, diagnostics.form_fields.len, diagnostics.unsupported_css, diagnostics.missing_glyphs, diagnostics.details[0..diagnostics.details_len],
             },
         ),
     };

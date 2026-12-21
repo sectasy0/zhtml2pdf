@@ -160,6 +160,7 @@ pub fn build(b: *std.Build) void {
     }
     const worker = b.addExecutable(.{ .name = "zhtml2pdf", .root_module = worker_module });
     addNativeCompatibilitySource(b, worker_module, target);
+    linkZint(b, worker_module, target);
     b.installArtifact(worker);
     b.step("zhtml2pdf", "Build and install the browser-free isolated native renderer")
         .dependOn(&b.addInstallArtifact(worker, .{}).step);
@@ -204,6 +205,7 @@ pub fn build(b: *std.Build) void {
     }
     const prism = b.addExecutable(.{ .name = "zhtml2pdf-prism", .root_module = prism_module });
     addNativeCompatibilitySource(b, prism_module, target);
+    linkZint(b, prism_module, target);
     prism.rdynamic = sanitize_thread;
     if (tsan_library_path) |path| {
         prism_module.addLibraryPath(.{ .cwd_relative = path });
@@ -350,11 +352,30 @@ fn rendererModules(
     for (native_packages) |package| {
         api.linkSystemLibrary(package, .{ .use_pkg_config = .yes });
     }
+    linkZint(b, api, target);
     if (webkit) {
         configureTranslation(bindings, webkit_cflags, &.{webkit_package});
         api.linkSystemLibrary(webkit_package, .{ .use_pkg_config = .yes });
     }
+
     return .{ .api = api, .c = c_module };
+}
+
+fn linkZint(b: *std.Build, module: *std.Build.Module, target: std.Build.ResolvedTarget) void {
+    switch (target.result.os.tag) {
+        .macos => {
+            const prefix = b.graph.environ_map.get("HOMEBREW_PREFIX") orelse if (target.result.cpu.arch == .aarch64)
+                "/opt/homebrew"
+            else
+                "/usr/local";
+            module.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ prefix, "lib" }) });
+        },
+        .windows => if (b.graph.environ_map.get("MSYS2_ROOT")) |root| {
+            module.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ root, "ucrt64", "lib" }) });
+        },
+        else => {},
+    }
+    module.linkSystemLibrary("zint", .{ .use_pkg_config = .no });
 }
 
 const PkgConfigCflags = struct {

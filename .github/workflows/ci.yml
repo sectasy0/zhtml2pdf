@@ -154,7 +154,7 @@ jobs:
 
       - name: Install macOS native dependencies
         if: runner.os == 'macOS'
-        run: brew install pkgconf gtk+3 libxml2 librsvg qpdf pango cairo fontconfig
+        run:         brew install pkgconf gtk+3 libxml2 librsvg qpdf pango cairo fontconfig zint
 
       - name: Install Windows native dependencies
         if: runner.os == 'Windows'
@@ -168,7 +168,7 @@ jobs:
             throw "MSYS2 is not preinstalled on this Windows runner"
           }
           & (Join-Path $msysRoot "usr\bin\bash.exe") -lc `
-            'pacman -Sy --needed --noconfirm mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-gtk3 mingw-w64-ucrt-x86_64-libxml2 mingw-w64-ucrt-x86_64-librsvg mingw-w64-ucrt-x86_64-qpdf mingw-w64-ucrt-x86_64-pango mingw-w64-ucrt-x86_64-cairo mingw-w64-ucrt-x86_64-fontconfig'
+            'pacman -Sy --needed --noconfirm mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-gtk3 mingw-w64-ucrt-x86_64-libxml2 mingw-w64-ucrt-x86_64-librsvg mingw-w64-ucrt-x86_64-qpdf mingw-w64-ucrt-x86_64-pango mingw-w64-ucrt-x86_64-cairo mingw-w64-ucrt-x86_64-fontconfig mingw-w64-ucrt-x86_64-zint'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "MSYS2_ROOT=$msysRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
           (Join-Path $msysRoot "ucrt64\bin") | Out-File -FilePath $env:GITHUB_PATH -Append
@@ -330,6 +330,7 @@ jobs:
             fonts-urw-base35 \
             fonts-droid-fallback \
             libqpdf-dev \
+            libzint-dev \
             librsvg2-dev \
             libxml2-dev \
             libwebkit2gtk-4.1-dev \
