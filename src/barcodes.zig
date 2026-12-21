@@ -140,6 +140,7 @@ const SymbolNew = extern struct {
 extern "zint" fn ZBarcode_Create() ?*anyopaque;
 extern "zint" fn ZBarcode_Delete(?*anyopaque) void;
 extern "zint" fn ZBarcode_Encode_and_Buffer_Vector(?*anyopaque, [*]const u8, c_int, c_int) c_int;
+extern "zint" fn ZBarcode_Encode_and_Buffer(?*anyopaque, [*]const u8, c_int, c_int) c_int;
 extern "zint" fn ZBarcode_ValidID(c_int) c_int;
 extern "zint" fn ZBarcode_Version() c_int;
 
@@ -360,15 +361,14 @@ pub fn draw(context: *c.cairo_t, spec: Spec, x: f64, y: f64, width: f64, height:
         };
     }
 
-    const vector = (if (ZBarcode_Version() >= 21600)
+    const vector_opt = if (ZBarcode_Version() >= 21600)
         @as(*SymbolNew, @ptrCast(@alignCast(symbol))).vector
     else
-        @as(*SymbolOld, @ptrCast(@alignCast(symbol))).vector) orelse {
-        return error.BarcodeVectorUnavailable;
-    };
+        @as(*SymbolOld, @ptrCast(@alignCast(symbol))).vector;
+    const vector = vector_opt orelse return drawRasterFallback(context, symbol, spec, x, y, width, height);
 
     if (vector.width <= 0 or vector.height <= 0) {
-        return error.BarcodeVectorUnavailable;
+        return drawRasterFallback(context, symbol, spec, x, y, width, height);
     }
 
     const x_scale = width / vector.width;
@@ -457,6 +457,63 @@ pub fn draw(context: *c.cairo_t, spec: Spec, x: f64, y: f64, width: f64, height:
         c.cairo_show_text(context, text);
         c.cairo_restore(context);
     }
+}
+
+const BitmapView = struct { data: ?[*]u8, width: c_int, height: c_int };
+
+fn drawRasterFallback(context: *c.cairo_t, symbol: *anyopaque, spec: Spec, x: f64, y: f64, width: f64, height: f64) !void {
+    std.log.warn("zhtml2pdf: using raster barcode fallback (Zint {d}, symbology {d})", .{
+        ZBarcode_Version(),
+        spec.symbology,
+    });
+    const status = ZBarcode_Encode_and_Buffer(symbol, spec.value.ptr, @intCast(spec.value.len), spec.rotation);
+    if (status >= 5) return error.BarcodeVectorUnavailable;
+    const bitmap = if (ZBarcode_Version() >= 21600) bitmap: {
+        const typed: *SymbolNew = @ptrCast(@alignCast(symbol));
+        break :bitmap BitmapView{ .data = typed.bitmap, .width = typed.bitmap_width, .height = typed.bitmap_height };
+    } else bitmap: {
+        const typed: *SymbolOld = @ptrCast(@alignCast(symbol));
+        break :bitmap BitmapView{ .data = typed.bitmap, .width = typed.bitmap_width, .height = typed.bitmap_height };
+    };
+    if (bitmap.data == null or bitmap.width <= 0 or bitmap.height <= 0) {
+        std.log.warn("zhtml2pdf: barcode has no vector or raster output (Zint {d}, symbology {d})", .{
+            ZBarcode_Version(),
+            spec.symbology,
+        });
+        return error.BarcodeVectorUnavailable;
+    }
+    const source_width: usize = @intCast(bitmap.width);
+    const source_height: usize = @intCast(bitmap.height);
+    const source = bitmap.data.?[0 .. source_width * source_height * 3];
+    const stride_value = c.cairo_format_stride_for_width(c.CAIRO_FORMAT_RGB24, bitmap.width);
+    if (stride_value <= 0) return error.BarcodeAllocationFailed;
+    const stride: usize = @intCast(stride_value);
+    const pixels = try std.heap.page_allocator.alloc(u8, stride * source_height);
+    defer std.heap.page_allocator.free(pixels);
+    @memset(pixels, 0);
+    for (0..source_height) |row| {
+        for (0..source_width) |column| {
+            const src = (row * source_width + column) * 3;
+            const dst = row * stride + column * 4;
+            pixels[dst + 0] = source[src + 2];
+            pixels[dst + 1] = source[src + 1];
+            pixels[dst + 2] = source[src + 0];
+        }
+    }
+    const surface = c.cairo_image_surface_create_for_data(pixels.ptr, c.CAIRO_FORMAT_RGB24, bitmap.width, bitmap.height, stride_value) orelse
+        return error.BarcodeAllocationFailed;
+    defer c.cairo_surface_destroy(surface);
+    if (c.cairo_surface_status(surface) != c.CAIRO_STATUS_SUCCESS) return error.BarcodeVectorUnavailable;
+    c.cairo_save(context);
+    defer c.cairo_restore(context);
+    c.cairo_translate(context, x, y);
+    c.cairo_scale(
+        context,
+        width / @as(f64, @floatFromInt(bitmap.width)),
+        height / @as(f64, @floatFromInt(bitmap.height)),
+    );
+    c.cairo_set_source_surface(context, surface, 0, 0);
+    c.cairo_paint(context);
 }
 
 fn configureSymbol(symbol: *SymbolNew, spec: Spec) !void {
