@@ -5379,7 +5379,8 @@ const Renderer = struct {
                 return error.UnsupportedCss;
             }
             if (self.recording_enabled) {
-                if (box.style.transform.count > 0 and entry.box.style.position == .fixed and
+                const fixed_to_transform = box.style.transform.count > 0 and entry.box.style.position == .fixed;
+                if (fixed_to_transform and
                     !self.counting_pages and entry.box.first_stacking_page == null and entry.box.last_stacking_page == null)
                 {
                     const page_index = if (self.recording_page_index) |page_index|
@@ -5391,7 +5392,7 @@ const Renderer = struct {
                     entry.box.first_stacking_page = page_index;
                     entry.box.last_stacking_page = page_index;
                 }
-                try self.paintStackingEntryOnPages(entry.box, x + entry.x, document_y + entry.y);
+                try self.paintStackingEntryOnPages(entry.box, x + entry.x, document_y + entry.y, fixed_to_transform);
                 continue;
             }
             const was_inline = self.painting_inline;
@@ -5408,7 +5409,7 @@ const Renderer = struct {
         }
     }
 
-    fn paintStackingEntryOnPages(self: *Renderer, box: *Box, x: f64, document_y: f64) !void {
+    fn paintStackingEntryOnPages(self: *Renderer, box: *Box, x: f64, document_y: f64, fixed_to_transform: bool) !void {
         const out_of_flow = box.style.position == .absolute or box.style.position == .fixed;
         if ((!out_of_flow and box.style.page_break_inside_avoid and !box.flow_break_inside_processed) or
             ((box.style.widows != 2 or box.style.orphans != 2) and
@@ -5454,7 +5455,7 @@ const Renderer = struct {
             self.painting_inline = true;
             self.painting_fixed = saved_painting_fixed;
             self.recording_page_index = page_index;
-            try self.paintBox(box, x, if (box.style.position == .fixed) page.offset + document_y else document_y, false);
+            try self.paintBox(box, x, if (box.style.position == .fixed and !fixed_to_transform) page.offset + document_y else document_y, false);
         }
     }
 

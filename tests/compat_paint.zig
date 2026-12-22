@@ -442,13 +442,19 @@ test "compatibility reports unsupported fixed stacking arrangements" {
         "<div style='position:relative;z-index:1'><div style='position:fixed;top:0;z-index:1'>x</div></div>",
         "<div style='opacity:.5'><div style='position:fixed;top:0;z-index:1'>x</div></div>",
         "<span><span style='position:fixed;top:0;z-index:1'>x</span></span>",
-        "<style>@page{size:120pt 60pt;margin:0}body{margin:0}.container{transform:translate(1pt,0);height:10pt}.flow{height:100pt}</style><div class='container'><div style='position:fixed;top:0;left:0;z-index:1'>x</div></div><div class='flow'></div>",
     }) |html| {
         const result = try render(html);
         defer api.zhtml2pdf_result_free(result);
         if (result.status != .unsupported) std.debug.print("unexpected fixed stacking status for {s}: {s}\n", .{ html, result.message });
         try std.testing.expectEqual(api.RenderStatus.unsupported, result.status);
     }
+}
+
+test "compatibility supports transformed fixed stacking with oversized flow" {
+    const html = "<style>@page{size:120pt 60pt;margin:0}body{margin:0}.container{transform:translate(1pt,0);height:10pt}.flow{height:100pt}</style><div class='container'><div style='position:fixed;top:0;left:0;z-index:1'>FixedMarker</div></div><div class='flow'></div>";
+    const text = try inspect(html, false);
+    defer std.testing.allocator.free(text);
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, text, "FixedMarker"));
 }
 
 test "compatibility paints fixed page furniture on every recorded page" {
