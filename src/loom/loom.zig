@@ -5620,6 +5620,7 @@ pub fn renderFileToPdfWithPolicyAndConformance(input_uri: [*:0]const u8, options
     if (hostname != null and cString(hostname).len > 0 and !std.ascii.eqlIgnoreCase(cString(hostname), "localhost")) return error.NonLocalFileUri;
     const html = try file_io.readFileAlloc(allocator, cString(path), options.max_input_bytes);
     defer allocator.free(html);
+    if (std.mem.trim(u8, html, " \t\n\r\x0c").len == 0) return error.EmptyHtmlDocument;
     const doc = dom.parse(html) orelse return error.HtmlParseFailed;
     defer dom.destroy(doc);
     const root = dom.root(doc) orelse return error.EmptyHtmlDocument;
