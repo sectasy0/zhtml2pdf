@@ -5,8 +5,8 @@
 ## Design
 
 zhtml2pdf separates document layout, PDF finalization and process supervision.
-**Loom is the native renderer**, not a browser wrapper. It parses HTML with
-libxml2, shapes text with Pango, and paints PDF pages with Cairo. GdkPixbuf and
+**Loom is the native renderer**, not a browser wrapper. It parses HTML5 with
+Lexbor, shapes text with Pango, and paints PDF pages with Cairo. GdkPixbuf and
 librsvg provide image decoding; QPDF finalizes the generated document.
 
 The default public C API exposes supervised rendering. A comparison build
@@ -39,7 +39,7 @@ test builds, are not exported to C, and cannot be used by production callers.
 | [loom/local_stylesheets.zig](../src/loom/local_stylesheets.zig) | Resolves local stylesheet snapshot names and relative imports without accessing the filesystem. |
 | [loom/media.zig](../src/loom/media.zig) | Print media-type and page-geometry query matching and unsupported-query detection. |
 | [loom/selectors.zig](../src/loom/selectors.zig) | Selector validation, specificity and DOM matching, including pseudo-elements. Does not own the DOM or apply declarations. |
-| [loom/dom.zig](../src/loom/dom.zig) | Shared libxml node, attribute and memory helpers used by Loom and the selector engine. |
+| [loom/dom.zig](../src/loom/dom.zig) | Shared Lexbor parsing, DOM, attribute, text, cloning, serialization and memory helpers used by Loom and the selector engine. |
 | [stencil.zig](../src/stencil.zig) | Default render options, page/typography/image settings, PDF feature structs and validation. Keeps optional PDF features separate to preserve the existing options ABI. |
 | [images.zig](../src/images.zig) | Image-source resolution, embedded data decoding, confined local paths, image budgets, raster decoding and SVG handles. Owns loaded image resources. |
 | [metadata.zig](../src/metadata.zig) | QPDF finalization: sets `Producer` to `zhtml2pdf`, handles date removal, PDF versions, compression, object streams, linearization and AES-256/R6. |
@@ -81,8 +81,9 @@ See [the supported profile](rendering.md) rather than assuming browser behavior.
 The render operation owns the document; Loom orchestrates the pipeline and owns
 the arena, images, font configuration and Cairo/Pango resources. The CSS module
 parses and applies declarations to the shared style model; Loom controls cascade
-ordering and diagnostics. The selector module only inspects libxml nodes and
-returns match results and specificity. Shared DOM helpers release libxml-owned attributes.
+ordering and diagnostics. The selector module only inspects Lexbor nodes and
+returns match results and specificity. Shared DOM helpers copy text and
+attributes into GLib-owned memory where longer lifetimes are required.
 CSS and style strings can reference stylesheet or arena memory and must not
 outlive the render operation. These modules are internal Zig implementation
 details, not new public C or binding APIs.
@@ -112,9 +113,10 @@ Eligible fixed `z-index` items are replayed at the same viewport position on
 each buffered page and clipped at page edges, even when taller than a page.
 Fixed opacity/isolation contexts without an explicit `z-index` join the root
 stacking order at the auto level.
-Fixed descendants of direct transformed blocks use that block as their
-containing block in single-page documents; buffered multi-page cases remain
-unsupported.
+Direct fixed children of transformed blocks use that block as their containing
+block. In buffered multi-page documents, the child is painted only on the page
+containing its transformed owner; nested transformed ancestors and general
+positioned-element fragmentation remain unsupported.
 Fixed page-counter furniture, including z-indexed fixed stacking items, is
 refreshed for each buffered page.
 `page-break-before` and `page-break-after` are honored on positive and negative

@@ -10,7 +10,7 @@ consistent between development and deployment.
 
 | Area | Supported behavior |
 | --- | --- |
-| HTML | Headings, paragraphs, mixed inline/block text, line breaks, figures/captions, lists, nested lists, ordered `start`/`value`, preformatted/code content, small text, subscript/superscript, libxml2-supported named and numeric character references |
+| HTML | HTML5 parsing with Lexbor; headings, paragraphs, mixed inline/block text, line breaks, figures/captions, lists, nested lists, ordered `start`/`value`, preformatted/code content, small text, subscript/superscript, HTML5 named and numeric character references |
 | Typography | Pango shaping, font-family fallback lists, size/weight/style, line height, letter spacing, alignment including justification, preserved whitespace, `pre-wrap`, underline/strikethrough, Unicode uppercase, embedded `@font-face` assets |
 | Direction | HTML `dir`, CSS `direction`, RTL/LTR paragraphs and `text-align: start/end`; font fallback and missing-glyph diagnostics |
 | Selectors | Element/class/id, compound selectors, descendant/child/sibling combinators, presence/equality attributes, child/type positional selectors, `:not()`, specificity, inline styles and `!important`; `::before`/`::after` text, `attr()` and decimal `counter()` |
@@ -273,8 +273,14 @@ Explicit rows, row/column auto-flow, dense placement
 and item alignment are supported, with at most 4096 implicit rows.
 Named rectangular areas in `grid-template-areas` (up to 32 names), their implicit
 start/end lines and explicit named lines (up to 256 names per axis) are supported
-with simple ASCII identifiers. Subgrid, intrinsic row tracks and intrinsic
-`minmax()`/`fit-content()` sizing are not supported.
+with simple ASCII identifiers. Explicit `grid-template-columns` tracks support
+`fit-content(<length>)` with `px`, `pt`, `mm`, `cm`, `in`, `em` and percentage
+lengths (including unitless zero). Percentages resolve against the available
+grid width. The automatic minimum can exceed the requested cap when min-content
+requires it. Spanning items across fit-content tracks are rejected.
+`calc()` arguments, implicit `grid-auto-columns`, `grid-template-rows`,
+intrinsic row tracks, subgrid and intrinsic `minmax()` sizing remain
+unsupported.
 
 Flat 3D transforms support `rotateX`, `rotateY`, `rotateZ`, `rotate3d`,
 `translateZ`, `translate3d`, `scaleZ`, `scale3d` and affine `matrix3d`,
@@ -397,6 +403,10 @@ sizes declared inside viewport-dependent queries do not affect the page. Other m
 and query syntax are reported through CSS diagnostics (or rejected in strict mode).
 The PDF output profile reports eight color bits per component, zero monochrome
 and palette bits, and a 300 dpi print resolution.
+It also reports `prefers-color-scheme: light` and
+`prefers-reduced-motion: reduce`; `dark` and `no-preference` are valid
+non-matches. These are fixed document-output defaults, not configurable host
+preferences.
 Keep linked image URLs embedded as well. Generated content supports quoted
 strings, `attr()`, decimal `counter()`, `counter-reset` and `counter-increment`;
 it does not implement arbitrary browser-generated content or `counters()`.
@@ -507,27 +517,30 @@ The following are unsupported or only partially supported:
   alignment, and no margin, padding, border, transform, or nested inline
   stacking contexts. Root-element opacity is limited to single-page documents;
   root opacity that requires pagination or fragmentation controls is rejected.
-  Fixed descendants inside transformed blocks are supported only for direct
-  children in single-page documents. Buffered multi-page transformed fixed
-  descendants, indirect transformed ancestors, fixed or opacity/isolation
+  Direct fixed children inside transformed blocks are supported in both
+  single-page and buffered multi-page documents; in buffered output they are
+  painted only on the page containing their transformed owner. Indirect
+  transformed ancestors, fixed or opacity/isolation
   ancestors, positioned `z-index` ancestors, and intervening inline ancestors
   remain unsupported. `page-break-inside: avoid` cannot keep an oversized
   stacking item on one page.
 - **3D transforms:** perspective, perspective matrices, and preserved 3D scenes.
   Only the documented flat 3D transforms are supported.
 - **Grid sizing and placement:** `subgrid`, intrinsic row tracks, intrinsic
-  `minmax()`/`fit-content()` sizing, unsupported mixtures of intrinsic and
-  flexible tracks, and placement that needs grid lines before the explicit
-  grid. See the grid profile above for supported track sizes and limits.
-- **Media queries:** arbitrary media features. The supported print queries are
-  media types/modifiers and page width, height, and orientation conditions.
+  `minmax()` sizing, `fit-content()` outside explicit columns, spanning items
+  across fit-content tracks, unsupported mixtures of intrinsic and flexible
+  tracks, and placement that needs grid lines before the explicit grid. See
+  the grid profile above for supported track sizes and limits.
+- **Media queries:** arbitrary media features and host-configurable preference
+  values. Print preferences use the fixed defaults documented above; all other
+  supported media features are listed in the print-query profile.
 - **External resources:** network stylesheets and fonts are not fetched. Use
   inline/data CSS or explicitly supplied local stylesheet snapshots; filesystem
   font references fail explicitly.
 - **Intentional scope and document features:** JavaScript is not executed and
-  is not part of the project scope; rendering uses static HTML. Full HTML5
-  parsing and complete SVG/CSS integration are also not implemented. Libxml2
-  recovery is not an HTML5 parser.
+  is not part of the project scope; rendering uses static HTML. Lexbor provides
+  HTML5 parsing and error recovery, but this does not imply complete browser
+  behavior or support for every HTML, SVG, or CSS feature.
 - **Other partial CSS behavior:** floats, flex, and grid do not cover every
   browser formatting-context or intrinsic-sizing interaction. Gradients do not
   support arbitrary stop positions; corner radii are uniform; mixed-side
@@ -540,23 +553,18 @@ limits, not an exhaustive CSS specification validator: unsupported declarations
 are reported only when detected, and `strict_css=1` rejects the first detected
 omission.
 
-### Bounded implementation subsets
+### Bounded future increments
 
-These are possible, independently testable increments—not currently supported
-features or a commitment to implement the full CSS specifications:
+Any future expansion remains an independently testable subset, not a commitment
+to implement the full CSS specifications:
 
-- **Grid:** `fit-content()` sizing for explicit tracks, with its supported
-  argument forms and interactions with existing track types documented and
-  tested. `subgrid`, intrinsic row sizing, and unbounded combinations would
-  remain separate work.
-- **Media queries:** a finite, named set of additional print media features,
-  each with defined viewport inputs and matching/non-matching tests. This
-  would extend the current print-query profile, not add arbitrary browser
-  media behavior.
-- **Stacking:** one precisely defined nested fixed/transform containing-block
-  case, tested in both single-page and buffered multi-page output. General
-  nested stacking contexts and arbitrary positioned-element fragmentation
-  would remain unsupported.
+- **Grid:** `subgrid`, intrinsic row sizing, and `fit-content()` in implicit
+  columns or row tracks require separate design and regression work.
+- **Media queries:** add a feature only for a concrete print-template use case,
+  with a deterministic output value and matching/non-matching tests.
+- **Stacking:** indirect transformed ancestors, general nested stacking
+  contexts, and arbitrary positioned-element fragmentation remain separate
+  work.
 
 Each increment should list its exact accepted syntax and combinations, reject
 unsupported combinations explicitly, and add rendering regressions before the

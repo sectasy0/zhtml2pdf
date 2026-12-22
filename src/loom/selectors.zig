@@ -5,13 +5,13 @@ const syntax = @import("css_syntax.zig");
 const tagEquals = dom.tagEquals;
 const nodeTag = dom.nodeTag;
 const cString = dom.cString;
-const freeXMLMemory = dom.freeXMLMemory;
+const freeGLibMemory = dom.freeGLibMemory;
 
 fn trim(text: []const u8) []const u8 {
     return std.mem.trim(u8, text, " \t\r\n");
 }
 
-pub fn selectorMatchesPseudo(node: *c.xmlNode, selector_text: []const u8, pseudo: []const u8) bool {
+pub fn selectorMatchesPseudo(node: *dom.Node, selector_text: []const u8, pseudo: []const u8) bool {
     const selector = trim(selector_text);
     const suffix = if (std.mem.eql(u8, pseudo, "before")) "::before" else "::after";
     if (!std.mem.endsWith(u8, selector, suffix)) return false;
@@ -119,7 +119,7 @@ pub fn selectorSpecificity(selector: []const u8) usize {
     return result;
 }
 
-pub fn selectorMatches(node: *c.xmlNode, text: []const u8) bool {
+pub fn selectorMatches(node: *dom.Node, text: []const u8) bool {
     const selector = trim(text);
     var pseudo_cursor: usize = 0;
     while (syntax.findTopLevel(selector, pseudo_cursor, ':') catch return false) |position| {
@@ -173,17 +173,17 @@ pub fn selectorMatches(node: *c.xmlNode, text: []const u8) bool {
             break :blk false;
         },
         else => blk: {
-            var parent: ?*c.xmlNode = node.parent;
+            var parent: ?*dom.Node = node.parent;
             while (parent) |value| : (parent = value.parent) {
-                if (value.type == c.XML_ELEMENT_NODE and selectorMatches(value, prefix)) break :blk true;
+                if (value.type == c.LXB_DOM_NODE_TYPE_ELEMENT and selectorMatches(value, prefix)) break :blk true;
             }
             break :blk false;
         },
     };
 }
 
-fn simpleSelectorMatches(node: *c.xmlNode, selector: []const u8) bool {
-    if (selector.len == 0 or node.type != c.XML_ELEMENT_NODE) return false;
+fn simpleSelectorMatches(node: *dom.Node, selector: []const u8) bool {
+    if (selector.len == 0 or node.type != c.LXB_DOM_NODE_TYPE_ELEMENT) return false;
     var index: usize = 0;
     if (selector[0] == '*') {
         index = 1;
@@ -212,8 +212,8 @@ fn simpleSelectorMatches(node: *c.xmlNode, selector: []const u8) bool {
             const name = trim(expression[0..equal]);
             const key = c.g_strndup(name.ptr, name.len) orelse return false;
             defer c.g_free(key);
-            const raw = c.xmlGetProp(node, key) orelse return false;
-            defer freeXMLMemory(raw);
+            const raw = dom.getAttribute(node, key) orelse return false;
+            defer freeGLibMemory(raw);
             if (equal < expression.len) {
                 var value = trim(expression[equal + 1 ..]);
                 if (value.len >= 2 and (value[0] == '"' or value[0] == '\'') and value[value.len - 1] == value[0]) value = value[1 .. value.len - 1];
@@ -255,8 +255,8 @@ fn simpleSelectorMatches(node: *c.xmlNode, selector: []const u8) bool {
         while (index < selector.len and selector[index] != '.' and selector[index] != '#' and selector[index] != ':' and selector[index] != '[') : (index += 1) {}
         const name = selector[start..index];
         if (kind == '.') {
-            const value = c.xmlGetProp(node, "class") orelse return false;
-            defer freeXMLMemory(value);
+            const value = dom.getAttribute(node, "class") orelse return false;
+            defer freeGLibMemory(value);
             var classes = std.mem.tokenizeAny(u8, cString(value), " \t\r\n");
             var matched = false;
             while (classes.next()) |item| {
@@ -265,36 +265,36 @@ fn simpleSelectorMatches(node: *c.xmlNode, selector: []const u8) bool {
 
             if (!matched) return false;
         } else if (kind == '#') {
-            const value = c.xmlGetProp(node, "id") orelse return false;
-            defer freeXMLMemory(value);
+            const value = dom.getAttribute(node, "id") orelse return false;
+            defer freeGLibMemory(value);
             if (!std.mem.eql(u8, cString(value), name)) return false;
         } else return false;
     }
     return true;
 }
 
-fn elementIndex(node: *c.xmlNode, from_end: bool) i64 {
+fn elementIndex(node: *dom.Node, from_end: bool) i64 {
     var position: i64 = 1;
-    var sibling: ?*c.xmlNode = if (from_end) node.next else node.prev;
+    var sibling: ?*dom.Node = if (from_end) node.next else node.prev;
     while (sibling) |item| : (sibling = if (from_end) item.next else item.prev) {
-        if (item.type == c.XML_ELEMENT_NODE and !tagEquals(item, "loom-generated")) position += 1;
+        if (item.type == c.LXB_DOM_NODE_TYPE_ELEMENT and !tagEquals(item, "loom-generated")) position += 1;
     }
     return position;
 }
 
-fn elementTypeIndex(node: *c.xmlNode, from_end: bool) i64 {
+fn elementTypeIndex(node: *dom.Node, from_end: bool) i64 {
     var position: i64 = 1;
-    var sibling: ?*c.xmlNode = if (from_end) node.next else node.prev;
+    var sibling: ?*dom.Node = if (from_end) node.next else node.prev;
     while (sibling) |item| : (sibling = if (from_end) item.next else item.prev) {
-        if (item.type == c.XML_ELEMENT_NODE and !tagEquals(item, "loom-generated") and std.ascii.eqlIgnoreCase(nodeTag(item), nodeTag(node))) position += 1;
+        if (item.type == c.LXB_DOM_NODE_TYPE_ELEMENT and !tagEquals(item, "loom-generated") and std.ascii.eqlIgnoreCase(nodeTag(item), nodeTag(node))) position += 1;
     }
     return position;
 }
 
-fn previousElement(node: *c.xmlNode) ?*c.xmlNode {
-    var sibling: ?*c.xmlNode = node.prev;
+fn previousElement(node: *dom.Node) ?*dom.Node {
+    var sibling: ?*dom.Node = node.prev;
     while (sibling) |value| : (sibling = value.prev) {
-        if (value.type == c.XML_ELEMENT_NODE and !tagEquals(value, "loom-generated")) return value;
+        if (value.type == c.LXB_DOM_NODE_TYPE_ELEMENT and !tagEquals(value, "loom-generated")) return value;
     }
     return null;
 }

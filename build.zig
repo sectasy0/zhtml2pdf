@@ -1,6 +1,6 @@
 const std = @import("std");
 
-const native_packages = [_][]const u8{ "libxml-2.0", "pangocairo", "pangoft2", "cairo", "libqpdf", "librsvg-2.0", "gtk+-3.0", "fontconfig" };
+const native_packages = [_][]const u8{ "lexbor", "pangocairo", "pangoft2", "cairo", "libqpdf", "librsvg-2.0", "gtk+-3.0", "fontconfig" };
 
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});

@@ -105,6 +105,18 @@ test "layout compatibility grid distributes columns according to justify-content
     try std.testing.expectApproxEqAbs(@as(f64, 100), try coordinate(bbox, "F", "xMin"), 0.1);
 }
 
+test "layout compatibility fit-content grid columns respect caps and automatic minimums" {
+    const bbox = try render(
+        \\<div style="display:grid;width:200pt;grid-template-columns:fit-content(60pt) 1fr"><div>Alpha Beta Gamma</div><div>AfterCap</div></div>
+        \\<div style="display:grid;width:200pt;grid-template-columns:fit-content(25%) 1fr"><div>Alpha Beta Gamma</div><div>AfterPercent</div></div>
+        \\<div style="display:grid;width:200pt;grid-template-columns:fit-content(5pt) 1fr"><div>Unbreakableword</div><div>AfterMinimum</div></div>
+    );
+    defer std.testing.allocator.free(bbox);
+    try std.testing.expectApproxEqAbs(@as(f64, 60), try coordinate(bbox, "AfterCap", "xMin"), 0.1);
+    try std.testing.expectApproxEqAbs(@as(f64, 50), try coordinate(bbox, "AfterPercent", "xMin"), 0.1);
+    try std.testing.expect((try coordinate(bbox, "AfterMinimum", "xMin")) > 5);
+}
+
 test "layout compatibility grid reserves definite cells before auto placement" {
     const bbox = try render(
         \\<div style="display:grid;width:100pt;grid-template-columns:50pt 50pt;grid-auto-rows:20pt"><div>A</div><div style="grid-column:1;grid-row:1">B</div><div>C</div></div>

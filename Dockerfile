@@ -1,6 +1,23 @@
+FROM public.ecr.aws/docker/library/ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391 AS lexbor-build
+
+ARG DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends \
+        build-essential \
+        ca-certificates \
+        cmake \
+        curl \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY tests/install_lexbor.sh /tmp/install_lexbor.sh
+RUN sh /tmp/install_lexbor.sh /usr/local
+
 FROM public.ecr.aws/docker/library/ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391 AS base
 
 ARG DEBIAN_FRONTEND=noninteractive
+
+COPY --from=lexbor-build /usr/local/lib/liblexbor.so* /usr/local/lib/
 
 RUN apt-get update \
     && apt-get install --yes --no-install-recommends \
@@ -11,9 +28,9 @@ RUN apt-get update \
         libgtk-3-0t64 \
         libqpdf29t64 \
         librsvg2-2 \
-        libxml2 \
         libzint2.13 \
     && rm -rf /var/lib/apt/lists \
+    && ldconfig \
     && useradd --create-home --uid 10001 renderer
 
 FROM base AS toolchain
@@ -29,11 +46,13 @@ RUN apt-get update \
         libgtk-3-dev \
         libqpdf-dev \
         librsvg2-dev \
-        libxml2-dev \
         libzint-dev \
         pkg-config \
         xz-utils \
     && rm -rf /var/lib/apt/lists
+
+COPY --from=lexbor-build /usr/local/include/lexbor /usr/local/include/lexbor
+COPY --from=lexbor-build /usr/local/lib/pkgconfig/lexbor.pc /usr/local/lib/pkgconfig/lexbor.pc
 
 RUN case "${TARGETARCH}" in \
         amd64) zig_arch=x86_64; zig_checksum=3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a ;; \

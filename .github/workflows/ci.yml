@@ -154,7 +154,7 @@ jobs:
 
       - name: Install macOS native dependencies
         if: runner.os == 'macOS'
-        run:         brew install pkgconf gtk+3 libxml2 librsvg qpdf pango cairo fontconfig zint
+        run:         brew install pkgconf gtk+3 lexbor librsvg qpdf pango cairo fontconfig zint
 
       - name: Install Windows native dependencies
         if: runner.os == 'Windows'
@@ -168,7 +168,10 @@ jobs:
             throw "MSYS2 is not preinstalled on this Windows runner"
           }
           & (Join-Path $msysRoot "usr\bin\bash.exe") -lc `
-            'pacman -Sy --needed --noconfirm mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-gtk3 mingw-w64-ucrt-x86_64-libxml2 mingw-w64-ucrt-x86_64-librsvg mingw-w64-ucrt-x86_64-qpdf mingw-w64-ucrt-x86_64-pango mingw-w64-ucrt-x86_64-cairo mingw-w64-ucrt-x86_64-fontconfig mingw-w64-ucrt-x86_64-zint'
+            'pacman -Sy --needed --noconfirm mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-gtk3 mingw-w64-ucrt-x86_64-librsvg mingw-w64-ucrt-x86_64-qpdf mingw-w64-ucrt-x86_64-pango mingw-w64-ucrt-x86_64-cairo mingw-w64-ucrt-x86_64-fontconfig mingw-w64-ucrt-x86_64-zint'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & (Join-Path $msysRoot "usr\bin\bash.exe") -lc `
+            'cd "$(cygpath -u "$GITHUB_WORKSPACE")"; export PATH=/ucrt64/bin:$PATH; CMAKE_GENERATOR=Ninja sh tests/install_lexbor.sh /ucrt64'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "MSYS2_ROOT=$msysRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
           (Join-Path $msysRoot "ucrt64\bin") | Out-File -FilePath $env:GITHUB_PATH -Append
@@ -278,8 +281,10 @@ jobs:
       - name: Install native dependencies only
         run: |
           sudo apt-get update
-          sudo apt-get install --yes build-essential pkg-config libgtk-3-dev \
-            libxml2-dev librsvg2-dev libqpdf-dev libzint-dev fonts-dejavu-core
+          sudo apt-get install --yes build-essential cmake pkg-config libgtk-3-dev \
+            librsvg2-dev libqpdf-dev libzint-dev fonts-dejavu-core
+          sudo sh tests/install_lexbor.sh /usr/local
+          sudo ldconfig
       - name: Build without any WebKit package
         run: zig build -Doptimize=ReleaseSafe -Dcpu=baseline -Dwebkit-package=deliberately-unavailable-webkit
       - name: Verify native dependencies and exported API
@@ -332,12 +337,14 @@ jobs:
             libqpdf-dev \
             libzint-dev \
             librsvg2-dev \
-            libxml2-dev \
+            cmake \
             libwebkit2gtk-4.1-dev \
             pkg-config \
             patch \
             poppler-utils \
             qpdf
+          sudo sh tests/install_lexbor.sh /usr/local
+          sudo ldconfig
 
       - name: Install checksum-pinned Valgrind with pidfd support
         run: sudo sh tests/install_valgrind.sh

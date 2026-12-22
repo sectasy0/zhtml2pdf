@@ -45,7 +45,7 @@ const tagEquals = dom.tagEquals;
 const hasClass = dom.hasClass;
 const nodeTag = dom.nodeTag;
 const cString = dom.cString;
-const freeXMLMemory = dom.freeXMLMemory;
+const freeGLibMemory = dom.freeGLibMemory;
 
 const allocator = std.heap.page_allocator;
 const pango_scale: f64 = @floatFromInt(c.PANGO_SCALE);
@@ -118,7 +118,7 @@ const Box = struct {
     nested_stacking_active: bool = false,
     has_inline_stacking: bool = false,
     document_order: usize = 0,
-    source_node: ?*c.xmlNode = null,
+    source_node: ?*dom.Node = null,
     barcode: ?barcodes.Spec = null,
     form: ?FormControl = null,
     footnote_index: usize = 0,
@@ -276,10 +276,9 @@ fn hasDescendantPageFragmentationControls(box: *const Box) bool {
 }
 
 const AbsoluteNode = struct {
-    node: *c.xmlNode,
+    node: *dom.Node,
     parent: Style,
     y: f64,
-    fixed_to_transform_block: bool = false,
 };
 
 const OuterContaining = struct { box: *Box, stacking_root: *Box, x: f64, y: f64 };
@@ -299,7 +298,7 @@ const InlineStackingPaint = struct {
 
 const PlacedImage = struct {
     source: *image_io.Image,
-    source_node: ?*c.xmlNode = null,
+    source_node: ?*dom.Node = null,
     style: Style,
     width: f64,
     height: f64,
@@ -310,7 +309,7 @@ const PendingInlineImage = struct { image: *PlacedImage, x: f64, y: f64 };
 const PageCounterKind = enum { current, total };
 
 const PageTemplate = struct {
-    node: *c.xmlNode,
+    node: *dom.Node,
     parent: Style,
     available: f64,
     forced_width: ?f64,
@@ -383,7 +382,7 @@ const Renderer = struct {
     arena: std.heap.ArenaAllocator,
     rules: std.ArrayList(Rule) = .empty,
     page_rules: std.ArrayList(PageRule) = .empty,
-    running_elements: std.StringHashMapUnmanaged(*c.xmlNode) = .empty,
+    running_elements: std.StringHashMapUnmanaged(*dom.Node) = .empty,
     named_strings: std.StringHashMapUnmanaged([]const u8) = .empty,
     page_footnotes: std.ArrayList(*Box) = .empty,
     deferred_footnotes: std.ArrayList(*Box) = .empty,
@@ -407,12 +406,12 @@ const Renderer = struct {
     embedded_font_bytes: usize = 0,
     font_families: std.StringHashMapUnmanaged([:0]const u8) = .empty,
     font_aliases: std.StringHashMapUnmanaged([]const u8) = .empty,
-    generated_pairs: std.AutoHashMapUnmanaged(*c.xmlNode, GeneratedPair) = .empty,
-    generated_styles: std.AutoHashMapUnmanaged(*c.xmlNode, Style) = .empty,
+    generated_pairs: std.AutoHashMapUnmanaged(*dom.Node, GeneratedPair) = .empty,
+    generated_styles: std.AutoHashMapUnmanaged(*dom.Node, Style) = .empty,
     page_offset: f64 = 0,
     page_has_content: bool = false,
     pending_page_break: bool = false,
-    document_order: std.AutoHashMapUnmanaged(*c.xmlNode, usize) = .empty,
+    document_order: std.AutoHashMapUnmanaged(*dom.Node, usize) = .empty,
     images: ?image_io.Images = null,
     paint_error: ?anyerror = null,
     fixed_boxes: std.ArrayList(*Box) = .empty,
@@ -448,7 +447,7 @@ const Renderer = struct {
     stylesheet_base: []const u8 = "",
     navigation_records: std.ArrayList(PdfNavigationRecord) = .empty,
     outlines: std.ArrayList(PdfOutline) = .empty,
-    outlined_nodes: std.AutoHashMapUnmanaged(*c.xmlNode, void) = .empty,
+    outlined_nodes: std.AutoHashMapUnmanaged(*dom.Node, void) = .empty,
     emitted_destinations: std.StringHashMapUnmanaged(void) = .empty,
     destination_pages: std.StringHashMapUnmanaged(usize) = .empty,
 
@@ -643,17 +642,17 @@ const Renderer = struct {
 
     fn semanticTag(self: *Renderer, box: *const Box) !?SemanticTag {
         const node = box.source_node orelse return null;
-        if (node.type != c.XML_ELEMENT_NODE) return null;
+        if (node.type != c.LXB_DOM_NODE_TYPE_ELEMENT) return null;
         const tag = nodeTag(node);
         if (box.barcode) |spec| {
             _ = spec;
-            if (c.xmlGetProp(node, "role")) |raw_role| {
-                defer freeXMLMemory(raw_role);
+            if (dom.getAttribute(node, "role")) |raw_role| {
+                defer freeGLibMemory(raw_role);
                 if (std.ascii.eqlIgnoreCase(cString(raw_role), "presentation") or std.ascii.eqlIgnoreCase(cString(raw_role), "none"))
                     return .{ .name = "Artifact" };
             }
-            const alt = c.xmlGetProp(node, "data-alt") orelse return error.MissingBarcodeAlternativeText;
-            defer freeXMLMemory(alt);
+            const alt = dom.getAttribute(node, "data-alt") orelse return error.MissingBarcodeAlternativeText;
+            defer freeGLibMemory(alt);
             if (cString(alt).len == 0) return .{ .name = "Artifact" };
             try self.image_alternatives.append(
                 std.heap.page_allocator,
@@ -664,13 +663,13 @@ const Renderer = struct {
                 .attributes = try self.structureAttribute("alt", cString(alt)),
             };
         }
-        if (c.xmlGetProp(node, "aria-hidden")) |hidden| {
-            defer freeXMLMemory(hidden);
+        if (dom.getAttribute(node, "aria-hidden")) |hidden| {
+            defer freeGLibMemory(hidden);
             if (std.ascii.eqlIgnoreCase(cString(hidden), "true") or std.mem.eql(u8, cString(hidden), "1"))
                 return .{ .name = "Artifact" };
         }
-        if (c.xmlGetProp(node, "role")) |raw_role| {
-            defer freeXMLMemory(raw_role);
+        if (dom.getAttribute(node, "role")) |raw_role| {
+            defer freeGLibMemory(raw_role);
             const role = cString(raw_role);
             if (std.ascii.eqlIgnoreCase(role, "presentation") or std.ascii.eqlIgnoreCase(role, "none"))
                 return .{ .name = "Artifact" };
@@ -688,15 +687,15 @@ const Renderer = struct {
         return .{ .name = name };
     }
 
-    fn imageSemanticTag(self: *Renderer, node: *c.xmlNode) !SemanticTag {
-        if (c.xmlGetProp(node, "role")) |role| {
-            defer freeXMLMemory(role);
+    fn imageSemanticTag(self: *Renderer, node: *dom.Node) !SemanticTag {
+        if (dom.getAttribute(node, "role")) |role| {
+            defer freeGLibMemory(role);
             if (std.ascii.eqlIgnoreCase(cString(role), "presentation") or std.ascii.eqlIgnoreCase(cString(role), "none"))
                 return .{ .name = "Artifact" };
         }
-        const alt = c.xmlGetProp(node, if (tagEquals(node, "svg")) "aria-label" else "alt") orelse
+        const alt = dom.getAttribute(node, if (tagEquals(node, "svg")) "aria-label" else "alt") orelse
             return error.MissingImageAlternativeText;
-        defer freeXMLMemory(alt);
+        defer freeGLibMemory(alt);
         if (cString(alt).len == 0) return .{ .name = "Artifact" };
         const owned = try std.heap.page_allocator.dupe(u8, cString(alt));
         errdefer std.heap.page_allocator.free(owned);
@@ -768,12 +767,12 @@ const Renderer = struct {
         return sentinelled[0..result.len :0];
     }
 
-    fn setMetadata(self: *Renderer, doc: *c.xmlDoc) !void {
-        const root = c.xmlDocGetRootElement(doc) orelse return error.EmptyHtmlDocument;
+    fn setMetadata(self: *Renderer, doc: *dom.Document) !void {
+        const root = dom.root(doc) orelse return error.EmptyHtmlDocument;
         if (findTag(root, "head")) |head| {
             if (findTag(head, "title")) |title| {
-                const raw = c.xmlNodeGetContent(title) orelse return error.HtmlTitleReadFailed;
-                defer freeXMLMemory(raw);
+                const raw = dom.textContent(title) orelse return error.HtmlTitleReadFailed;
+                defer freeGLibMemory(raw);
                 var normalized: std.ArrayList(u8) = .empty;
                 var words = std.mem.tokenizeAny(u8, cString(raw), " \t\r\n\x0c");
                 while (words.next()) |word| {
@@ -1232,15 +1231,15 @@ const Renderer = struct {
         }
     }
 
-    fn collectStyles(self: *Renderer, nodes: ?*c.xmlNode) anyerror!void {
+    fn collectStyles(self: *Renderer, nodes: ?*dom.Node) anyerror!void {
         var current = nodes;
         while (current) |node| : (current = node.next) {
             const is_style = tagEquals(node, "style");
             const is_link = tagEquals(node, "link") and hasRelStylesheet(node);
             var dependent = self.media_dependent;
             if (is_style or is_link) {
-                if (c.xmlGetProp(node, "media")) |media| {
-                    defer freeXMLMemory(media);
+                if (dom.getAttribute(node, "media")) |media| {
+                    defer freeGLibMemory(media);
                     const value = trim(cString(media));
                     if (value.len != 0 and !try self.matchesPrintMedia(value)) continue;
                     dependent = dependent or (try media_query.matchPrint(value, null)).unsupported;
@@ -1250,15 +1249,15 @@ const Renderer = struct {
             self.media_dependent = dependent;
             defer self.media_dependent = previous;
             if (is_style) {
-                const raw = c.xmlNodeGetContent(node) orelse continue;
-                defer freeXMLMemory(raw);
+                const raw = dom.textContent(node) orelse continue;
+                defer freeGLibMemory(raw);
                 try self.addStylesheet(cString(raw));
             } else if (is_link) {
-                const raw = c.xmlGetProp(node, "href") orelse {
+                const raw = dom.getAttribute(node, "href") orelse {
                     try self.unsupported("stylesheet link missing href");
                     continue;
                 };
-                defer freeXMLMemory(raw);
+                defer freeGLibMemory(raw);
                 const href = trim(cString(raw));
                 if (!dataUriMediaMatches(href, "text/css")) {
                     if (isNetworkStylesheetUri(href)) {
@@ -1281,13 +1280,13 @@ const Renderer = struct {
                     return error.UnsupportedCss;
                 };
                 try self.addStylesheet(decoded);
-            } else if (node.children != null and !tagEquals(node, "svg")) {
-                try self.collectStyles(node.children);
+            } else if (node.first_child != null and !tagEquals(node, "svg")) {
+                try self.collectStyles(node.first_child);
             }
         }
     }
 
-    fn collectGeneratedContent(self: *Renderer, nodes: ?*c.xmlNode) !void {
+    fn collectGeneratedContent(self: *Renderer, nodes: ?*dom.Node) !void {
         var counters: std.StringHashMapUnmanaged(i64) = .empty;
         var counter_stacks: std.StringHashMapUnmanaged(std.ArrayList(i64)) = .empty;
         defer {
@@ -1298,10 +1297,10 @@ const Renderer = struct {
         try self.injectGeneratedNodes(nodes);
     }
 
-    fn collectPagedMedia(self: *Renderer, nodes: ?*c.xmlNode, parent: Style) !void {
+    fn collectPagedMedia(self: *Renderer, nodes: ?*dom.Node, parent: Style) !void {
         var current = nodes;
         while (current) |node| : (current = node.next) {
-            if (node.type != c.XML_ELEMENT_NODE) continue;
+            if (node.type != c.LXB_DOM_NODE_TYPE_ELEMENT) continue;
             const style = try self.styleFor(node, parent);
             if (style.running_name) |name|
                 try self.running_elements.put(
@@ -1310,8 +1309,8 @@ const Renderer = struct {
                     node,
                 );
             if (style.string_name) |name| {
-                if (c.xmlNodeGetContent(node)) |raw| {
-                    defer freeXMLMemory(raw);
+                if (dom.textContent(node)) |raw| {
+                    defer freeGLibMemory(raw);
                     try self.named_strings.put(
                         self.arena.allocator(),
                         try self.arena.allocator().dupe(u8, name),
@@ -1319,13 +1318,13 @@ const Renderer = struct {
                     );
                 }
             }
-            try self.collectPagedMedia(node.children, style);
+            try self.collectPagedMedia(node.first_child, style);
         }
     }
 
     fn collectGeneratedNodes(
         self: *Renderer,
-        nodes: ?*c.xmlNode,
+        nodes: ?*dom.Node,
         parent: Style,
         counters: *std.StringHashMapUnmanaged(i64),
         counter_stacks: *std.StringHashMapUnmanaged(std.ArrayList(i64)),
@@ -1334,7 +1333,7 @@ const Renderer = struct {
         if (self.policy) |policy| if (depth > policy.max_depth) return error.ResourceLimit;
         var current = nodes;
         while (current) |node| : (current = node.next) {
-            if (node.type != c.XML_ELEMENT_NODE) continue;
+            if (node.type != c.LXB_DOM_NODE_TYPE_ELEMENT) continue;
             const style = try self.styleFor(node, parent);
             const resets = try self.applyCounterReset(node, counters, counter_stacks);
             defer {
@@ -1352,7 +1351,7 @@ const Renderer = struct {
             try self.applyCounterIncrement(node, counters, counter_stacks);
             var pair: GeneratedPair = .{};
             pair.before = try self.generatedPseudo(node, style, "before", counters, counter_stacks);
-            try self.collectGeneratedNodes(node.children, style, counters, counter_stacks, depth + 1);
+            try self.collectGeneratedNodes(node.first_child, style, counters, counter_stacks, depth + 1);
             pair.after = try self.generatedPseudo(node, style, "after", counters, counter_stacks);
             if (pair.before != null or pair.after != null) {
                 if (self.policy) |policy| if (depth >= policy.max_depth) return error.ResourceLimit;
@@ -1363,7 +1362,7 @@ const Renderer = struct {
 
     fn applyCounterReset(
         self: *Renderer,
-        node: *c.xmlNode,
+        node: *dom.Node,
         counters: *std.StringHashMapUnmanaged(i64),
         counter_stacks: *std.StringHashMapUnmanaged(std.ArrayList(i64)),
     ) ![]CounterRestore {
@@ -1400,7 +1399,7 @@ const Renderer = struct {
 
     fn applyCounterIncrement(
         self: *Renderer,
-        node: *c.xmlNode,
+        node: *dom.Node,
         counters: *std.StringHashMapUnmanaged(i64),
         counter_stacks: *std.StringHashMapUnmanaged(std.ArrayList(i64)),
     ) !void {
@@ -1435,7 +1434,7 @@ const Renderer = struct {
 
     fn generatedPseudo(
         self: *Renderer,
-        node: *c.xmlNode,
+        node: *dom.Node,
         base: Style,
         pseudo: []const u8,
         counters: *std.StringHashMapUnmanaged(i64),
@@ -1461,7 +1460,7 @@ const Renderer = struct {
 
     fn expandGeneratedContent(
         self: *Renderer,
-        node: *c.xmlNode,
+        node: *dom.Node,
         value: []const u8,
         counters: *std.StringHashMapUnmanaged(i64),
         counter_stacks: *std.StringHashMapUnmanaged(std.ArrayList(i64)),
@@ -1500,8 +1499,8 @@ const Renderer = struct {
             if (std.mem.eql(u8, function, "attr")) {
                 const key = c.g_strndup(argument.ptr, argument.len) orelse return error.OutOfMemory;
                 defer c.g_free(key);
-                if (c.xmlGetProp(node, key)) |attribute| {
-                    defer freeXMLMemory(attribute);
+                if (dom.getAttribute(node, key)) |attribute| {
+                    defer freeGLibMemory(attribute);
                     try result.appendSlice(self.arena.allocator(), cString(attribute));
                 }
             } else if (std.mem.eql(u8, function, "counter")) {
@@ -1540,7 +1539,7 @@ const Renderer = struct {
         return result.items;
     }
 
-    fn cascadedProperty(self: *Renderer, node: *c.xmlNode, name: []const u8, pseudo: ?[]const u8) !?[]const u8 {
+    fn cascadedProperty(self: *Renderer, node: *dom.Node, name: []const u8, pseudo: ?[]const u8) !?[]const u8 {
         var selected: ?[]const u8 = null;
         var best_important = false;
         var best_specificity: usize = 0;
@@ -1565,8 +1564,8 @@ const Renderer = struct {
             }
         }
         if (pseudo != null) return selected;
-        const inline_raw = c.xmlGetProp(node, "style") orelse return selected;
-        defer freeXMLMemory(inline_raw);
+        const inline_raw = dom.getAttribute(node, "style") orelse return selected;
+        defer freeGLibMemory(inline_raw);
         const inline_css = try css_syntax.stripComments(self.arena.allocator(), cString(inline_raw));
         const inline_important = try cascadedDeclarationValue(inline_css, name, true);
         const inline_value = inline_important orelse (try cascadedDeclarationValue(inline_css, name, false));
@@ -1576,35 +1575,34 @@ const Renderer = struct {
         return selected;
     }
 
-    fn injectGeneratedNodes(self: *Renderer, nodes: ?*c.xmlNode) !void {
+    fn injectGeneratedNodes(self: *Renderer, nodes: ?*dom.Node) !void {
         var current = nodes;
         while (current) |node| : (current = node.next) {
-            if (node.type != c.XML_ELEMENT_NODE) continue;
-            try self.injectGeneratedNodes(node.children);
+            if (node.type != c.LXB_DOM_NODE_TYPE_ELEMENT) continue;
+            try self.injectGeneratedNodes(node.first_child);
             const pair = self.generated_pairs.get(node) orelse continue;
             if (pair.before) |generated| try self.insertGeneratedNode(node, generated, true);
             if (pair.after) |generated| try self.insertGeneratedNode(node, generated, false);
         }
     }
 
-    fn insertGeneratedNode(self: *Renderer, parent: *c.xmlNode, generated: GeneratedContent, before: bool) !void {
-        const pseudo = c.xmlNewNode(null, "loom-generated") orelse return error.GeneratedContentAllocationFailed;
-        errdefer c.xmlFreeNode(pseudo);
-        const text = try self.arena.allocator().dupeSentinel(u8, generated.text, 0);
-        const text_node = c.xmlNewText(text.ptr) orelse return error.GeneratedContentAllocationFailed;
-        if (c.xmlAddChild(pseudo, text_node) == null) return error.GeneratedContentAllocationFailed;
-        if (before and parent.children != null) {
-            if (c.xmlAddPrevSibling(parent.children, pseudo) == null) return error.GeneratedContentInsertionFailed;
-        } else if (c.xmlAddChild(parent, pseudo) == null) return error.GeneratedContentInsertionFailed;
+    fn insertGeneratedNode(self: *Renderer, parent: *dom.Node, generated: GeneratedContent, before: bool) !void {
+        const pseudo = dom.createElementFor(parent, "loom-generated") orelse return error.GeneratedContentAllocationFailed;
+        errdefer dom.destroyNode(pseudo);
+        const text_node = dom.createTextFor(pseudo, generated.text) orelse return error.GeneratedContentAllocationFailed;
+        if (dom.appendChild(pseudo, text_node) == null) return error.GeneratedContentAllocationFailed;
+        if (before and parent.first_child != null) {
+            if (dom.insertBefore(parent.first_child, pseudo) == null) return error.GeneratedContentInsertionFailed;
+        } else if (dom.appendChild(parent, pseudo) == null) return error.GeneratedContentInsertionFailed;
         try self.generated_styles.put(self.arena.allocator(), pseudo, generated.style);
     }
 
-    fn styleFor(self: *Renderer, node: *c.xmlNode, parent: Style) !Style {
+    fn styleFor(self: *Renderer, node: *dom.Node, parent: Style) !Style {
         if (self.generated_styles.get(node)) |pseudo_style| return pseudo_style;
         var style = parent.inherited();
         const tag = nodeTag(node);
-        const direction = c.xmlGetProp(node, "dir");
-        defer if (direction != null) freeXMLMemory(direction);
+        const direction = dom.getAttribute(node, "dir");
+        defer if (direction != null) freeGLibMemory(direction);
         if (direction != null) {
             if (std.ascii.eqlIgnoreCase(cString(direction), "rtl")) style.direction = .rtl;
             if (std.ascii.eqlIgnoreCase(cString(direction), "ltr")) style.direction = .ltr;
@@ -1659,8 +1657,8 @@ const Renderer = struct {
             style.margin.bottom = style.font_size;
         }
         if (isHiddenTag(tag)) style.display = .none;
-        const raw = c.xmlGetProp(node, "style");
-        defer if (raw != null) freeXMLMemory(raw);
+        const raw = dom.getAttribute(node, "style");
+        defer if (raw != null) freeGLibMemory(raw);
         const inline_css = if (raw != null) try css_syntax.stripComments(self.arena.allocator(), cString(raw)) else null;
         if (inline_css) |css| try self.checkDeclarations(css, false);
         for ([_]bool{ true, false }) |fonts_only| {
@@ -1715,17 +1713,17 @@ const Renderer = struct {
         return .{ .attrs = c.pango_attr_list_new() orelse return error.PangoAttributeCreationFailed };
     }
 
-    fn appendNavigationRun(self: *Renderer, text: *InlineText, node: *c.xmlNode, start: usize, end: usize) !void {
+    fn appendNavigationRun(self: *Renderer, text: *InlineText, node: *dom.Node, start: usize, end: usize) !void {
         if (start == end) return;
         var href: ?[:0]const u8 = null;
         var destination: ?[:0]const u8 = null;
         var heading_level: ?usize = null;
-        var current: ?*c.xmlNode = node;
+        var current: ?*dom.Node = node;
         while (current) |element| : (current = element.parent) {
-            if (element.type != c.XML_ELEMENT_NODE) continue;
+            if (element.type != c.LXB_DOM_NODE_TYPE_ELEMENT) continue;
             if (href == null and tagEquals(element, "a")) {
-                if (c.xmlGetProp(element, "href")) |raw| {
-                    defer freeXMLMemory(raw);
+                if (dom.getAttribute(element, "href")) |raw| {
+                    defer freeGLibMemory(raw);
                     const value = trim(cString(raw));
                     if (validPdfLink(value)) {
                         href = try self.arena.allocator().dupeSentinel(u8, value, 0);
@@ -1736,8 +1734,8 @@ const Renderer = struct {
                 const tag = nodeTag(element);
                 const heading = tag.len == 2 and tag[0] == 'h' and tag[1] >= '1' and tag[1] <= '6';
                 if (!heading or try self.navigationContextSafe(element)) {
-                    if (c.xmlGetProp(element, "id")) |raw| {
-                        defer freeXMLMemory(raw);
+                    if (dom.getAttribute(element, "id")) |raw| {
+                        defer freeGLibMemory(raw);
                         const value = trim(cString(raw));
                         if (value.len > 0) destination = try self.navigationName(value);
                     }
@@ -1768,10 +1766,10 @@ const Renderer = struct {
         });
     }
 
-    fn navigationContextSafe(self: *Renderer, heading: *c.xmlNode) !bool {
-        var current: ?*c.xmlNode = heading;
+    fn navigationContextSafe(self: *Renderer, heading: *dom.Node) !bool {
+        var current: ?*dom.Node = heading;
         while (current) |node| : (current = node.parent) {
-            if (node.type != c.XML_ELEMENT_NODE or tagEquals(node, "body")) continue;
+            if (node.type != c.LXB_DOM_NODE_TYPE_ELEMENT or tagEquals(node, "body")) continue;
             const style = try self.styleFor(node, .{});
             if (style.position != .static or style.transform.count > 0 or isolatesStacking(style))
                 return false;
@@ -1779,10 +1777,10 @@ const Renderer = struct {
         return true;
     }
 
-    fn registerOutline(self: *Renderer, node: *c.xmlNode, destination: [:0]const u8, level: usize) !void {
+    fn registerOutline(self: *Renderer, node: *dom.Node, destination: [:0]const u8, level: usize) !void {
         if (self.outlined_nodes.contains(node)) return;
-        const raw = c.xmlNodeGetContent(node) orelse return;
-        defer freeXMLMemory(raw);
+        const raw = dom.textContent(node) orelse return;
+        defer freeGLibMemory(raw);
         var title: std.ArrayList(u8) = .empty;
         var words = std.mem.tokenizeAny(u8, cString(raw), " \t\r\n\x0c");
         while (words.next()) |word| {
@@ -1800,27 +1798,25 @@ const Renderer = struct {
         try self.outlined_nodes.put(self.arena.allocator(), node, {});
     }
 
-    fn expandTableOfContents(self: *Renderer, doc: *c.xmlDoc) !bool {
-        const root = c.xmlDocGetRootElement(doc) orelse return error.EmptyHtmlDocument;
-        var containers: std.ArrayList(*c.xmlNode) = .empty;
+    fn expandTableOfContents(self: *Renderer, doc: *dom.Document) !bool {
+        const root = dom.root(doc) orelse return error.EmptyHtmlDocument;
+        var containers: std.ArrayList(*dom.Node) = .empty;
         try collectTocContainers(root, &containers, self.arena.allocator());
         if (containers.items.len == 0) return false;
-        var headings: std.ArrayList(*c.xmlNode) = .empty;
+        var headings: std.ArrayList(*dom.Node) = .empty;
         try collectTocHeadings(root, &headings, self.arena.allocator());
         if (headings.items.len == 0) return false;
         for (containers.items) |container| {
-            if (container.children) |children| {
-                container.children = null;
-                container.last = null;
-                c.xmlFreeNodeList(children);
+            if (container.first_child) |children| {
+                dom.destroyNodes(children);
             }
-            const list = c.xmlNewChild(container, null, "ol", null) orelse return error.OutOfMemory;
-            _ = c.xmlNewProp(list, "class", "toc-list");
+            const list = dom.newChild(container, "ol") orelse return error.OutOfMemory;
+            _ = dom.setAttribute(list, "class", "toc-list");
             var order: usize = 0;
             for (headings.items) |heading| {
                 const tag = nodeTag(heading);
                 if (tag.len != 2 or tag[0] != 'h' or tag[1] < '1' or tag[1] > '6') continue;
-                var raw_id = c.xmlGetProp(heading, "id");
+                var raw_id = dom.getAttribute(heading, "id");
                 if (raw_id == null) {
                     try self.indexDocumentOrder(heading);
                     var suffix = self.document_order.get(heading) orelse order;
@@ -1832,40 +1828,41 @@ const Renderer = struct {
                             .{suffix},
                             0,
                         );
-                        if (!documentHasId(heading.doc, generated)) break;
+                        if (!documentHasId(dom.documentFromNode(heading), generated)) break;
                         suffix += 1;
                     }
-                    if (c.xmlSetProp(heading, "id", generated.ptr) == null) return error.OutOfMemory;
-                    raw_id = c.xmlGetProp(heading, "id") orelse return error.OutOfMemory;
+                    if (dom.setAttribute(heading, "id", generated.ptr) == null) return error.OutOfMemory;
+                    raw_id = dom.getAttribute(heading, "id") orelse return error.OutOfMemory;
                 }
-                defer freeXMLMemory(raw_id);
-                const id = cString(raw_id);
-                const title = c.xmlNodeGetContent(heading) orelse return error.OutOfMemory;
-                defer freeXMLMemory(title);
-                const entry = c.xmlNewChild(list, null, "li", null) orelse return error.OutOfMemory;
+                const raw_id_value = raw_id orelse return error.OutOfMemory;
+                defer freeGLibMemory(raw_id_value);
+                const id = cString(raw_id_value);
+                const title = dom.textContent(heading) orelse return error.OutOfMemory;
+                defer freeGLibMemory(title);
+                const entry = dom.newChild(list, "li") orelse return error.OutOfMemory;
                 const class_name = try std.fmt.allocPrintSentinel(
                     self.arena.allocator(),
                     "toc-entry toc-level-{d}",
                     .{tag[1] - '0'},
                     0,
                 );
-                _ = c.xmlNewProp(entry, "class", class_name.ptr);
-                const link = c.xmlNewChild(entry, null, "a", null) orelse return error.OutOfMemory;
+                _ = dom.setAttribute(entry, "class", class_name.ptr);
+                const link = dom.newChild(entry, "a") orelse return error.OutOfMemory;
                 const href = try std.fmt.allocPrintSentinel(self.arena.allocator(), "#{s}", .{id}, 0);
-                _ = c.xmlNewProp(link, "href", href.ptr);
-                if (c.xmlAddChild(link, c.xmlNewText(title) orelse return error.OutOfMemory) == null)
+                _ = dom.setAttribute(link, "href", href.ptr);
+                if (dom.appendChild(link, dom.createTextFor(link, cString(title)) orelse return error.OutOfMemory) == null)
                     return error.HtmlTableOfContentsFailed;
-                const separator = c.xmlNewText("\u{00a0}\u{2026}\u{00a0}") orelse return error.OutOfMemory;
-                if (c.xmlAddChild(entry, separator) == null) return error.HtmlTableOfContentsFailed;
-                const page = c.xmlNewChild(entry, null, "span", null) orelse return error.OutOfMemory;
-                _ = c.xmlNewProp(page, "class", "toc-page-number");
-                _ = c.xmlNewProp(page, "data-toc-target", raw_id);
-                if (c.xmlAddChild(page, c.xmlNewText("1") orelse return error.OutOfMemory) == null)
+                const separator = dom.createTextFor(entry, "\u{00a0}\u{2026}\u{00a0}") orelse return error.OutOfMemory;
+                if (dom.appendChild(entry, separator) == null) return error.HtmlTableOfContentsFailed;
+                const page = dom.newChild(entry, "span") orelse return error.OutOfMemory;
+                _ = dom.setAttribute(page, "class", "toc-page-number");
+                _ = dom.setAttribute(page, "data-toc-target", raw_id_value);
+                if (dom.appendChild(page, dom.createTextFor(page, "1") orelse return error.OutOfMemory) == null)
                     return error.HtmlTableOfContentsFailed;
                 order += 1;
             }
-            const generated = c.xmlNodeGetContent(container) orelse return error.HtmlTableOfContentsFailed;
-            defer freeXMLMemory(generated);
+            const generated = dom.textContent(container) orelse return error.HtmlTableOfContentsFailed;
+            defer freeGLibMemory(generated);
             if (cString(generated).len == 0 and headings.items.len > 0)
                 return error.HtmlTableOfContentsFailed;
         }
@@ -1873,60 +1870,60 @@ const Renderer = struct {
         return true;
     }
 
-    fn updateTableOfContents(self: *Renderer, doc: *c.xmlDoc) !bool {
-        const root = c.xmlDocGetRootElement(doc) orelse return error.EmptyHtmlDocument;
+    fn updateTableOfContents(self: *Renderer, doc: *dom.Document) !bool {
+        const root = dom.root(doc) orelse return error.EmptyHtmlDocument;
         return self.updateTocPageNumbers(root);
     }
 
-    fn updateTocPageNumbers(self: *Renderer, nodes: ?*c.xmlNode) !bool {
+    fn updateTocPageNumbers(self: *Renderer, nodes: ?*dom.Node) !bool {
         var changed = false;
         var current = nodes;
         while (current) |node| : (current = node.next) {
-            if (node.type == c.XML_ELEMENT_NODE and tagEquals(node, "span")) {
-                if (c.xmlGetProp(node, "data-toc-target")) |raw| {
-                    defer freeXMLMemory(raw);
+            if (node.type == c.LXB_DOM_NODE_TYPE_ELEMENT and tagEquals(node, "span")) {
+                if (dom.getAttribute(node, "data-toc-target")) |raw| {
+                    defer freeGLibMemory(raw);
                     const destination = try self.navigationName(cString(raw));
                     const page = self.destination_pages.get(destination) orelse 1;
                     var buffer: [21]u8 = undefined;
                     const expected = try std.fmt.bufPrintSentinel(&buffer, "{d}", .{page}, 0);
-                    const actual = c.xmlNodeGetContent(node);
+                    const actual = dom.textContent(node);
                     const differs = if (actual) |content|
                         !std.mem.eql(u8, cString(content), expected)
                     else
                         true;
-                    if (actual) |content| freeXMLMemory(content);
+                    if (actual) |content| freeGLibMemory(content);
                     if (differs) {
-                        if (node.children) |children| {
-                            node.children = null;
-                            node.last = null;
-                            c.xmlFreeNodeList(children);
+                        if (node.first_child) |children| {
+                            dom.destroyNodes(children);
                         }
-                        if (c.xmlAddChild(node, c.xmlNewText(expected.ptr) orelse return error.OutOfMemory) == null)
+                        const text = dom.createTextFor(node, expected) orelse return error.OutOfMemory;
+                        if (dom.appendChild(node, text) == null)
                             return error.HtmlTableOfContentsFailed;
                         changed = true;
                     }
                 }
             }
-            if (node.children != null and try self.updateTocPageNumbers(node.children)) changed = true;
+            if (node.first_child != null and try self.updateTocPageNumbers(node.first_child)) changed = true;
         }
         return changed;
     }
 
-    fn appendInline(self: *Renderer, text: *InlineText, node: *c.xmlNode, parent: Style) anyerror!void {
-        if (node.type == c.XML_TEXT_NODE or node.type == c.XML_CDATA_SECTION_NODE) {
-            const upper = if (parent.uppercase and node.content != null) c.g_utf8_strup(node.content, -1) else null;
+    fn appendInline(self: *Renderer, text: *InlineText, node: *dom.Node, parent: Style) anyerror!void {
+        if (node.type == c.LXB_DOM_NODE_TYPE_TEXT or node.type == c.LXB_DOM_NODE_TYPE_CDATA_SECTION) {
+            const content = dom.nodeText(node);
+            const upper = if (parent.uppercase) c.g_utf8_strup(content.ptr, @intCast(content.len)) else null;
             defer c.g_free(upper);
-            if (parent.uppercase and node.content != null and upper == null) return error.OutOfMemory;
-            const content = if (upper != null) cString(upper) else if (node.content != null) cString(node.content) else "";
+            if (parent.uppercase and upper == null) return error.OutOfMemory;
+            const rendered = if (upper != null) cString(upper) else content;
             const start = text.text.items.len;
             if (parent.preserve_whitespace) {
-                for (content) |byte| try text.text.append(self.arena.allocator(), byte);
+                for (rendered) |byte| try text.text.append(self.arena.allocator(), byte);
                 text.pending_space = false;
                 try self.addTextAttributes(text, parent, start, text.text.items.len);
                 try self.appendNavigationRun(text, node, start, text.text.items.len);
                 return;
             }
-            for (content) |byte| {
+            for (rendered) |byte| {
                 if (std.ascii.isWhitespace(byte)) {
                     text.pending_space = text.text.items.len > 0 and text.text.items[text.text.items.len - 1] != '\n';
                 } else {
@@ -1939,7 +1936,7 @@ const Renderer = struct {
             try self.appendNavigationRun(text, node, start, text.text.items.len);
             return;
         }
-        if (node.type != c.XML_ELEMENT_NODE) return;
+        if (node.type != c.LXB_DOM_NODE_TYPE_ELEMENT) return;
         const style = try self.styleFor(node, parent);
         if (style.display == .none) return;
         if (style.footnote) {
@@ -2012,7 +2009,7 @@ const Renderer = struct {
             try text.text.append(self.arena.allocator(), '\t');
             text.pending_space = false;
         }
-        var child: ?*c.xmlNode = node.children;
+        var child: ?*dom.Node = node.first_child;
         while (child) |item| : (child = item.next) try self.appendInline(text, item, style);
     }
 
@@ -2499,11 +2496,11 @@ const Renderer = struct {
         return result;
     }
 
-    fn layoutNode(self: *Renderer, node: *c.xmlNode, parent: Style, available: f64, forced_width: ?f64) anyerror!*Box {
+    fn layoutNode(self: *Renderer, node: *dom.Node, parent: Style, available: f64, forced_width: ?f64) anyerror!*Box {
         return self.layoutFlowNode(node, parent, available, forced_width, &.{});
     }
 
-    fn layoutFlowNode(self: *Renderer, node: *c.xmlNode, parent: Style, available: f64, forced_width: ?f64, exclusions: []const FloatArea) anyerror!*Box {
+    fn layoutFlowNode(self: *Renderer, node: *dom.Node, parent: Style, available: f64, forced_width: ?f64, exclusions: []const FloatArea) anyerror!*Box {
         const style = try self.styleFor(node, parent);
         const box = try self.newBox(style);
         box.source_node = node;
@@ -2513,9 +2510,9 @@ const Renderer = struct {
             return box;
         }
         if (style.string_name) |name| {
-            const raw = c.xmlNodeGetContent(node) orelse null;
+            const raw = dom.textContent(node) orelse null;
             if (raw) |value| {
-                defer freeXMLMemory(value);
+                defer freeGLibMemory(value);
                 try self.named_strings.put(
                     self.arena.allocator(),
                     try self.arena.allocator().dupe(u8, name),
@@ -2600,12 +2597,12 @@ const Renderer = struct {
                 try text.text.append(self.arena.allocator(), ' ');
                 try self.addTextAttributes(&text, style, 0, text.text.items.len);
             }
-            var child: ?*c.xmlNode = node.children;
+            var child: ?*dom.Node = node.first_child;
             while (child) |item| : (child = item.next) {
-                const child_style = if (item.type == c.XML_ELEMENT_NODE) try self.styleFor(item, style) else style.inherited();
-                if (item.type == c.XML_ELEMENT_NODE and child_style.display == .none) continue;
-                if (item.type == c.XML_ELEMENT_NODE) try self.validateFixedStackingParent(item, child_style);
-                if (item.type == c.XML_ELEMENT_NODE) {
+                const child_style = if (item.type == c.LXB_DOM_NODE_TYPE_ELEMENT) try self.styleFor(item, style) else style.inherited();
+                if (item.type == c.LXB_DOM_NODE_TYPE_ELEMENT and child_style.display == .none) continue;
+                if (item.type == c.LXB_DOM_NODE_TYPE_ELEMENT) try self.validateFixedStackingParent(item, child_style);
+                if (item.type == c.LXB_DOM_NODE_TYPE_ELEMENT) {
                     if (child_style.running_name) |name| {
                         try self.running_elements.put(
                             self.arena.allocator(),
@@ -2615,7 +2612,7 @@ const Renderer = struct {
                         continue;
                     }
                 }
-                if (item.type == c.XML_ELEMENT_NODE and child_style.footnote) {
+                if (item.type == c.LXB_DOM_NODE_TYPE_ELEMENT and child_style.footnote) {
                     const note = try self.layoutFlowNode(item, style, content_width, null, &.{});
                     self.footnote_count += 1;
                     note.footnote_index = self.footnote_count;
@@ -2625,24 +2622,23 @@ const Renderer = struct {
                     try self.addTextAttributes(&text, style, text.text.items.len - marker.len, text.text.items.len);
                     continue;
                 }
-                if (item.type == c.XML_ELEMENT_NODE and child_style.position == .absolute) {
+                if (item.type == c.LXB_DOM_NODE_TYPE_ELEMENT and child_style.position == .absolute) {
                     try box.absolute_nodes.append(self.arena.allocator(), .{ .node = item, .parent = style, .y = y });
                     continue;
                 }
-                if (item.type == c.XML_ELEMENT_NODE and child_style.position == .fixed) {
+                if (item.type == c.LXB_DOM_NODE_TYPE_ELEMENT and child_style.position == .fixed) {
                     if (style.transform.count > 0 and style.display != .inline_flow) {
                         try box.absolute_nodes.append(self.arena.allocator(), .{
                             .node = item,
                             .parent = style,
                             .y = y,
-                            .fixed_to_transform_block = true,
                         });
                     } else {
                         try self.collectFixedBox(item, node, style, child_style);
                     }
                     continue;
                 }
-                if (item.type == c.XML_ELEMENT_NODE and (child_style.float_left or child_style.float_right)) {
+                if (item.type == c.LXB_DOM_NODE_TYPE_ELEMENT and (child_style.float_left or child_style.float_right)) {
                     try self.flushFlowInline(box, &text, content_width, &y, &previous_margin, floats.items);
                     var float_y = y + previous_margin;
                     for (floats.items) |area| float_y = @max(float_y, area.top);
@@ -2667,7 +2663,7 @@ const Renderer = struct {
                     try box.children.append(self.arena.allocator(), float_box);
                     continue;
                 }
-                if (item.type != c.XML_ELEMENT_NODE or child_style.display == .inline_flow or child_style.display == .inline_block) {
+                if (item.type != c.LXB_DOM_NODE_TYPE_ELEMENT or child_style.display == .inline_flow or child_style.display == .inline_block) {
                     try self.appendInline(&text, item, style);
                 } else {
                     try self.flushFlowInline(box, &text, content_width, &y, &previous_margin, floats.items);
@@ -2747,7 +2743,7 @@ const Renderer = struct {
         return box;
     }
 
-    fn listLabel(self: *Renderer, node: *c.xmlNode) ![]const u8 {
+    fn listLabel(self: *Renderer, node: *dom.Node) ![]const u8 {
         return if (tagEquals(node.parent, "ol"))
             try std.fmt.allocPrint(self.arena.allocator(), "{d}.", .{listIndex(node)})
         else
@@ -2848,10 +2844,6 @@ const Renderer = struct {
             const width = @max(1, containing_box.width - containing_box.style.border.horizontal());
             const height = @max(0, containing_box.height - containing_box.style.border.vertical());
             const style = try self.styleFor(pending.node, pending.parent);
-            if (pending.fixed_to_transform_block and self.recording_enabled) {
-                std.log.warn("unsupported CSS: fixed descendants of transforms require a single-page document", .{});
-                return error.UnsupportedCss;
-            }
             const forced_width = if (style.width == null and style.left != null and style.right != null)
                 @max(1, width - style.left.?.resolve(width) - style.right.?.resolve(width) - style.margin.horizontal())
             else
@@ -2923,15 +2915,15 @@ const Renderer = struct {
         }
     }
 
-    fn indexDocumentOrder(self: *Renderer, node: *c.xmlNode) !void {
+    fn indexDocumentOrder(self: *Renderer, node: *dom.Node) !void {
         if (self.document_order.count() != 0) return;
-        const root = c.xmlDocGetRootElement(node.doc) orelse return error.EmptyHtmlDocument;
-        var current: ?*c.xmlNode = root;
+        const root = dom.root(dom.documentFromNode(node)) orelse return error.EmptyHtmlDocument;
+        var current: ?*dom.Node = root;
         var index: usize = 0;
         while (current) |item| {
             try self.document_order.put(self.arena.allocator(), item, index);
             index += 1;
-            if (item.children) |child| {
+            if (item.first_child) |child| {
                 current = child;
                 continue;
             }
@@ -2941,49 +2933,44 @@ const Renderer = struct {
         }
     }
 
-    fn substitutePageCounters(self: *Renderer, node: *c.xmlNode, parent: Style) anyerror!bool {
-        if (node.type != c.XML_ELEMENT_NODE) return false;
+    fn substitutePageCounters(self: *Renderer, node: *dom.Node, parent: Style) anyerror!bool {
+        if (node.type != c.LXB_DOM_NODE_TYPE_ELEMENT) return false;
         const style = try self.styleFor(node, parent);
         if (style.display == .none) return false;
         if (pageCounterKind(node)) |kind| {
             if (kind == .total) self.needs_page_count = true;
             var buffer: [21]u8 = undefined;
             const value = try std.fmt.bufPrintSentinel(&buffer, "{d}", .{if (kind == .total) self.total_pages else self.diagnostics.pages}, 0);
-            const text = c.xmlNewText(value.ptr) orelse return error.OutOfMemory;
-            if (node.children) |children| {
-                node.children = null;
-                node.last = null;
-                c.xmlFreeNodeList(children);
+            const text = dom.createTextFor(node, value) orelse return error.OutOfMemory;
+            if (node.first_child) |children| {
+                dom.destroyNodes(children);
             }
-            if (c.xmlAddChild(node, text) == null) {
-                c.xmlFreeNode(text);
+            if (dom.appendChild(node, text) == null) {
+                dom.destroyNode(text);
                 return error.HtmlCounterSubstitutionFailed;
             }
             return true;
         }
         var found = false;
-        var child: ?*c.xmlNode = node.children;
+        var child: ?*dom.Node = node.first_child;
         while (child) |item| : (child = item.next) {
             if (try self.substitutePageCounters(item, style)) found = true;
         }
         return found;
     }
 
-    fn placeImage(self: *Renderer, node: *c.xmlNode, style: Style, available: f64) !*PlacedImage {
+    fn placeImage(self: *Renderer, node: *dom.Node, style: Style, available: f64) !*PlacedImage {
         var source: *image_io.Image = undefined;
         if (tagEquals(node, "svg")) {
-            const clone = c.xmlCopyNode(node, 1) orelse return error.OutOfMemory;
-            defer c.xmlFreeNode(clone);
-            try normalizeSvg(clone);
-            const buffer = c.xmlBufferCreate() orelse return error.OutOfMemory;
-            defer c.xmlBufferFree(buffer);
-            if (c.xmlNodeDump(buffer, node.doc, clone, 0, 0) < 0) return error.InvalidImageSource;
-            const content = c.xmlBufferContent(buffer);
-            const bytes = content[0..@intCast(c.xmlBufferLength(buffer))];
+            const clone = dom.clone(node) orelse return error.OutOfMemory;
+            defer dom.destroyNode(clone);
+            const serialized = dom.serialize(clone) orelse return error.InvalidImageSource;
+            defer freeGLibMemory(serialized);
+            const bytes = cString(serialized);
             source = try self.images.?.loadBytes(bytes, bytes);
         } else {
-            const raw = c.xmlGetProp(node, "src") orelse return error.InvalidImageSource;
-            defer freeXMLMemory(raw);
+            const raw = dom.getAttribute(node, "src") orelse return error.InvalidImageSource;
+            defer freeGLibMemory(raw);
             source = try self.images.?.load(cString(raw));
         }
         const extra_x = style.padding.horizontal() + style.border.horizontal();
@@ -3011,8 +2998,8 @@ const Renderer = struct {
         return image;
     }
 
-    fn intrinsicWidth(self: *Renderer, node: *c.xmlNode, parent: Style, minimum: bool) anyerror!f64 {
-        if (node.type == c.XML_TEXT_NODE or node.type == c.XML_CDATA_SECTION_NODE) {
+    fn intrinsicWidth(self: *Renderer, node: *dom.Node, parent: Style, minimum: bool) anyerror!f64 {
+        if (node.type == c.LXB_DOM_NODE_TYPE_TEXT or node.type == c.LXB_DOM_NODE_TYPE_CDATA_SECTION) {
             var inline_text = try self.newInline();
             defer c.pango_attr_list_unref(inline_text.attrs);
             try self.appendInline(&inline_text, node, parent);
@@ -3027,13 +3014,13 @@ const Renderer = struct {
         text.available_width = if (minimum) 1 else self.page.width - self.page.margin.horizontal();
         defer c.pango_attr_list_unref(text.attrs);
         var width: f64 = 0;
-        var child: ?*c.xmlNode = node.children;
+        var child: ?*dom.Node = node.first_child;
         while (child) |item| : (child = item.next) {
-            if (item.type == c.XML_ELEMENT_NODE) {
+            if (item.type == c.LXB_DOM_NODE_TYPE_ELEMENT) {
                 const child_style = try self.styleFor(item, style);
                 if (child_style.display == .none or child_style.position == .absolute or child_style.position == .fixed) continue;
             }
-            if (item.type == c.XML_ELEMENT_NODE and !isInlineTag(nodeTag(item))) {
+            if (item.type == c.LXB_DOM_NODE_TYPE_ELEMENT and !isInlineTag(nodeTag(item))) {
                 if (text.text.items.len > 0) {
                     const size = layoutSize(try self.createLayout(text, style, if (minimum) 1 else -1));
                     width = @max(width, if (minimum) size.measured_width else size.width);
@@ -3062,12 +3049,12 @@ const Renderer = struct {
         return @max(extra, width);
     }
 
-    fn layoutColumns(self: *Renderer, box: *Box, node: *c.xmlNode, width: f64) !void {
-        const Item = struct { node: *c.xmlNode, style: Style, index: usize };
+    fn layoutColumns(self: *Renderer, box: *Box, node: *dom.Node, width: f64) !void {
+        const Item = struct { node: *dom.Node, style: Style, index: usize };
         var nodes: std.ArrayList(Item) = .empty;
-        var child: ?*c.xmlNode = node.children;
+        var child: ?*dom.Node = node.first_child;
         while (child) |item| : (child = item.next) {
-            if (item.type == c.XML_ELEMENT_NODE) {
+            if (item.type == c.LXB_DOM_NODE_TYPE_ELEMENT) {
                 const style = try self.styleFor(item, box.style);
                 if (style.display == .none) continue;
                 try self.validateFixedStackingParent(item, style);
@@ -3082,7 +3069,6 @@ const Renderer = struct {
                             .node = item,
                             .parent = box.style,
                             .y = 0,
-                            .fixed_to_transform_block = true,
                         });
                     } else {
                         try self.collectFixedBox(item, node, box.style, style);
@@ -3090,7 +3076,7 @@ const Renderer = struct {
                     continue;
                 }
                 try nodes.append(self.arena.allocator(), .{ .node = item, .style = style, .index = nodes.items.len });
-            } else if (item.type == c.XML_TEXT_NODE and item.content != null and trim(cString(item.content)).len != 0) {
+            } else if (item.type == c.LXB_DOM_NODE_TYPE_TEXT and trim(dom.nodeText(item)).len != 0) {
                 try nodes.append(self.arena.allocator(), .{ .node = item, .style = box.style.inherited(), .index = nodes.items.len });
             }
         }
@@ -3106,7 +3092,7 @@ const Renderer = struct {
         return self.layoutFlex(box, nodes.items, width);
     }
 
-    fn layoutMultiColumns(self: *Renderer, box: *Box, node: *c.xmlNode, style: Style, width: f64) !void {
+    fn layoutMultiColumns(self: *Renderer, box: *Box, node: *dom.Node, style: Style, width: f64) !void {
         const count = if (style.multi_column_width) |column_width|
             @max(@as(usize, 1), @as(usize, @intFromFloat(@floor(width / @max(1, column_width.resolve(width) + style.multi_column_gap)))))
         else
@@ -3116,10 +3102,10 @@ const Renderer = struct {
         const column_width = @max(1, (width - gap * @as(f64, @floatFromInt(bounded_count - 1))) / @as(f64, @floatFromInt(bounded_count)));
         var children: std.ArrayList(*Box) = .empty;
         defer children.deinit(self.arena.allocator());
-        var child: ?*c.xmlNode = node.children;
+        var child: ?*dom.Node = node.first_child;
         var total_height: f64 = 0;
         while (child) |item| : (child = item.next) {
-            if (item.type != c.XML_ELEMENT_NODE) continue;
+            if (item.type != c.LXB_DOM_NODE_TYPE_ELEMENT) continue;
             const child_style = try self.styleFor(item, style);
             if (child_style.display == .none) continue;
             const rendered = try self.layoutFlowNode(item, style, column_width, null, &.{});
@@ -3145,8 +3131,8 @@ const Renderer = struct {
         box.height = max_y + box.style.padding.vertical() + box.style.border.vertical();
     }
 
-    fn layoutItem(self: *Renderer, node: *c.xmlNode, parent: Style, width: f64) !*Box {
-        if (node.type == c.XML_ELEMENT_NODE) return self.layoutNode(node, parent, width, width);
+    fn layoutItem(self: *Renderer, node: *dom.Node, parent: Style, width: f64) !*Box {
+        if (node.type == c.LXB_DOM_NODE_TYPE_ELEMENT) return self.layoutNode(node, parent, width, width);
         const box = try self.newBox(parent.inherited());
         var text = try self.newInline();
         defer c.pango_attr_list_unref(text.attrs);
@@ -3437,12 +3423,34 @@ const Renderer = struct {
             if (placement.columns != 1) continue;
             const track = tracks[placement.column];
             if (track.size == null and (!track.fractional or track.minimum_auto)) {
-                const intrinsic = if (track.minimum_auto and item.style.width == null and item.style.min_width != null)
-                    @max(0, item.style.min_width.?.resolve(width) + if (item.style.border_box) @as(f64, 0) else item.style.padding.horizontal() + item.style.border.horizontal())
-                else
-                    try self.intrinsicWidth(item.node, box.style, track.fractional or track.intrinsic == .min_content);
-                widths[placement.column] = @max(widths[placement.column], intrinsic + item.style.margin.horizontal());
-                if (track.intrinsic != .none) intrinsic_limits[placement.column] = widths[placement.column];
+                if (track.fit_content) |limit| {
+                    const minimum = if (item.style.width == null and item.style.min_width != null)
+                        @max(0, item.style.min_width.?.resolve(width) + if (item.style.border_box) @as(f64, 0) else item.style.padding.horizontal() + item.style.border.horizontal())
+                    else
+                        try self.intrinsicWidth(item.node, box.style, true);
+                    const margin = item.style.margin.horizontal();
+                    const minimum_track = minimum + margin;
+                    const maximum_track = (try self.intrinsicWidth(item.node, box.style, false)) + margin;
+                    const fit_size = @max(minimum_track, @min(limit.resolve(width), maximum_track));
+                    widths[placement.column] = @max(widths[placement.column], fit_size);
+                    intrinsic_limits[placement.column] = widths[placement.column];
+                } else {
+                    const intrinsic = if (track.minimum_auto and item.style.width == null and item.style.min_width != null)
+                        @max(0, item.style.min_width.?.resolve(width) + if (item.style.border_box) @as(f64, 0) else item.style.padding.horizontal() + item.style.border.horizontal())
+                    else
+                        try self.intrinsicWidth(item.node, box.style, track.fractional or track.intrinsic == .min_content);
+                    widths[placement.column] = @max(widths[placement.column], intrinsic + item.style.margin.horizontal());
+                    if (track.intrinsic != .none) intrinsic_limits[placement.column] = widths[placement.column];
+                }
+            }
+        }
+        for (placements) |placement| {
+            if (placement.columns == 1) continue;
+            for (tracks[placement.column .. placement.column + placement.columns]) |track| {
+                if (track.fit_content != null) {
+                    std.log.warn("unsupported CSS: spanning grid items across fit-content tracks", .{});
+                    return error.UnsupportedCss;
+                }
             }
         }
         var max_intrinsic_span: usize = 1;
@@ -3639,18 +3647,18 @@ const Renderer = struct {
         for (heights) |height| box.height += height;
     }
 
-    fn layoutTable(self: *Renderer, box: *Box, node: *c.xmlNode, width: f64) !void {
+    fn layoutTable(self: *Renderer, box: *Box, node: *dom.Node, width: f64) !void {
         box.kind = .table;
-        var rows: std.ArrayList(*c.xmlNode) = .empty;
-        try collectRows(self.arena.allocator(), node.children, &rows);
-        const Cell = struct { node: *c.xmlNode, row: usize, column: usize, columns: usize, rows: usize, box: ?*Box = null };
+        var rows: std.ArrayList(*dom.Node) = .empty;
+        try collectRows(self.arena.allocator(), node.first_child, &rows);
+        const Cell = struct { node: *dom.Node, row: usize, column: usize, columns: usize, rows: usize, box: ?*Box = null };
         var cells: std.ArrayList(Cell) = .empty;
         var occupied: [256]usize = @splat(0);
         var count: usize = 0;
         for (rows.items, 0..) |row, row_index| {
             const row_style = try self.rowStyle(row, node, box.style);
             if (row_style.display == .none) continue;
-            var child: ?*c.xmlNode = row.children;
+            var child: ?*dom.Node = row.first_child;
             var column: usize = 0;
             while (child) |cell| : (child = cell.next) {
                 if (!isCell(cell) or (try self.styleFor(cell, row_style)).display == .none) continue;
@@ -3699,7 +3707,7 @@ const Renderer = struct {
                 text.intrinsic = true;
                 text.available_width = width;
                 defer c.pango_attr_list_unref(text.attrs);
-                var item: ?*c.xmlNode = cell.node.children;
+                var item: ?*dom.Node = cell.node.first_child;
                 while (item) |inline_node| : (item = inline_node.next) try self.appendInline(&text, inline_node, style);
                 var max = layoutSize(try self.createLayout(text, style, -1)).measured_width + extra;
                 var min = if (style.nowrap) max else layoutSize(try self.createLayout(text, style, 1)).measured_width + extra;
@@ -3856,7 +3864,7 @@ const Renderer = struct {
             }
         }
         var y: f64 = spacing_y;
-        var child: ?*c.xmlNode = node.children;
+        var child: ?*dom.Node = node.first_child;
         while (child) |item| : (child = item.next) {
             if (tagEquals(item, "caption")) {
                 const caption = try self.layoutNode(item, box.style, width, width);
@@ -3913,15 +3921,15 @@ const Renderer = struct {
         box.height = y;
     }
 
-    fn rowStyle(self: *Renderer, row: *c.xmlNode, table: *c.xmlNode, parent: Style) !Style {
-        const group: ?*c.xmlNode = row.parent;
+    fn rowStyle(self: *Renderer, row: *dom.Node, table: *dom.Node, parent: Style) !Style {
+        const group: ?*dom.Node = row.parent;
         return self.styleFor(row, if (group != table and group != null)
             try self.styleFor(group.?, parent)
         else
             parent);
     }
 
-    fn renderDocument(self: *Renderer, doc: *c.xmlDoc) !void {
+    fn renderDocument(self: *Renderer, doc: *dom.Document) !void {
         self.applyPageOptions();
         try validatePage(self.page);
         self.output_page = self.page;
@@ -3935,7 +3943,7 @@ const Renderer = struct {
             try self.setPrintViewport(@floor(self.printablePixels()[0] * 1.25));
         }
         std.mem.sort(Rule, self.rules.items, {}, ruleLessThan);
-        const root = c.xmlDocGetRootElement(doc) orelse return error.EmptyHtmlDocument;
+        const root = dom.root(doc) orelse return error.EmptyHtmlDocument;
         const body = findTag(root, "body") orelse root;
         const base_style: Style = .{
             .font_family = if (self.settings.font_family) |family| fontList(std.mem.span(family)) else "serif",
@@ -4011,8 +4019,8 @@ const Renderer = struct {
             c.cairo_scale(self.context, self.print_scale, self.print_scale);
         }
         if (self.tagged_pdf and !self.counting_pages) {
-            const language_raw = c.xmlGetProp(root, "lang");
-            defer if (language_raw != null) freeXMLMemory(language_raw);
+            const language_raw = dom.getAttribute(root, "lang");
+            defer if (language_raw != null) freeGLibMemory(language_raw);
             const language = if (language_raw) |value| documentLanguage(cString(value)) else "en";
             const attributes = try self.tagAttribute("lang", language);
             c.cairo_tag_begin(self.context, "Document", attributes.ptr);
@@ -4106,9 +4114,9 @@ const Renderer = struct {
         self.integrated_fixed = true;
     }
 
-    fn validateFixedStackingParent(self: *Renderer, node: *c.xmlNode, style: Style) !void {
+    fn validateFixedStackingParent(self: *Renderer, node: *dom.Node, style: Style) !void {
         if (style.position != .fixed or node.parent == null or tagEquals(node.parent, "body")) return;
-        var ancestor: ?*c.xmlNode = node.parent;
+        var ancestor: ?*dom.Node = node.parent;
         while (ancestor) |current| : (ancestor = current.parent) {
             if (tagEquals(current, "body")) return;
             const ancestor_style = try self.styleFor(current, .{});
@@ -4126,7 +4134,7 @@ const Renderer = struct {
         return error.UnsupportedCss;
     }
 
-    fn collectFixedBox(self: *Renderer, node: *c.xmlNode, parent: *c.xmlNode, parent_style: Style, style: Style) !void {
+    fn collectFixedBox(self: *Renderer, node: *dom.Node, parent: *dom.Node, parent_style: Style, style: Style) !void {
         if (self.settings.print_fixed_elements == 0) return;
         if ((style.top == null) == (style.bottom == null)) return error.InvalidCssGeometry;
         const available_width = self.page.width - self.page.margin.horizontal();
@@ -4367,8 +4375,8 @@ const Renderer = struct {
                 if (self.named_strings.get(argument)) |value| try result.appendSlice(self.arena.allocator(), value);
             } else if (std.mem.eql(u8, function, "element")) {
                 if (self.running_elements.get(argument)) |node| {
-                    if (c.xmlNodeGetContent(node)) |raw| {
-                        defer freeXMLMemory(raw);
+                    if (dom.textContent(node)) |raw| {
+                        defer freeGLibMemory(raw);
                         try result.appendSlice(self.arena.allocator(), trim(cString(raw)));
                     }
                 }
@@ -5371,6 +5379,18 @@ const Renderer = struct {
                 return error.UnsupportedCss;
             }
             if (self.recording_enabled) {
+                if (box.style.transform.count > 0 and entry.box.style.position == .fixed and
+                    !self.counting_pages and entry.box.first_stacking_page == null and entry.box.last_stacking_page == null)
+                {
+                    const page_index = if (self.recording_page_index) |page_index|
+                        page_index
+                    else if (self.page_recordings.items.len > 0)
+                        self.page_recordings.items.len - 1
+                    else
+                        return error.PdfRenderingFailed;
+                    entry.box.first_stacking_page = page_index;
+                    entry.box.last_stacking_page = page_index;
+                }
                 try self.paintStackingEntryOnPages(entry.box, x + entry.x, document_y + entry.y);
                 continue;
             }
@@ -5490,40 +5510,40 @@ fn startsWithIgnoreCase(value: []const u8, prefix: []const u8) bool {
 }
 
 fn collectTocContainers(
-    nodes: ?*c.xmlNode,
-    result: *std.ArrayList(*c.xmlNode),
+    nodes: ?*dom.Node,
+    result: *std.ArrayList(*dom.Node),
     alloc: std.mem.Allocator,
 ) anyerror!void {
     var current = nodes;
     while (current) |node| : (current = node.next) {
-        if (node.type == c.XML_ELEMENT_NODE and !tagEquals(node, "nav") and
+        if (node.type == c.LXB_DOM_NODE_TYPE_ELEMENT and !tagEquals(node, "nav") and
             (hasClass(node, "toc") or hasClass(node, "table-of-contents") or hasAttribute(node, "data-toc")))
         {
             try result.append(alloc, node);
             continue;
         }
-        try collectTocContainers(node.children, result, alloc);
+        try collectTocContainers(node.first_child, result, alloc);
     }
 }
 
-fn hasAttribute(node: *c.xmlNode, name: [*:0]const u8) bool {
-    const value = c.xmlGetProp(node, name) orelse return false;
-    freeXMLMemory(value);
+fn hasAttribute(node: *dom.Node, name: [*:0]const u8) bool {
+    const value = dom.getAttribute(node, name) orelse return false;
+    freeGLibMemory(value);
     return true;
 }
 
-fn documentHasId(doc: ?*c.xmlDoc, expected: []const u8) bool {
+fn documentHasId(doc: ?*dom.Document, expected: []const u8) bool {
     const typed = doc orelse return false;
-    const root = c.xmlDocGetRootElement(typed) orelse return false;
-    var current: ?*c.xmlNode = root;
+    const root = dom.root(typed) orelse return false;
+    var current: ?*dom.Node = root;
     while (current) |node| {
-        if (node.type == c.XML_ELEMENT_NODE) {
-            if (c.xmlGetProp(node, "id")) |raw| {
-                defer freeXMLMemory(raw);
+        if (node.type == c.LXB_DOM_NODE_TYPE_ELEMENT) {
+            if (dom.getAttribute(node, "id")) |raw| {
+                defer freeGLibMemory(raw);
                 if (std.mem.eql(u8, cString(raw), expected)) return true;
             }
         }
-        if (node.children) |child| {
+        if (node.first_child) |child| {
             current = child;
             continue;
         }
@@ -5535,77 +5555,25 @@ fn documentHasId(doc: ?*c.xmlDoc, expected: []const u8) bool {
 }
 
 fn collectTocHeadings(
-    nodes: ?*c.xmlNode,
-    result: *std.ArrayList(*c.xmlNode),
+    nodes: ?*dom.Node,
+    result: *std.ArrayList(*dom.Node),
     alloc: std.mem.Allocator,
 ) anyerror!void {
     var current = nodes;
     while (current) |node| : (current = node.next) {
-        if (node.type != c.XML_ELEMENT_NODE) continue;
+        if (node.type != c.LXB_DOM_NODE_TYPE_ELEMENT) continue;
         if (hasClass(node, "toc") or hasClass(node, "table-of-contents")) continue;
         if (hasAttribute(node, "data-toc-exclude")) continue;
         const tag = nodeTag(node);
         if (tag.len == 2 and tag[0] == 'h' and tag[1] >= '1' and tag[1] <= '6') {
             try result.append(alloc, node);
         }
-        try collectTocHeadings(node.children, result, alloc);
+        try collectTocHeadings(node.first_child, result, alloc);
     }
 }
 
 pub fn renderFileToPdf(input_uri: [*:0]const u8, options: stencil.Options, output_path: [*:0]const u8) !void {
     _ = try renderFileToPdfWithPolicy(input_uri, options, output_path, null, &.{}, &.{});
-}
-
-fn normalizeSemicolonlessEntities(alloc: std.mem.Allocator, html: []const u8) !?[]u8 {
-    var output: std.ArrayList(u8) = .empty;
-    errdefer output.deinit(alloc);
-    var cursor: usize = 0;
-    var index: usize = 0;
-    var changed = false;
-    while (index < html.len) {
-        if (html[index] != '&') {
-            index += 1;
-            continue;
-        }
-        const name_start = index + 1;
-        var name_end = name_start;
-        while (name_end < html.len and std.ascii.isAlphanumeric(html[name_end])) : (name_end += 1) {}
-        if (name_end == name_start or (name_end < html.len and html[name_end] == ';')) {
-            index = name_end + @intFromBool(name_end < html.len and html[name_end] == ';');
-            continue;
-        }
-
-        const candidate = try alloc.alloc(u8, name_end - name_start + 1);
-        @memcpy(candidate[0 .. name_end - name_start], html[name_start..name_end]);
-        candidate[name_end - name_start] = 0;
-        var match_len: usize = 0;
-        var prefix_len = name_end - name_start;
-        while (prefix_len > 0) : (prefix_len -= 1) {
-            candidate[prefix_len] = 0;
-            if (c.htmlEntityLookup(@ptrCast(candidate.ptr)) != null) {
-                match_len = prefix_len;
-                break;
-            }
-        }
-        alloc.free(candidate);
-        if (match_len == 0) {
-            index = name_end;
-            continue;
-        }
-
-        const match_end = name_start + match_len;
-        try output.appendSlice(alloc, html[cursor..match_end]);
-        try output.append(alloc, ';');
-        cursor = match_end;
-        index = match_end;
-        changed = true;
-    }
-    if (!changed) {
-        output.deinit(alloc);
-        return null;
-    }
-    try output.appendSlice(alloc, html[cursor..]);
-    return try output.toOwnedSlice(alloc);
 }
 
 pub const Diagnostics = struct {
@@ -5652,15 +5620,12 @@ pub fn renderFileToPdfWithPolicyAndConformance(input_uri: [*:0]const u8, options
     if (hostname != null and cString(hostname).len > 0 and !std.ascii.eqlIgnoreCase(cString(hostname), "localhost")) return error.NonLocalFileUri;
     const html = try file_io.readFileAlloc(allocator, cString(path), options.max_input_bytes);
     defer allocator.free(html);
-    const normalized_html = try normalizeSemicolonlessEntities(allocator, html);
-    defer if (normalized_html) |value| allocator.free(value);
-    const source = normalized_html orelse html;
-    const doc = c.htmlReadMemory(source.ptr, @intCast(source.len), input_uri, if (policy != null) "UTF-8" else null, c.HTML_PARSE_NONET | c.HTML_PARSE_NOERROR | c.HTML_PARSE_NOWARNING | c.HTML_PARSE_RECOVER) orelse return error.HtmlParseFailed;
-    defer c.xmlFreeDoc(doc);
-    const typed_doc: *c.xmlDoc = @ptrCast(doc);
+    const doc = dom.parse(html) orelse return error.HtmlParseFailed;
+    defer dom.destroy(doc);
+    const root = dom.root(doc) orelse return error.EmptyHtmlDocument;
     if (conformance == .pdfua_1 or conformance == .pdfa_2b_pdfua_1)
-        try validatePdfUaImages(typed_doc.children);
-    if (policy) |limits| try checkDocument(typed_doc.children, limits);
+        try validatePdfUaImages(root.first_child);
+    if (policy) |limits| try checkDocument(root.first_child, limits);
     var renderer = try Renderer.init(output_path, options, conformance == .pdfua_1 or conformance == .pdfa_2b_pdfua_1);
     defer renderer.deinit();
     errdefer if (renderer.diagnostics.details_len != 0) {
@@ -5669,11 +5634,11 @@ pub fn renderFileToPdfWithPolicyAndConformance(input_uri: [*:0]const u8, options
     renderer.policy = policy;
     renderer.stylesheets = stylesheets;
     renderer.resources = resources;
-    _ = try renderer.expandTableOfContents(typed_doc);
+    _ = try renderer.expandTableOfContents(doc);
     renderer.images = try image_io.Images.init(renderer.arena.allocator(), input_uri, cString(path), options.imageLimits(), resources);
-    try renderer.setMetadata(typed_doc);
+    try renderer.setMetadata(doc);
     renderer.preparing_media = true;
-    try renderer.collectStyles(typed_doc.children);
+    try renderer.collectStyles(root.first_child);
     if (options.css_override) |css| try renderer.addStylesheet(std.mem.span(css));
     renderer.applyPageOptions();
     try validatePage(renderer.page);
@@ -5681,15 +5646,15 @@ pub fn renderFileToPdfWithPolicyAndConformance(input_uri: [*:0]const u8, options
     renderer.page = .{};
     renderer.css_bytes = 0;
     renderer.preparing_media = false;
-    try renderer.collectStyles(typed_doc.children);
+    try renderer.collectStyles(root.first_child);
     if (options.css_override) |css| try renderer.addStylesheet(std.mem.span(css));
     std.mem.sort(Rule, renderer.rules.items, {}, ruleLessThan);
-    try renderer.collectPagedMedia(typed_doc.children, .{});
-    try renderer.collectGeneratedContent(typed_doc.children);
-    try renderer.renderDocument(typed_doc);
+    try renderer.collectPagedMedia(root.first_child, .{});
+    try renderer.collectGeneratedContent(root.first_child);
+    try renderer.renderDocument(doc);
     try renderer.finish();
-    const language_raw = c.xmlGetProp(c.xmlDocGetRootElement(doc), "lang");
-    defer if (language_raw != null) freeXMLMemory(language_raw);
+    const language_raw = dom.getAttribute(root, "lang");
+    defer if (language_raw != null) freeGLibMemory(language_raw);
     const language = if (language_raw) |value| std.mem.span(value) else "en";
     renderer.diagnostics.language_len = @min(language.len, renderer.diagnostics.language.len);
     @memcpy(renderer.diagnostics.language[0..renderer.diagnostics.language_len], language[0..renderer.diagnostics.language_len]);
@@ -5728,43 +5693,43 @@ fn ownFormFields(fields: []const stencil.PdfFormField) ![]stencil.PdfFormField {
     return owned;
 }
 
-fn validatePdfUaImages(node_list: ?*c.xmlNode) !void {
+fn validatePdfUaImages(node_list: ?*dom.Node) !void {
     var current = node_list;
     while (current) |node| : (current = node.next) {
-        if (node.type == c.XML_ELEMENT_NODE and barcodeSymbology(node) != null) {
-            if (c.xmlGetProp(node, "role")) |role| {
-                defer freeXMLMemory(role);
+        if (node.type == c.LXB_DOM_NODE_TYPE_ELEMENT and barcodeSymbology(node) != null) {
+            if (dom.getAttribute(node, "role")) |role| {
+                defer freeGLibMemory(role);
                 if (std.ascii.eqlIgnoreCase(cString(role), "presentation") or std.ascii.eqlIgnoreCase(cString(role), "none"))
                     continue;
             }
-            const alt = c.xmlGetProp(node, "data-alt") orelse return error.MissingBarcodeAlternativeText;
-            defer freeXMLMemory(alt);
+            const alt = dom.getAttribute(node, "data-alt") orelse return error.MissingBarcodeAlternativeText;
+            defer freeGLibMemory(alt);
             if (std.mem.trim(u8, cString(alt), " \t\r\n").len == 0)
                 return error.MissingBarcodeAlternativeText;
         }
-        if (node.type == c.XML_ELEMENT_NODE and (tagEquals(node, "img") or tagEquals(node, "svg"))) {
-            if (c.xmlGetProp(node, "role")) |role| {
-                defer freeXMLMemory(role);
+        if (node.type == c.LXB_DOM_NODE_TYPE_ELEMENT and (tagEquals(node, "img") or tagEquals(node, "svg"))) {
+            if (dom.getAttribute(node, "role")) |role| {
+                defer freeGLibMemory(role);
                 if (std.ascii.eqlIgnoreCase(cString(role), "presentation") or std.ascii.eqlIgnoreCase(cString(role), "none"))
                     continue;
             }
-            const alt = c.xmlGetProp(node, if (tagEquals(node, "svg")) "aria-label" else "alt") orelse
+            const alt = dom.getAttribute(node, if (tagEquals(node, "svg")) "aria-label" else "alt") orelse
                 return error.MissingImageAlternativeText;
-            freeXMLMemory(alt);
+            freeGLibMemory(alt);
         }
-        try validatePdfUaImages(node.children);
+        try validatePdfUaImages(node.first_child);
     }
 }
 
-fn barcodeSymbology(node: *c.xmlNode) ?c_int {
-    const explicit = c.xmlGetProp(node, "data-symbology");
-    defer if (explicit != null) freeXMLMemory(explicit);
+fn barcodeSymbology(node: *dom.Node) ?c_int {
+    const explicit = dom.getAttribute(node, "data-symbology");
+    defer if (explicit != null) freeGLibMemory(explicit);
     if (explicit) |value| if (barcodes.symbologyFromName(cString(value))) |id| return id;
-    const explicit_type = c.xmlGetProp(node, "data-type");
-    defer if (explicit_type != null) freeXMLMemory(explicit_type);
+    const explicit_type = dom.getAttribute(node, "data-type");
+    defer if (explicit_type != null) freeGLibMemory(explicit_type);
     if (explicit_type) |value| if (barcodes.symbologyFromName(cString(value))) |id| return id;
-    const class = c.xmlGetProp(node, "class") orelse return null;
-    defer freeXMLMemory(class);
+    const class = dom.getAttribute(node, "class") orelse return null;
+    defer freeGLibMemory(class);
     var tokens = std.mem.tokenizeAny(u8, cString(class), " \t\r\n");
     var barcode_marker = false;
     while (tokens.next()) |token| {
@@ -5775,9 +5740,9 @@ fn barcodeSymbology(node: *c.xmlNode) ?c_int {
     return if (barcode_marker) null else null;
 }
 
-fn hasBarcodeClass(node: *c.xmlNode) bool {
-    const class = c.xmlGetProp(node, "class") orelse return false;
-    defer freeXMLMemory(class);
+fn hasBarcodeClass(node: *dom.Node) bool {
+    const class = dom.getAttribute(node, "class") orelse return false;
+    defer freeGLibMemory(class);
     var tokens = std.mem.tokenizeAny(u8, cString(class), " \t\r\n");
     while (tokens.next()) |token| {
         if (std.mem.eql(u8, token, "barcode") or std.mem.startsWith(u8, token, "barcode-"))
@@ -5786,38 +5751,38 @@ fn hasBarcodeClass(node: *c.xmlNode) bool {
     return false;
 }
 
-fn parseIntAttribute(node: *c.xmlNode, name: [*:0]const u8, fallback: c_int) !c_int {
-    const raw = c.xmlGetProp(node, name) orelse return fallback;
-    defer freeXMLMemory(raw);
+fn parseIntAttribute(node: *dom.Node, name: [*:0]const u8, fallback: c_int) !c_int {
+    const raw = dom.getAttribute(node, name) orelse return fallback;
+    defer freeGLibMemory(raw);
     return std.fmt.parseInt(c_int, cString(raw), 10) catch return error.InvalidBarcodeOptions;
 }
 
-fn parseBoolAttribute(node: *c.xmlNode, name: [*:0]const u8, fallback: bool) bool {
-    const raw = c.xmlGetProp(node, name) orelse return fallback;
-    defer freeXMLMemory(raw);
+fn parseBoolAttribute(node: *dom.Node, name: [*:0]const u8, fallback: bool) bool {
+    const raw = dom.getAttribute(node, name) orelse return fallback;
+    defer freeGLibMemory(raw);
     const value = cString(raw);
     return if (std.ascii.eqlIgnoreCase(value, "false") or std.mem.eql(u8, value, "0")) false else if (std.ascii.eqlIgnoreCase(value, "true") or std.mem.eql(u8, value, "1")) true else fallback;
 }
 
-fn parseBarcode(self: *Renderer, node: *c.xmlNode) !?barcodes.Spec {
+fn parseBarcode(self: *Renderer, node: *dom.Node) !?barcodes.Spec {
     const symbology = barcodeSymbology(node) orelse {
-        const explicit = c.xmlGetProp(node, "data-symbology") orelse c.xmlGetProp(node, "data-type");
-        defer if (explicit != null) freeXMLMemory(explicit);
+        const explicit = dom.getAttribute(node, "data-symbology") orelse dom.getAttribute(node, "data-type");
+        defer if (explicit != null) freeGLibMemory(explicit);
         if (explicit != null or hasBarcodeClass(node)) return error.InvalidBarcodeOptions;
         return null;
     };
     const arena_allocator = self.arena.allocator();
-    const attribute_value = c.xmlGetProp(node, "data-value");
-    const raw_value = attribute_value orelse c.xmlNodeGetContent(node) orelse return error.MissingBarcodeData;
-    defer freeXMLMemory(raw_value);
+    const attribute_value = dom.getAttribute(node, "data-value");
+    const raw_value = attribute_value orelse dom.textContent(node) orelse return error.MissingBarcodeData;
+    defer freeGLibMemory(raw_value);
     const value = if (attribute_value != null) cString(raw_value) else std.mem.trim(u8, cString(raw_value), " \t\r\n");
     if (value.len == 0 or value.len > 65535) return error.InvalidBarcodeData;
-    const primary_raw = c.xmlGetProp(node, "data-primary");
-    defer if (primary_raw != null) freeXMLMemory(primary_raw);
-    const ecc_raw = c.xmlGetProp(node, "data-ecc");
-    defer if (ecc_raw != null) freeXMLMemory(ecc_raw);
-    const gs1_raw = c.xmlGetProp(node, "data-gs1");
-    defer if (gs1_raw != null) freeXMLMemory(gs1_raw);
+    const primary_raw = dom.getAttribute(node, "data-primary");
+    defer if (primary_raw != null) freeGLibMemory(primary_raw);
+    const ecc_raw = dom.getAttribute(node, "data-ecc");
+    defer if (ecc_raw != null) freeGLibMemory(ecc_raw);
+    const gs1_raw = dom.getAttribute(node, "data-gs1");
+    defer if (gs1_raw != null) freeGLibMemory(gs1_raw);
     const spec: barcodes.Spec = .{
         .symbology = symbology,
         .value = try arena_allocator.dupe(u8, value),
@@ -5838,14 +5803,14 @@ fn parseBarcode(self: *Renderer, node: *c.xmlNode) !?barcodes.Spec {
     return spec;
 }
 
-fn parseFormControl(self: *Renderer, node: *c.xmlNode) !?FormControl {
+fn parseFormControl(self: *Renderer, node: *dom.Node) !?FormControl {
     const is_input = tagEquals(node, "input");
     const is_textarea = tagEquals(node, "textarea");
     const is_select = tagEquals(node, "select");
     if (!is_input and !is_textarea and !is_select) return null;
 
-    const type_raw = c.xmlGetProp(node, "type");
-    defer if (type_raw != null) freeXMLMemory(type_raw);
+    const type_raw = dom.getAttribute(node, "type");
+    defer if (type_raw != null) freeGLibMemory(type_raw);
     const input_type = if (type_raw) |value| cString(value) else "text";
     const kind: stencil.PdfFormKind = if (std.ascii.eqlIgnoreCase(input_type, "checkbox"))
         .checkbox
@@ -5863,15 +5828,15 @@ fn parseFormControl(self: *Renderer, node: *c.xmlNode) !?FormControl {
     else
         .text;
 
-    const name_raw = c.xmlGetProp(node, "name") orelse return error.InvalidFormField;
-    defer freeXMLMemory(name_raw);
+    const name_raw = dom.getAttribute(node, "name") orelse return error.InvalidFormField;
+    defer freeGLibMemory(name_raw);
     const name = std.mem.trim(u8, cString(name_raw), " \t\r\n");
     if (name.len == 0) return error.InvalidFormField;
 
-    const value_raw = c.xmlGetProp(node, "value");
-    defer if (value_raw != null) freeXMLMemory(value_raw);
-    const content = if (is_textarea) c.xmlNodeGetContent(node) else null;
-    defer if (content != null) freeXMLMemory(content);
+    const value_raw = dom.getAttribute(node, "value");
+    defer if (value_raw != null) freeGLibMemory(value_raw);
+    const content = if (is_textarea) dom.textContent(node) else null;
+    defer if (content != null) freeGLibMemory(content);
     const value = if (value_raw) |raw|
         cString(raw)
     else if (content) |raw|
@@ -5884,16 +5849,16 @@ fn parseFormControl(self: *Renderer, node: *c.xmlNode) !?FormControl {
     var options: std.ArrayList([]const u8) = .empty;
     var selected_value: []const u8 = "";
     if (is_select) {
-        var child: ?*c.xmlNode = node.children;
+        var child: ?*dom.Node = node.first_child;
         while (child) |option| : (child = option.next) {
-            if (option.type != c.XML_ELEMENT_NODE or !tagEquals(option, "option")) continue;
-            const option_content = c.xmlNodeGetContent(option) orelse continue;
-            defer freeXMLMemory(option_content);
-            const option_value_raw = c.xmlGetProp(option, "value");
-            defer if (option_value_raw != null) freeXMLMemory(option_value_raw);
+            if (option.type != c.LXB_DOM_NODE_TYPE_ELEMENT or !tagEquals(option, "option")) continue;
+            const option_content = dom.textContent(option) orelse continue;
+            defer freeGLibMemory(option_content);
+            const option_value_raw = dom.getAttribute(option, "value");
+            defer if (option_value_raw != null) freeGLibMemory(option_value_raw);
             const option_value = if (option_value_raw) |raw| cString(raw) else std.mem.trim(u8, cString(option_content), " \t\r\n");
             try options.append(self.arena.allocator(), try self.arena.allocator().dupe(u8, option_value));
-            if (xmlHasAttribute(option, "selected") or selected_value.len == 0)
+            if (hasAttribute(option, "selected") or selected_value.len == 0)
                 selected_value = options.items[options.items.len - 1];
         }
         if (options.items.len == 0) return error.InvalidFormField;
@@ -5903,22 +5868,16 @@ fn parseFormControl(self: *Renderer, node: *c.xmlNode) !?FormControl {
         .name = try self.arena.allocator().dupe(u8, name),
         .value = try self.arena.allocator().dupe(u8, if (kind == .choice) selected_value else value),
         .options = try options.toOwnedSlice(self.arena.allocator()),
-        .checked = xmlHasAttribute(node, "checked"),
+        .checked = hasAttribute(node, "checked"),
         .multiline = is_textarea,
-        .readonly = xmlHasAttribute(node, "readonly") or xmlHasAttribute(node, "disabled"),
-        .required = xmlHasAttribute(node, "required"),
+        .readonly = hasAttribute(node, "readonly") or hasAttribute(node, "disabled"),
+        .required = hasAttribute(node, "required"),
     };
 }
 
-fn xmlHasAttribute(node: *c.xmlNode, name: [*:0]const u8) bool {
-    const raw = c.xmlGetProp(node, name) orelse return false;
-    defer freeXMLMemory(raw);
-    return true;
-}
-
-fn checkDocument(nodes: ?*c.xmlNode, policy: maestro.Policy) !void {
+fn checkDocument(nodes: ?*dom.Node, policy: maestro.Policy) !void {
     const max_layout_depth = @min(policy.max_depth, @as(usize, 64));
-    var stack: [257]?*c.xmlNode = @splat(null);
+    var stack: [257]?*dom.Node = @splat(null);
     stack[0] = nodes;
     var depth: usize = 0;
     var count: usize = 0;
@@ -5927,10 +5886,10 @@ fn checkDocument(nodes: ?*c.xmlNode, policy: maestro.Policy) !void {
             count += 1;
             if (count > policy.max_nodes or depth > max_layout_depth) return error.ResourceLimit;
             stack[depth] = node.next;
-            if (node.children != null) {
+            if (node.first_child != null) {
                 if (depth >= max_layout_depth) return error.ResourceLimit;
                 depth += 1;
-                stack[depth] = node.children;
+                stack[depth] = node.first_child;
             }
         } else {
             if (depth == 0) break;
@@ -5939,9 +5898,9 @@ fn checkDocument(nodes: ?*c.xmlNode, policy: maestro.Policy) !void {
     }
 }
 
-fn hasRelStylesheet(node: *c.xmlNode) bool {
-    const raw = c.xmlGetProp(node, "rel") orelse return false;
-    defer freeXMLMemory(raw);
+fn hasRelStylesheet(node: *dom.Node) bool {
+    const raw = dom.getAttribute(node, "rel") orelse return false;
+    defer freeGLibMemory(raw);
     var tokens = std.mem.tokenizeAny(u8, cString(raw), " \t\r\n");
     while (tokens.next()) |token| {
         if (std.ascii.eqlIgnoreCase(token, "stylesheet")) return true;
@@ -6339,24 +6298,24 @@ fn ruleLessThan(_: void, a: Rule, b: Rule) bool {
     return if (a.specificity == b.specificity) a.order < b.order else a.specificity < b.specificity;
 }
 
-fn collectRows(arena: std.mem.Allocator, nodes: ?*c.xmlNode, rows: *std.ArrayList(*c.xmlNode)) anyerror!void {
+fn collectRows(arena: std.mem.Allocator, nodes: ?*dom.Node, rows: *std.ArrayList(*dom.Node)) anyerror!void {
     var current = nodes;
     while (current) |node| : (current = node.next) {
         if (tagEquals(node, "tr")) {
             try rows.append(arena, node);
-        } else if (!tagEquals(node, "table") and node.children != null) {
-            try collectRows(arena, node.children, rows);
+        } else if (!tagEquals(node, "table") and node.first_child != null) {
+            try collectRows(arena, node.first_child, rows);
         }
     }
 }
 
-fn isCell(node: *c.xmlNode) bool {
+fn isCell(node: *dom.Node) bool {
     return tagEquals(node, "td") or tagEquals(node, "th");
 }
 
-fn findTag(node: *c.xmlNode, tag: []const u8) ?*c.xmlNode {
+fn findTag(node: *dom.Node, tag: []const u8) ?*dom.Node {
     if (tagEquals(node, tag)) return node;
-    var child: ?*c.xmlNode = node.children;
+    var child: ?*dom.Node = node.first_child;
     while (child) |item| : (child = item.next) {
         if (findTag(item, tag)) |found| return found;
     }
@@ -6377,14 +6336,14 @@ fn isHiddenTag(tag: []const u8) bool {
     return false;
 }
 
-fn pageCounterKind(node: *c.xmlNode) ?PageCounterKind {
+fn pageCounterKind(node: *dom.Node) ?PageCounterKind {
     const kind: PageCounterKind = if (hasClass(node, "page-count"))
         .total
     else if (hasClass(node, "page-number"))
         .current
     else
         return null;
-    var ancestor: ?*c.xmlNode = node;
+    var ancestor: ?*dom.Node = node;
     while (ancestor) |item| : (ancestor = item.parent) {
         if (tagEquals(item, "header") or tagEquals(item, "footer")) return kind;
     }
@@ -6681,35 +6640,35 @@ fn paintInlineImage(cr: ?*c.cairo_t, attr: ?*c.PangoAttrShape, do_path: c.gboole
     }
 }
 
-fn imageAttribute(node: *c.xmlNode, name: [*:0]const u8) ?Length {
-    const raw = c.xmlGetProp(node, name) orelse return null;
-    defer freeXMLMemory(raw);
+fn imageAttribute(node: *dom.Node, name: [*:0]const u8) ?Length {
+    const raw = dom.getAttribute(node, name) orelse return null;
+    defer freeGLibMemory(raw);
     const value = std.fmt.parseFloat(f64, cString(raw)) catch return null;
     if (!std.math.isFinite(value) or value < 0) return null;
     return .{ .value = value * 0.75 };
 }
 
-fn tableSpan(node: *c.xmlNode, name: [*:0]const u8, allow_zero: bool) !usize {
-    const raw = c.xmlGetProp(node, name) orelse return 1;
-    defer freeXMLMemory(raw);
+fn tableSpan(node: *dom.Node, name: [*:0]const u8, allow_zero: bool) !usize {
+    const raw = dom.getAttribute(node, name) orelse return 1;
+    defer freeGLibMemory(raw);
     const value = std.fmt.parseInt(usize, cString(raw), 10) catch return error.InvalidTableSpan;
     if ((!allow_zero and value == 0) or value > 256) return error.InvalidTableSpan;
     return value;
 }
 
-fn listIndex(node: *c.xmlNode) i64 {
+fn listIndex(node: *dom.Node) i64 {
     var index: i64 = 1;
-    const parent_node: ?*c.xmlNode = node.parent;
+    const parent_node: ?*dom.Node = node.parent;
     if (parent_node) |parent| {
-        if (c.xmlGetProp(parent, "start")) |raw| {
-            defer freeXMLMemory(raw);
+        if (dom.getAttribute(parent, "start")) |raw| {
+            defer freeGLibMemory(raw);
             index = std.fmt.parseInt(i32, cString(raw), 10) catch 1;
         }
-        var child: ?*c.xmlNode = parent.children;
+        var child: ?*dom.Node = parent.first_child;
         while (child) |item| : (child = item.next) {
             if (!tagEquals(item, "li")) continue;
-            if (c.xmlGetProp(item, "value")) |raw| {
-                defer freeXMLMemory(raw);
+            if (dom.getAttribute(item, "value")) |raw| {
+                defer freeGLibMemory(raw);
                 index = std.fmt.parseInt(i32, cString(raw), 10) catch index;
             }
             if (item == node) return index;
@@ -6717,31 +6676,4 @@ fn listIndex(node: *c.xmlNode) i64 {
         }
     }
     return index;
-}
-
-fn normalizeSvg(node: *c.xmlNode) anyerror!void {
-    inline for (.{
-        .{ "lineargradient", "linearGradient" },           .{ "radialgradient", "radialGradient" }, .{ "clippath", "clipPath" }, .{ "textpath", "textPath" },
-        .{ "fegaussianblur", "feGaussianBlur" },           .{ "fecolormatrix", "feColorMatrix" },   .{ "feoffset", "feOffset" }, .{ "feblend", "feBlend" },
-        .{ "fecomposite", "feComposite" },                 .{ "feflood", "feFlood" },               .{ "femerge", "feMerge" },   .{ "femergenode", "feMergeNode" },
-        .{ "fecomponenttransfer", "feComponentTransfer" }, .{ "fefuncr", "feFuncR" },               .{ "fefuncg", "feFuncG" },   .{ "fefuncb", "feFuncB" },
-        .{ "fefunca", "feFuncA" },
-    }) |names| {
-        if (tagEquals(node, names[0])) c.xmlNodeSetName(node, names[1]);
-    }
-    inline for (.{
-        .{ "viewbox", "viewBox" },           .{ "preserveaspectratio", "preserveAspectRatio" }, .{ "gradientunits", "gradientUnits" },       .{ "gradienttransform", "gradientTransform" },
-        .{ "patternunits", "patternUnits" }, .{ "patterncontentunits", "patternContentUnits" }, .{ "patterntransform", "patternTransform" }, .{ "markerwidth", "markerWidth" },
-        .{ "markerheight", "markerHeight" }, .{ "markerunits", "markerUnits" },                 .{ "refx", "refX" },                         .{ "refy", "refY" },
-        .{ "filterunits", "filterUnits" },   .{ "primitiveunits", "primitiveUnits" },           .{ "stddeviation", "stdDeviation" },         .{ "clippathunits", "clipPathUnits" },
-        .{ "maskunits", "maskUnits" },       .{ "maskcontentunits", "maskContentUnits" },       .{ "textlength", "textLength" },             .{ "lengthadjust", "lengthAdjust" },
-    }) |names| {
-        if (c.xmlGetProp(node, names[0])) |raw| {
-            defer freeXMLMemory(raw);
-            if (c.xmlSetProp(node, names[1], raw) == null) return error.OutOfMemory;
-            _ = c.xmlUnsetProp(node, names[0]);
-        }
-    }
-    var child: ?*c.xmlNode = node.children;
-    while (child) |item| : (child = item.next) try normalizeSvg(item);
 }

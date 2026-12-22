@@ -37,7 +37,7 @@ that use this project.
   receives write access only to the private job directory; dependency modules
   and runtime data are read/execute-only.
 - **Zig 0.17.1** and a C compiler for your application.
-- **pkg-config**, libxml2, Pango/PangoCairo, Cairo, GdkPixbuf/GTK 3, Fontconfig,
+- **pkg-config**, Lexbor 3.0.1, Pango/PangoCairo, Cairo, GdkPixbuf/GTK 3, Fontconfig,
   librsvg, QPDF and Zint, including development headers when building.
 - Fonts covering the scripts used in your documents.
 - On Linux, the native C API requires a non-root worker, Landlock ABI 3+,
@@ -50,10 +50,12 @@ that use this project.
 
 ```sh
 sudo apt-get update
-sudo apt-get install --yes build-essential pkg-config \
-  libgtk-3-dev libxml2-dev librsvg2-dev libqpdf-dev \
+sudo apt-get install --yes build-essential cmake pkg-config \
+  cmake libgtk-3-dev librsvg2-dev libqpdf-dev \
   libzint-dev \
   fonts-dejavu-core fonts-noto-core fonts-noto-cjk fonts-urw-base35 fonts-droid-fallback
+sudo sh tests/install_lexbor.sh /usr/local
+sudo ldconfig
 zig build -Doptimize=ReleaseSafe -Dcpu=baseline
 ```
 
@@ -69,7 +71,7 @@ For portable unit and binding tests, install Zig 0.17.1 and the language
 toolchains you use. Native dependency development uses Homebrew:
 
 ```sh
-brew install pkgconf gtk+3 libxml2 librsvg qpdf pango cairo fontconfig zint
+brew install pkgconf gtk+3 lexbor librsvg qpdf pango cairo fontconfig zint
 ```
 
 Build with the same `zig build` command used on Linux. The binding default names
@@ -84,14 +86,21 @@ dependency development with MSYS2, use:
 
 ```sh
 pacman -S --needed mingw-w64-ucrt-x86_64-pkgconf \
-  mingw-w64-ucrt-x86_64-gtk3 mingw-w64-ucrt-x86_64-libxml2 \
+  mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja \
+  mingw-w64-ucrt-x86_64-gtk3 \
   mingw-w64-ucrt-x86_64-librsvg mingw-w64-ucrt-x86_64-qpdf \
   mingw-w64-ucrt-x86_64-pango mingw-w64-ucrt-x86_64-cairo \
   mingw-w64-ucrt-x86_64-fontconfig \
   mingw-w64-ucrt-x86_64-zint
 ```
 
-Use an MSYS2 UCRT64 shell for native dependencies, then build Zig with
+From an MSYS2 UCRT64 shell, install the pinned Lexbor build into UCRT64:
+
+```sh
+PATH=/ucrt64/bin:$PATH CMAKE_GENERATOR=Ninja sh tests/install_lexbor.sh /ucrt64
+```
+
+Then build Zig with
 `-Dtarget=x86_64-windows-gnu`. The binding default names are `zhtml2pdf.dll`
 and `zhtml2pdf.exe`. A mandatory Job Object limits worker lifetime, memory,
 CPU and child creation. Windows also launches the worker in an AppContainer
@@ -174,3 +183,4 @@ yet a blanket production certification.
 - [Architecture and modules](docs/architecture.md)
 - [Contributing, tests and previews](docs/contributing.md)
 - [Isolation, deployment and operational limits](docs/deployment.md)
+- [Roadmap to 1.0 production readiness](roadmap.md)

@@ -334,7 +334,13 @@ pub fn parseGridTracks(value: []const u8, font_size: f64, tracks: *[32]GridTrack
             }
             token = trim(inner[comma + 1 ..]);
         }
-        if (!minmax and std.mem.eql(u8, token, "min-content")) {
+        if (!minmax and std.mem.startsWith(u8, token, "fit-content(") and std.mem.endsWith(u8, token, ")")) {
+            const argument = parseLength(token["fit-content(".len .. token.len - 1], font_size) orelse return false;
+            if (!std.math.isFinite(argument.value) or argument.value < 0) return false;
+            track.fit_content = argument;
+            track.minimum_auto = true;
+            track.intrinsic = .max_content;
+        } else if (!minmax and std.mem.eql(u8, token, "min-content")) {
             track.intrinsic = .min_content;
         } else if (!minmax and std.mem.eql(u8, token, "max-content")) {
             track.intrinsic = .max_content;
@@ -517,6 +523,7 @@ fn applyLayoutDeclarationInner(style: *Style, pair: Declaration) ?bool {
             style.grid_auto_rows = tracks;
             style.grid_auto_row_count = count;
         } else {
+            for (tracks[0..count]) |track| if (track.fit_content != null) return false;
             style.grid_auto_columns = tracks;
             style.grid_auto_column_count = count;
         }

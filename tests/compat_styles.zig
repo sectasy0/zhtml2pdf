@@ -169,6 +169,24 @@ test "compatibility writes PDF links and heading outlines" {
     try std.testing.expect(std.mem.indexOf(u8, text.stdout, "Details") != null);
 }
 
+test "compatibility parses HTML5 named references and implicit table closures" {
+    const html =
+        \\<style>@page { size: 300pt 300pt; margin: 20pt }</style>
+        \\<table><tr><td>&NotEqualTilde;<td>HTML5Second<tr><td>HTML5Third
+    ;
+    const result = try render(html, true);
+    defer api.zhtml2pdf_result_free(result);
+    try std.testing.expectEqual(api.RenderStatus.ok, result.status);
+    const extracted = try inspectPdf(result.pdf, "pdftotext", &.{"-layout"}, &.{"-"});
+    defer std.testing.allocator.free(extracted.stdout);
+    defer std.testing.allocator.free(extracted.stderr);
+    const text = try normalizeWhitespace(extracted.stdout);
+    defer std.testing.allocator.free(text);
+    try std.testing.expect(std.mem.indexOf(u8, text, "≂") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "HTML5Second") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "HTML5Third") != null);
+}
+
 test "compatibility generates a linked table of contents with stable page numbers" {
     const html =
         \\<style>@page { size: 300pt 300pt; margin: 36pt }
@@ -338,6 +356,61 @@ test "compatibility unsupported media features fail in strict mode" {
     try std.testing.expectEqual(api.RenderStatus.unsupported, result.status);
 }
 
+test "compatibility print preference media features use deterministic defaults" {
+    const html =
+        \\<style>
+        \\@media (prefers-color-scheme: light) { #light { display:none } }
+        \\@media (prefers-color-scheme: dark) { #dark { display:none } }
+        \\@media (prefers-reduced-motion: reduce) { #reduced { display:none } }
+        \\@media (prefers-reduced-motion: no-preference) { #motion { display:none } }
+        \\</style>
+        \\<p id="light">HiddenLight</p><p id="dark">VisibleDark</p>
+        \\<p id="reduced">HiddenReduced</p><p id="motion">VisibleMotion</p>
+    ;
+    const result = try render(html, true);
+    defer api.zhtml2pdf_result_free(result);
+    try std.testing.expectEqual(api.RenderStatus.ok, result.status);
+    const extracted = try inspectPdf(result.pdf, "pdftotext", &.{"-layout"}, &.{"-"});
+    defer std.testing.allocator.free(extracted.stdout);
+    defer std.testing.allocator.free(extracted.stderr);
+    try std.testing.expect(std.mem.indexOf(u8, extracted.stdout, "Hidden") == null);
+    try std.testing.expect(std.mem.indexOf(u8, extracted.stdout, "VisibleDark") != null);
+    try std.testing.expect(std.mem.indexOf(u8, extracted.stdout, "VisibleMotion") != null);
+}
+
+test "compatibility fixed child of a transformed block is scoped to its page" {
+    const html =
+        \\<style>
+        \\@page { size:100pt 100pt; margin:0 }
+        \\body { margin:0 }
+        \\.before { height:90pt }
+        \\.owner { page-break-before:always; width:40pt; height:20pt; transform:translate(0,0) }
+        \\.fixed { position:fixed; top:5pt; left:5pt; z-index:2; width:80pt; height:12pt }
+        \\.after { page-break-before:always; height:12pt }
+        \\</style>
+        \\<div class="before">FirstPage</div>
+        \\<div class="owner">OwnerPage<div class="fixed">ScopedFixed</div></div>
+        \\<div class="after">FollowingPages</div>
+    ;
+    const result = try render(html, true);
+    defer api.zhtml2pdf_result_free(result);
+    try std.testing.expectEqual(api.RenderStatus.ok, result.status);
+
+    const first = try inspectPdf(result.pdf, "pdftotext", &.{ "-f", "1", "-l", "1", "-layout" }, &.{"-"});
+    defer std.testing.allocator.free(first.stdout);
+    defer std.testing.allocator.free(first.stderr);
+    const second = try inspectPdf(result.pdf, "pdftotext", &.{ "-f", "2", "-l", "2", "-layout" }, &.{"-"});
+    defer std.testing.allocator.free(second.stdout);
+    defer std.testing.allocator.free(second.stderr);
+    const third = try inspectPdf(result.pdf, "pdftotext", &.{ "-f", "3", "-l", "3", "-layout" }, &.{"-"});
+    defer std.testing.allocator.free(third.stdout);
+    defer std.testing.allocator.free(third.stderr);
+    try std.testing.expect(std.mem.indexOf(u8, first.stdout, "FirstPage") != null);
+    try std.testing.expect(std.mem.indexOf(u8, first.stdout, "ScopedFixed") == null);
+    try std.testing.expect(std.mem.indexOf(u8, second.stdout, "ScopedFixed") != null);
+    try std.testing.expect(std.mem.indexOf(u8, third.stdout, "ScopedFixed") == null);
+}
+
 test "compatibility accepts named grid spans and rejects invalid grammar" {
     const valid = try render(
         \\<div style="display:grid;grid-template-columns:[start] 20pt [stop] 20pt [stop];grid-template-rows:[r] 20pt [r] 20pt [r]"><div style="grid-column:start / span 2 stop;grid-row:span r / 3">Span</div></div>
@@ -349,6 +422,20 @@ test "compatibility accepts named grid spans and rejects invalid grammar" {
     , true);
     defer api.zhtml2pdf_result_free(invalid);
     try std.testing.expectEqual(api.RenderStatus.unsupported, invalid.status);
+}
+
+test "compatibility fit-content is limited to explicit nonspanning columns" {
+    for ([_][]const u8{
+        "<div style='display:grid;grid-template-rows:fit-content(20pt)'><div>x</div></div>",
+        "<div style='display:grid;grid-auto-columns:fit-content(20pt)'><div>x</div></div>",
+        "<div style='display:grid;grid-template-columns:fit-content(calc(20pt))'><div>x</div></div>",
+        "<div style='display:grid;grid-template-columns:fit-content(-1pt)'><div>x</div></div>",
+        "<div style='display:grid;grid-template-columns:fit-content(20pt) 20pt'><div style='grid-column:1 / 3'>x</div></div>",
+    }) |html| {
+        const result = try render(html, true);
+        defer api.zhtml2pdf_result_free(result);
+        try std.testing.expectEqual(api.RenderStatus.unsupported, result.status);
+    }
 }
 
 test "compatibility grid rejects invalid areas" {

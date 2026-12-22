@@ -118,6 +118,16 @@ fn matchFeature(raw: []const u8, viewport: ?Viewport) ?bool {
         if (std.ascii.eqlIgnoreCase(value, "hover")) return false;
         return null;
     }
+    if (std.ascii.eqlIgnoreCase(name, "prefers-color-scheme")) {
+        if (std.ascii.eqlIgnoreCase(value, "light")) return true;
+        if (std.ascii.eqlIgnoreCase(value, "dark")) return false;
+        return null;
+    }
+    if (std.ascii.eqlIgnoreCase(name, "prefers-reduced-motion")) {
+        if (std.ascii.eqlIgnoreCase(value, "reduce")) return true;
+        if (std.ascii.eqlIgnoreCase(value, "no-preference")) return false;
+        return null;
+    }
     if (std.ascii.eqlIgnoreCase(name, "grid")) {
         const grid = std.fmt.parseInt(u32, value, 10) catch return null;
         if (grid > 1) return null;

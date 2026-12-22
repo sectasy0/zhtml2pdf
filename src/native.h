@@ -28,8 +28,10 @@
 #include <gdk/gdk.h>
 #include <cairo-pdf.h>
 #include <pango/pangocairo.h>
-#include <libxml/HTMLparser.h>
-#include <libxml/tree.h>
+#include <lexbor/html/html.h>
+#include <lexbor/html/serialize.h>
+#include <lexbor/dom/interfaces/document.h>
+#include <lexbor/dom/interfaces/character_data.h>
 #include <qpdf/qpdf-c.h>
 #include <librsvg/rsvg.h>
 #include <stdlib.h>

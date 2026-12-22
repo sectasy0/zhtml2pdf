@@ -63,6 +63,19 @@ class VisualRegressionTests(unittest.TestCase):
             self.visual(self.pixels, pages=2)
 
 
+class EnvironmentTests(unittest.TestCase):
+    def test_environment_reports_lexbor_version(self):
+        with mock.patch.object(
+            quality.subprocess, "check_output",
+            side_effect=["libcairo2=1\nlibqpdf29t64=2\n", "3.0.1\n"],
+        ), mock.patch.object(pathlib.Path, "rglob", return_value=[]):
+            current = quality.environment()
+        self.assertEqual(
+            ["lexbor=3.0.1", "libcairo2=1", "libqpdf29t64=2"],
+            current["packages"],
+        )
+
+
 class ReportingTests(unittest.TestCase):
     def test_command_failure_keeps_diagnostics_and_exit_code(self):
         stream = io.StringIO()

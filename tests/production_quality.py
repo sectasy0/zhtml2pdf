@@ -164,9 +164,12 @@ def environment():
     packages = subprocess.check_output([
         "dpkg-query", "-W", "-f=${Package}=${Version}\n",
         "libcairo2", "libpango-1.0-0", "libfontconfig1", "libfreetype6",
-        "librsvg2-2", "libqpdf29t64", "libxml2", "poppler-utils",
+        "librsvg2-2", "libqpdf29t64", "poppler-utils",
         "fonts-dejavu-core", "fonts-noto-core", "fonts-noto-cjk",
     ], text=True).splitlines()
+    lexbor_version = subprocess.check_output(["pkg-config", "--modversion", "lexbor"], text=True).strip()
+    packages.append(f"lexbor={lexbor_version}")
+    packages.sort()
     fonts = {
         str(path): hashlib.sha256(path.read_bytes()).hexdigest()
         for directory in (pathlib.Path("/usr/share/fonts"), pathlib.Path("/etc/fonts"))

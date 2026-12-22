@@ -116,6 +116,7 @@ pub const Length = struct {
 
 pub const GridTrack = struct {
     size: ?Length = null,
+    fit_content: ?Length = null,
     fraction: f64 = 0,
     fractional: bool = false,
     minimum_auto: bool = false,

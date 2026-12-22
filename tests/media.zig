@@ -44,6 +44,37 @@ test "print media hover features use a noninteractive output profile" {
     }
 }
 
+test "print media preferences use deterministic document defaults" {
+    for ([_][]const u8{
+        "(prefers-color-scheme:light)",
+        "(PREFERS-COLOR-SCHEME: LIGHT)",
+        "not (prefers-color-scheme:dark)",
+        "(prefers-reduced-motion:reduce)",
+        "not (prefers-reduced-motion:no-preference)",
+    }) |query| {
+        const result = try matchPrint(query, null);
+        try std.testing.expect(result.matches);
+        try std.testing.expect(!result.unsupported);
+    }
+    for ([_][]const u8{
+        "(prefers-color-scheme:dark)",
+        "(prefers-reduced-motion:no-preference)",
+    }) |query| {
+        const result = try matchPrint(query, null);
+        try std.testing.expect(!result.matches);
+        try std.testing.expect(!result.unsupported);
+    }
+    for ([_][]const u8{
+        "(prefers-color-scheme: no-preference)",
+        "(prefers-reduced-motion: more)",
+        "(min-prefers-reduced-motion: reduce)",
+    }) |query| {
+        const result = try matchPrint(query, null);
+        try std.testing.expect(!result.matches);
+        try std.testing.expect(result.unsupported);
+    }
+}
+
 test "print media color and monochrome features use a color output device" {
     for ([_][]const u8{ "(color)", "(color:8)", "(min-color:8)", "(color >= 8)", "(monochrome:0)", "(max-monochrome:0)", "(color-index:0)" }) |query| {
         const result = try matchPrint(query, null);
