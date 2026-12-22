@@ -2962,11 +2962,8 @@ const Renderer = struct {
     fn placeImage(self: *Renderer, node: *dom.Node, style: Style, available: f64) !*PlacedImage {
         var source: *image_io.Image = undefined;
         if (tagEquals(node, "svg")) {
-            const clone = dom.clone(node) orelse return error.OutOfMemory;
-            defer dom.destroyNode(clone);
-            const serialized = dom.serialize(clone) orelse return error.InvalidImageSource;
-            defer freeGLibMemory(serialized);
-            const bytes = cString(serialized);
+            const bytes = try dom.serializeSvg(self.arena.allocator(), node);
+            defer self.arena.allocator().free(bytes);
             source = try self.images.?.loadBytes(bytes, bytes);
         } else {
             const raw = dom.getAttribute(node, "src") orelse return error.InvalidImageSource;

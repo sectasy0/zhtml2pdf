@@ -34,12 +34,17 @@ pub fn tagEquals(node: ?*Node, tag: []const u8) bool {
 pub fn getAttribute(node: *Node, name: [*:0]const u8) ?[*:0]u8 {
     if (node.type != c.LXB_DOM_NODE_TYPE_ELEMENT) return null;
     var length: usize = 0;
+    const element: *c.lxb_dom_element_t = @ptrCast(node);
     const value = c.lxb_dom_element_get_attribute(
-        @ptrCast(node),
+        element,
         name,
         std.mem.len(name),
         &length,
-    ) orelse return null;
+    ) orelse {
+        if (c.lxb_dom_element_has_attribute(element, name, std.mem.len(name)))
+            return c.g_strdup("");
+        return null;
+    };
     return c.g_strndup(@ptrCast(value), length);
 }
 
@@ -105,14 +110,63 @@ pub fn destroyNodes(nodes: ?*Node) void {
     }
 }
 
-pub fn clone(node: *Node) ?*Node {
-    return c.lxb_dom_node_clone(node, true);
+pub fn serializeSvg(allocator: std.mem.Allocator, node: *Node) ![]u8 {
+    var output: std.ArrayList(u8) = .empty;
+    errdefer output.deinit(allocator);
+    try appendSvgNode(allocator, &output, node, true);
+    return output.toOwnedSlice(allocator);
 }
 
-pub fn serialize(node: *Node) ?[*:0]u8 {
-    var serialized: c.lexbor_str_t = .{ .data = null, .length = 0 };
-    if (c.lxb_html_serialize_str(node, &serialized) != c.LXB_STATUS_OK) return null;
-    return c.g_strndup(@ptrCast(serialized.data), serialized.length);
+fn appendXmlEscaped(allocator: std.mem.Allocator, output: *std.ArrayList(u8), value: []const u8) !void {
+    for (value) |byte| {
+        switch (byte) {
+            '&' => try output.appendSlice(allocator, "&amp;"),
+            '<' => try output.appendSlice(allocator, "&lt;"),
+            '>' => try output.appendSlice(allocator, "&gt;"),
+            '"' => try output.appendSlice(allocator, "&quot;"),
+            else => try output.append(allocator, byte),
+        }
+    }
+}
+
+fn appendSvgNode(allocator: std.mem.Allocator, output: *std.ArrayList(u8), node: *Node, is_root: bool) anyerror!void {
+    if (node.type == c.LXB_DOM_NODE_TYPE_TEXT or node.type == c.LXB_DOM_NODE_TYPE_CDATA_SECTION) {
+        try appendXmlEscaped(allocator, output, nodeText(node));
+        return;
+    }
+    if (node.type != c.LXB_DOM_NODE_TYPE_ELEMENT) return;
+
+    const element: *c.lxb_dom_element_t = @ptrCast(node);
+    var name_len: usize = 0;
+    const name_ptr = c.lxb_dom_element_qualified_name(element, &name_len) orelse return error.InvalidImageSource;
+    const name = name_ptr[0..name_len];
+    try output.append(allocator, '<');
+    try output.appendSlice(allocator, name);
+    if (is_root) {
+        if (!c.lxb_dom_element_has_attribute(element, "xmlns", 5))
+            try output.appendSlice(allocator, " xmlns=\"http://www.w3.org/2000/svg\"");
+        if (!c.lxb_dom_element_has_attribute(element, "xmlns:xlink", 11))
+            try output.appendSlice(allocator, " xmlns:xlink=\"http://www.w3.org/1999/xlink\"");
+    }
+    var attribute: ?*c.lxb_dom_attr_t = element.first_attr;
+    while (attribute) |attr| : (attribute = attr.next) {
+        var attr_len: usize = 0;
+        const attr_name = c.lxb_dom_attr_qualified_name(attr, &attr_len) orelse return error.InvalidImageSource;
+        try output.append(allocator, ' ');
+        try output.appendSlice(allocator, attr_name[0..attr_len]);
+        try output.appendSlice(allocator, "=\"");
+        const attr_value: ?*c.lexbor_str_t = attr.value;
+        if (attr_value) |value| {
+            if (value.data != null) try appendXmlEscaped(allocator, output, value.data[0..value.length]);
+        }
+        try output.append(allocator, '"');
+    }
+    try output.append(allocator, '>');
+    var child: ?*Node = node.first_child;
+    while (child) |item| : (child = item.next) try appendSvgNode(allocator, output, item, false);
+    try output.appendSlice(allocator, "</");
+    try output.appendSlice(allocator, name);
+    try output.append(allocator, '>');
 }
 
 pub fn hasClass(node: *Node, expected: []const u8) bool {

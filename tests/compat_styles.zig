@@ -212,6 +212,25 @@ test "compatibility generates a linked table of contents with stable page number
     try std.testing.expect(std.mem.indexOf(u8, text, "Target section … 2") != null);
 }
 
+test "compatibility honors valueless table of contents attributes" {
+    const html =
+        \\<style>@page { size: 300pt 300pt; margin: 20pt }</style>
+        \\<div data-toc></div>
+        \\<h1>IncludedHeading</h1>
+        \\<h2 data-toc-exclude>ValuelessExcluded</h2>
+        \\<h2 data-toc-exclude="">QuotedEmptyExcluded</h2>
+    ;
+    const result = try render(html, true);
+    defer api.zhtml2pdf_result_free(result);
+    try std.testing.expectEqual(api.RenderStatus.ok, result.status);
+    const extracted = try inspectPdf(result.pdf, "pdftotext", &.{"-layout"}, &.{"-"});
+    defer std.testing.allocator.free(extracted.stdout);
+    defer std.testing.allocator.free(extracted.stderr);
+    try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, extracted.stdout, "IncludedHeading"));
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, extracted.stdout, "ValuelessExcluded"));
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, extracted.stdout, "QuotedEmptyExcluded"));
+}
+
 test "compatibility embedded stylesheet link and import alter extracted content" {
     const html =
         \\<link rel="stylesheet" href="data:text/css,%23link-hidden%7Bdisplay%3Anone%7D">

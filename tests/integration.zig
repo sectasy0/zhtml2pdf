@@ -2011,6 +2011,16 @@ test "fast renderer preserves SVG marker and filter names through HTML parsing" 
     try expectPdfColor(variant_path, 36, 33, .{ 255, 255, 255 });
 }
 
+test "fast renderer serializes inline SVG as XML with HTML entities and xlink" {
+    defer file_io.deleteFileAbsolute(variant_path) catch {};
+    const html = try variantDocument("svg {display:block;}", "<svg width=\"80\" height=\"40\"><title>Alpha&nbsp;Beta &amp; Gamma</title><style>/* A &amp; B &lt; C */</style><defs><rect id=\"box\" width=\"80\" height=\"40\" fill=\"red\"/></defs><use xlink:href=\"#box\"/></svg><div>After</div>");
+    defer std.testing.allocator.free(html);
+    const bbox = try renderVariant(html, null);
+    defer std.testing.allocator.free(bbox);
+    _ = try pdfWord(bbox, "After");
+    try expectPdfColor(variant_path, 30, 30, .{ 255, 0, 0 });
+}
+
 test "fast renderer rejects unsafe corrupt and oversized images" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -3091,6 +3101,8 @@ test "production worker writes focused layout painting and pagination feature pr
         defer std.testing.allocator.free(info.stderr);
         try std.testing.expect(info.term.success());
         const pages = try std.fmt.parseInt(usize, try pdfInfoField(info.stdout, "Pages"), 10);
+        if (pages < fixture.min_pages or pages > fixture.max_pages)
+            std.log.warn("{s} preview has {d} pages; expected {d} to {d}", .{ fixture.name, pages, fixture.min_pages, fixture.max_pages });
         try std.testing.expect(pages >= fixture.min_pages and pages <= fixture.max_pages);
         const text = try runTool(.{ .argv = &.{ "pdftotext", path, "-" } });
         defer std.testing.allocator.free(text.stdout);
@@ -3248,9 +3260,9 @@ test "fast renderer preserves content across HTML and Unicode variants" {
     }
 }
 
-test "fast renderer decodes semicolonless named HTML entities" {
+test "fast renderer follows HTML5 rules for semicolonless named entities" {
     defer file_io.deleteFileAbsolute(variant_path) catch {};
-    const html = try variantDocument("", "Gamma&nbspDelta &copy2025 &euro100");
+    const html = try variantDocument("", "Gamma&nbspDelta &copy2025 &euro100 &euro;100");
     defer std.testing.allocator.free(html);
     const bbox = try renderVariant(html, null);
     defer std.testing.allocator.free(bbox);
@@ -3258,7 +3270,7 @@ test "fast renderer decodes semicolonless named HTML entities" {
     _ = try pdfWord(bbox, "Delta");
     try std.testing.expect(std.mem.indexOf(u8, bbox, "nbsp") == null);
     try std.testing.expect(std.mem.indexOf(u8, bbox, "copy") == null);
-    try std.testing.expect(std.mem.indexOf(u8, bbox, "euro") == null);
+    try std.testing.expect(std.mem.indexOf(u8, bbox, "euro100") != null);
     try std.testing.expect(std.mem.indexOf(u8, bbox, "©") != null);
     try std.testing.expect(std.mem.indexOf(u8, bbox, "€") != null);
 }

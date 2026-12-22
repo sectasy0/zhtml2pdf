@@ -29,7 +29,6 @@
 #include <cairo-pdf.h>
 #include <pango/pangocairo.h>
 #include <lexbor/html/html.h>
-#include <lexbor/html/serialize.h>
 #include <lexbor/dom/interfaces/document.h>
 #include <lexbor/dom/interfaces/character_data.h>
 #include <qpdf/qpdf-c.h>
