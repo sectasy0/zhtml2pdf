@@ -190,10 +190,12 @@ that an error includes a result object.
 `zhtml2pdf_pdf_features.conformance` selects `ZHTML2PDF_CONFORMANCE_PDFA_2B`,
 `ZHTML2PDF_CONFORMANCE_PDFUA_1`,
 `ZHTML2PDF_CONFORMANCE_PDFA_2B_PDFUA_1`, or
-`ZHTML2PDF_CONFORMANCE_PDFX_4`. PDF/UA mapping requires `<html lang>`,
-a meaningful HTML title and `alt` text on informative images; decorative images
-must use `alt=""` or `role="presentation"`. PDF/A and PDF/X do not allow
-encryption. PDF/X-4 requires PDF 1.6/AUTO, while PDF/A/PDF/UA require 1.7/AUTO.
+`ZHTML2PDF_CONFORMANCE_PDFX_4` (currently unavailable). PDF/UA mapping requires `<html lang>`,
+a meaningful HTML title and accessible names for informative images;
+decorative images can use `alt=""` or `role="presentation"`.
+PDF/A and PDF/X do not allow
+encryption. PDF/X-4 requests are rejected pending a printer color workflow;
+PDF/A/PDF/UA require 1.7/AUTO.
 See [PDF/A-2b and PDF/UA-1](rendering.md#pdfa-2b-and-pdfua-1) and
 [PDF/X-4](rendering.md#pdfx-4) for structural and validation limits.
 
@@ -210,7 +212,10 @@ as an empty successful PDF or silently retry through another renderer.
 isolated worker and finalization pipeline as rendering, but do not retain PDF
 bytes. On both success and a document-validation failure, use
 `zhtml2pdf_preflight_json()` to obtain a versioned JSON report with counts and
-issues. Free the returned ordinary `zhtml2pdf_render_result` with
+issues. A successful report may contain `warning` issues, including
+`pdf_metadata_warning` when PDF finalization reports warnings; inspect them
+even when `ok` is true. Successful render messages also include finalizer
+warnings. Free the returned ordinary `zhtml2pdf_render_result` with
 `zhtml2pdf_result_free()`.
 
 ### Tasks and cancellation

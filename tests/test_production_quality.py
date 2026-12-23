@@ -13,6 +13,7 @@ from unittest import mock
 
 import production_quality as quality
 import reporting
+import validate_conformance
 
 
 class VisualRegressionTests(unittest.TestCase):
@@ -74,6 +75,87 @@ class EnvironmentTests(unittest.TestCase):
             ["lexbor=3.0.1", "libcairo2=1", "libqpdf29t64=2"],
             current["packages"],
         )
+
+
+class ConformanceValidationTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.pdf = pathlib.Path(temporary.name) / "sample.pdf"
+        self.pdf.write_bytes(b"%PDF-")
+
+    def test_requires_matching_compliant_report_and_success_exit(self):
+        report = '<report><jobs><job><validationReport profileName="PDF/A-2b validation profile" isCompliant="true"/></job></jobs></report>'
+        with mock.patch.object(validate_conformance.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, report, "")) as run, contextlib.redirect_stdout(io.StringIO()):
+            validate_conformance.validate("verapdf", "2b", self.pdf)
+        self.assertIn("2b", run.call_args.args[0])
+        for code, output in (
+            (1, report),
+            (0, report.replace('isCompliant="true"', 'isCompliant="false"')),
+            (0, report.replace("PDF/A-2b", "PDF/UA-1")),
+            (0, "<report/>"),
+            (0, "not XML"),
+        ):
+            with self.subTest(code=code, output=output), \
+                    mock.patch.object(validate_conformance.subprocess, "run", return_value=subprocess.CompletedProcess([], code, output, "")), \
+                    self.assertRaises(RuntimeError):
+                validate_conformance.validate("verapdf", "2b", self.pdf)
+
+    def test_missing_validator_is_an_error(self):
+        with mock.patch.object(validate_conformance.subprocess, "run", side_effect=FileNotFoundError), \
+                self.assertRaisesRegex(RuntimeError, "executable not found"):
+            validate_conformance.validate("missing-verapdf", "ua1", self.pdf)
+
+    def test_pdfx_accepts_success_and_reports_warnings(self):
+        report = {
+            "schema": 1, "level": "PDF/X-4", "ok": True, "verdict": "pass", "structure": "sound",
+            "checks": [
+                {"id": name, "status": "pass"} for name in (
+                    "x4.identity.version-value", "x4.output-intent.profile-class-prtr",
+                    "x4.pdf-reference.conforms",
+                )
+            ],
+            "findings": [{"severity": "warning", "message": "confirm RGB conversion"}],
+        }
+        stderr = io.StringIO()
+        completed = subprocess.CompletedProcess([], 0, json.dumps([report]), "")
+        with mock.patch.object(validate_conformance.subprocess, "run", return_value=completed) as run, \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(stderr):
+            validate_conformance.validate_pdfx("proof-pdf", self.pdf)
+        self.assertIn("confirm RGB conversion", stderr.getvalue())
+        self.assertEqual(run.call_args.args[0], [
+            "proof-pdf", "verify", "--no-config", "--pdfx", "x4", "--json", str(self.pdf),
+        ])
+
+        invalid = [
+            (1, [report]), (0, []), (0, [report, report]), (0, "invalid"),
+            (0, [{**report, "schema": True}]), (0, [{**report, "level": "PDF/A-2b"}]),
+            (0, [{**report, "ok": False}]), (0, [{**report, "verdict": "fail"}]),
+            (0, [{**report, "structure": "damaged"}]), (0, [{**report, "checks": []}]),
+            (0, [{**report, "checks": report["checks"] + [report["checks"][0]]}]),
+            (0, [{**report, "findings": [{"severity": "error", "message": "bad profile"}]}]),
+            (0, [{**report, "findings": [{"severity": "unknown"}]}]),
+        ]
+        for code, value in invalid:
+            with self.subTest(value=value, code=code), \
+                    mock.patch.object(validate_conformance.subprocess, "run",
+                                      return_value=subprocess.CompletedProcess([], code, json.dumps(value), "")), \
+                    self.assertRaises(RuntimeError):
+                validate_conformance.validate_pdfx("proof-pdf", self.pdf)
+        with mock.patch.object(validate_conformance.subprocess, "run",
+                               return_value=subprocess.CompletedProcess([], 0, "{invalid", "")), \
+                self.assertRaisesRegex(RuntimeError, "invalid proof-pdf report"):
+            validate_conformance.validate_pdfx("proof-pdf", self.pdf)
+
+    def test_pdfx_missing_validator_and_timeout_are_errors(self):
+        for error, message in (
+            (FileNotFoundError(), "executable not found"),
+            (subprocess.TimeoutExpired("proof-pdf", 120), "timed out"),
+        ):
+            with self.subTest(message=message), \
+                    mock.patch.object(validate_conformance.subprocess, "run", side_effect=error), \
+                    self.assertRaisesRegex(RuntimeError, message):
+                validate_conformance.validate_pdfx("proof-pdf", self.pdf)
 
 
 class ReportingTests(unittest.TestCase):

@@ -6,11 +6,18 @@ const preflight = @import("preflight.zig");
 const stencil = @import("stencil.zig");
 const srgb_profile = @embedFile("srgb.icc");
 
+pub const Warnings = struct {
+    count: usize = 0,
+    first: [1024]u8 = undefined,
+    first_len: usize = 0,
+    first_truncated: bool = false,
+};
+
 pub fn setProducer(allocator: std.mem.Allocator, input: []const u8) ![]u8 {
-    return finalize(allocator, input, .{});
+    return finalize(allocator, input, .{}, null);
 }
 
-pub fn finalize(allocator: std.mem.Allocator, input: []const u8, options: PdfWriteOptions) ![]u8 {
+pub fn finalize(allocator: std.mem.Allocator, input: []const u8, options: PdfWriteOptions, warnings: ?*Warnings) ![]u8 {
     try options.features.validate(options.version);
     try preflight.validateFeatures(options);
     var pdf: c.qpdf_data = c.qpdf_init();
@@ -18,7 +25,7 @@ pub fn finalize(allocator: std.mem.Allocator, input: []const u8, options: PdfWri
     defer c.qpdf_cleanup(&pdf);
     c.qpdf_silence_errors(pdf);
     c.qpdf_set_suppress_warnings(pdf, 1);
-    defer reportWarnings(pdf);
+    defer reportWarnings(pdf, warnings);
 
     _ = c.qpdf_read_memory(pdf, "zhtml2pdf output", @ptrCast(input.ptr), input.len, null);
     try checkError(pdf);
@@ -44,24 +51,26 @@ pub fn finalize(allocator: std.mem.Allocator, input: []const u8, options: PdfWri
     }
     if (needsPdfUa(options.features.conformance)) {
         try addPdfUaMetadata(pdf, info, options.language);
-        try addFigureAlternatives(pdf, options.image_alternatives);
+        try addPdfUaStructure(pdf, options.image_alternatives, options.table_cell_spans);
     }
     if (needsPdfA(options.features.conformance)) {
         try addPdfAConformance(allocator, pdf);
-    }
-    if (needsPdfX(options.features.conformance)) {
-        try addPdfXConformance(pdf);
     }
     if (options.form_fields.len != 0) {
         try preflight.validateFormFields(options.form_fields);
         try addAcroForm(allocator, pdf, options.form_fields);
     }
     if (options.features.conformance != .none) {
-        try addConformanceXmp(allocator, pdf, info, options.features.conformance);
+        try addConformanceXmp(allocator, pdf, info, options.features.conformance, options.include_dates);
+        try addExplicitCidMaps(allocator, pdf);
     }
 
     _ = c.qpdf_init_write_memory(pdf);
     try checkError(pdf);
+    if (options.features.conformance != .none) {
+        c.qpdf_set_newline_before_endstream(pdf, 1);
+        try checkError(pdf);
+    }
     c.qpdf_set_stream_data_mode(pdf, switch (options.compression) {
         .preserve => c.qpdf_s_preserve,
         .compress => c.qpdf_s_compress,
@@ -148,6 +157,78 @@ fn needsPdfX(conformance: Conformance) bool {
     return conformance == .pdfx_4;
 }
 
+fn addExplicitCidMaps(allocator: std.mem.Allocator, pdf: c.qpdf_data) !void {
+    var pending: std.ArrayList(c.qpdf_oh) = .empty;
+    defer pending.deinit(allocator);
+    var visited: std.AutoHashMapUnmanaged(u64, void) = .empty;
+    defer visited.deinit(allocator);
+
+    const page_count = c.qpdf_get_num_pages(pdf);
+    try checkError(pdf);
+    for (0..@intCast(page_count)) |page_index| {
+        const page = c.qpdf_get_page_n(pdf, @intCast(page_index));
+        try pending.append(allocator, c.qpdf_oh_get_key(pdf, page, "/Resources"));
+    }
+
+    while (pending.pop()) |resources| {
+        if (c.qpdf_oh_is_dictionary(pdf, resources) == 0) continue;
+        const fonts = c.qpdf_oh_get_key(pdf, resources, "/Font");
+        if (c.qpdf_oh_is_dictionary(pdf, fonts) != 0) {
+            c.qpdf_oh_begin_dict_key_iter(pdf, fonts);
+            while (c.qpdf_oh_dict_more_keys(pdf) != 0) {
+                const key = c.qpdf_oh_dict_next_key(pdf) orelse return error.PdfMetadataUpdateFailed;
+                const font = c.qpdf_oh_get_key(pdf, fonts, key);
+                const descendants = c.qpdf_oh_get_key_if_dict(pdf, font, "/DescendantFonts");
+                if (c.qpdf_oh_is_array(pdf, descendants) != 0) {
+                    const count = c.qpdf_oh_get_array_n_items(pdf, descendants);
+                    for (0..@intCast(count)) |index| {
+                        const descendant = c.qpdf_oh_get_array_item(pdf, descendants, @intCast(index));
+                        const subtype = c.qpdf_oh_get_key_if_dict(pdf, descendant, "/Subtype");
+                        if (c.qpdf_oh_is_name_and_equals(pdf, subtype, "/CIDFontType2") != 0 and
+                            c.qpdf_oh_has_key(pdf, descendant, "/CIDToGIDMap") == 0)
+                        {
+                            replaceKeyName(pdf, descendant, "/CIDToGIDMap", "/Identity");
+                        }
+                    }
+                }
+                try enqueueObjectResources(allocator, pdf, font, &pending, &visited);
+            }
+        }
+        for ([_][*:0]const u8{ "/XObject", "/Pattern" }) |key| {
+            const objects = c.qpdf_oh_get_key(pdf, resources, key);
+            if (c.qpdf_oh_is_dictionary(pdf, objects) == 0) continue;
+            c.qpdf_oh_begin_dict_key_iter(pdf, objects);
+            while (c.qpdf_oh_dict_more_keys(pdf) != 0) {
+                const object_key = c.qpdf_oh_dict_next_key(pdf) orelse return error.PdfMetadataUpdateFailed;
+                const object = c.qpdf_oh_get_key(pdf, objects, object_key);
+                try enqueueObjectResources(allocator, pdf, object, &pending, &visited);
+            }
+        }
+        try checkError(pdf);
+    }
+}
+
+fn enqueueObjectResources(
+    allocator: std.mem.Allocator,
+    pdf: c.qpdf_data,
+    object: c.qpdf_oh,
+    pending: *std.ArrayList(c.qpdf_oh),
+    visited: *std.AutoHashMapUnmanaged(u64, void),
+) !void {
+    const object_id = c.qpdf_oh_get_object_id(pdf, object);
+    if (object_id > 0) {
+        const generation = c.qpdf_oh_get_generation(pdf, object);
+        const id = (@as(u64, @intCast(object_id)) << 32) | @as(u64, @intCast(generation));
+        const entry = try visited.getOrPut(allocator, id);
+        if (entry.found_existing) return;
+    }
+    const dict = if (c.qpdf_oh_is_stream(pdf, object) != 0) c.qpdf_oh_get_dict(pdf, object) else object;
+    if (c.qpdf_oh_is_dictionary(pdf, dict) != 0) {
+        const resources = c.qpdf_oh_get_key(pdf, dict, "/Resources");
+        if (c.qpdf_oh_is_dictionary(pdf, resources) != 0) try pending.append(allocator, resources);
+    }
+}
+
 fn addPdfUaMetadata(pdf: c.qpdf_data, info: c.qpdf_oh, language: []const u8) !void {
     const root = c.qpdf_get_root(pdf);
     try checkError(pdf);
@@ -190,38 +271,101 @@ fn addPdfUaMetadata(pdf: c.qpdf_data, info: c.qpdf_oh, language: []const u8) !vo
     try checkError(pdf);
 }
 
-fn addFigureAlternatives(pdf: c.qpdf_data, alternatives: []const []const u8) !void {
-    var index: usize = 0;
+const StructureContext = struct {
+    alternatives: []const []const u8,
+    spans: []const stencil.PdfTableCellSpan,
+    alternative_index: usize = 0,
+    cell_index: usize = 0,
+    note_count: usize = 0,
+    note_names: c.qpdf_oh,
+    existing_ids: bool = false,
+};
+
+fn addPdfUaStructure(
+    pdf: c.qpdf_data,
+    alternatives: []const []const u8,
+    spans: []const stencil.PdfTableCellSpan,
+) !void {
     const root = c.qpdf_get_root(pdf);
-    try visitStructure(pdf, c.qpdf_oh_get_key(pdf, root, "/StructTreeRoot"), alternatives, &index);
-    if (index != alternatives.len) {
-        std.log.err("PDF/UA mapped {d} of {d} image alternatives", .{ index, alternatives.len });
+    const structure = c.qpdf_oh_get_key(pdf, root, "/StructTreeRoot");
+    var context: StructureContext = .{
+        .alternatives = alternatives,
+        .spans = spans,
+        .note_names = c.qpdf_oh_new_array(pdf),
+    };
+    try visitStructure(pdf, structure, &context);
+    if (context.alternative_index != alternatives.len) {
+        std.log.err("PDF/UA mapped {d} of {d} image alternatives", .{ context.alternative_index, alternatives.len });
         return error.PdfUaAlternativeMismatch;
     }
+    if (context.cell_index != spans.len) {
+        std.log.err("PDF/UA mapped {d} of {d} table cells", .{ context.cell_index, spans.len });
+        return error.PdfUaTableMismatch;
+    }
+    if (context.note_count != 0) {
+        if (context.existing_ids or c.qpdf_oh_has_key(pdf, structure, "/IDTree") != 0)
+            return error.PdfUaExistingStructureIds;
+        const id_tree = c.qpdf_oh_new_dictionary(pdf);
+        c.qpdf_oh_replace_key(pdf, id_tree, "/Names", context.note_names);
+        c.qpdf_oh_replace_key(pdf, structure, "/IDTree", c.qpdf_make_indirect_object(pdf, id_tree));
+    }
+    try checkError(pdf);
 }
 
-fn visitStructure(pdf: c.qpdf_data, object: c.qpdf_oh, alternatives: []const []const u8, index: *usize) !void {
+fn visitStructure(pdf: c.qpdf_data, object: c.qpdf_oh, context: *StructureContext) !void {
     if (c.qpdf_oh_is_array(pdf, object) != 0) {
         const count = c.qpdf_oh_get_array_n_items(pdf, object);
         for (0..@intCast(count)) |item|
-            try visitStructure(pdf, c.qpdf_oh_get_array_item(pdf, object, @intCast(item)), alternatives, index);
+            try visitStructure(pdf, c.qpdf_oh_get_array_item(pdf, object, @intCast(item)), context);
         return;
     }
     if (c.qpdf_oh_is_dictionary(pdf, object) == 0) return;
     const role = c.qpdf_oh_get_key(pdf, object, "/S");
-    const is_figure = c.qpdf_oh_is_name(pdf, role) != 0 and
-        std.mem.eql(u8, std.mem.span(c.qpdf_oh_get_name(pdf, role)), "/Figure");
+    context.existing_ids = context.existing_ids or c.qpdf_oh_has_key(pdf, object, "/ID") != 0;
+    const is_figure = c.qpdf_oh_is_name_and_equals(pdf, role, "/Figure") != 0;
+    const is_cell = c.qpdf_oh_is_name_and_equals(pdf, role, "/TH") != 0 or
+        c.qpdf_oh_is_name_and_equals(pdf, role, "/TD") != 0;
+    if (is_cell) {
+        if (context.cell_index >= context.spans.len) return error.PdfUaTableMismatch;
+        const span = context.spans[context.cell_index];
+        context.cell_index += 1;
+        if (span.columns > 1 or span.rows > 1 or span.scope != .none) {
+            if (c.qpdf_oh_has_key(pdf, object, "/A") != 0) return error.PdfUaTableAttributesConflict;
+            const attributes = c.qpdf_oh_new_dictionary(pdf);
+            replaceKeyName(pdf, attributes, "/O", "/Table");
+            if (span.columns > 1) c.qpdf_oh_replace_key(pdf, attributes, "/ColSpan", c.qpdf_oh_new_integer(pdf, @intCast(span.columns)));
+            if (span.rows > 1) c.qpdf_oh_replace_key(pdf, attributes, "/RowSpan", c.qpdf_oh_new_integer(pdf, @intCast(span.rows)));
+            switch (span.scope) {
+                .none => {},
+                .row => replaceKeyName(pdf, attributes, "/Scope", "/Row"),
+                .column => replaceKeyName(pdf, attributes, "/Scope", "/Column"),
+            }
+            c.qpdf_oh_replace_key(pdf, object, "/A", attributes);
+        }
+    }
+    if (c.qpdf_oh_is_name_and_equals(pdf, role, "/Note") != 0) {
+        if (c.qpdf_oh_get_object_id(pdf, object) <= 0) return error.PdfUaInvalidNote;
+        context.note_count += 1;
+        var buffer: [64]u8 = undefined;
+        const id = try std.fmt.bufPrintSentinel(&buffer, "zhtml2pdf-note-{x:0>16}", .{context.note_count}, 0);
+        const value = c.qpdf_oh_new_string(pdf, id.ptr);
+        c.qpdf_oh_replace_key(pdf, object, "/ID", value);
+        c.qpdf_oh_append_item(pdf, context.note_names, value);
+        c.qpdf_oh_append_item(pdf, context.note_names, object);
+    }
     const kids = c.qpdf_oh_get_key(pdf, object, "/K");
-    if (is_figure and c.qpdf_oh_is_integer(pdf, kids) != 0) {
-        if (index.* >= alternatives.len) return error.PdfUaAlternativeMismatch;
-        const alternative = try std.heap.page_allocator.dupeSentinel(u8, alternatives[index.*], 0);
+    if (is_figure) {
+        if (c.qpdf_oh_is_null(pdf, kids) != 0 or
+            (c.qpdf_oh_is_array(pdf, kids) != 0 and c.qpdf_oh_get_array_n_items(pdf, kids) == 0))
+            return error.UnsupportedPdfUaFigure;
+        if (context.alternative_index >= context.alternatives.len) return error.PdfUaAlternativeMismatch;
+        const alternative = try std.heap.page_allocator.dupeSentinel(u8, context.alternatives[context.alternative_index], 0);
         defer std.heap.page_allocator.free(alternative);
         c.qpdf_oh_replace_key(pdf, object, "/Alt", c.qpdf_oh_new_unicode_string(pdf, alternative.ptr));
         try checkError(pdf);
-        index.* += 1;
-        return;
+        context.alternative_index += 1;
     }
-    try visitStructure(pdf, kids, alternatives, index);
+    try visitStructure(pdf, kids, context);
 }
 
 fn addPdfAConformance(_: std.mem.Allocator, pdf: c.qpdf_data) !void {
@@ -248,42 +392,6 @@ fn addPdfAConformance(_: std.mem.Allocator, pdf: c.qpdf_data) !void {
     const intents = c.qpdf_oh_new_array(pdf);
     c.qpdf_oh_append_item(pdf, intents, intent);
     c.qpdf_oh_replace_key(pdf, root, "/OutputIntents", intents);
-    try checkError(pdf);
-}
-
-fn addPdfXConformance(pdf: c.qpdf_data) !void {
-    const root = c.qpdf_get_root(pdf);
-    const profile = c.qpdf_oh_new_stream(pdf);
-    const profile_dict = c.qpdf_oh_get_dict(pdf, profile);
-    c.qpdf_oh_replace_key(pdf, profile_dict, "/N", c.qpdf_oh_new_integer(pdf, 3));
-    c.qpdf_oh_replace_stream_data(
-        pdf,
-        profile,
-        srgb_profile.ptr,
-        srgb_profile.len,
-        c.qpdf_oh_new_null(pdf),
-        c.qpdf_oh_new_null(pdf),
-    );
-    const intent = c.qpdf_oh_new_dictionary(pdf);
-    replaceKeyName(pdf, intent, "/Type", "/OutputIntent");
-    replaceKeyName(pdf, intent, "/S", "/GTS_PDFX");
-    replaceKeyString(pdf, intent, "/OutputConditionIdentifier", "sRGB IEC61966-2.1");
-    replaceKeyString(pdf, intent, "/RegistryName", "http://www.color.org");
-    replaceKeyString(pdf, intent, "/Info", "sRGB IEC61966-2.1");
-    c.qpdf_oh_replace_key(pdf, intent, "/DestOutputProfile", profile);
-    const intents = c.qpdf_oh_new_array(pdf);
-    c.qpdf_oh_append_item(pdf, intents, intent);
-    c.qpdf_oh_replace_key(pdf, root, "/OutputIntents", intents);
-    const info = c.qpdf_oh_get_key(pdf, c.qpdf_get_trailer(pdf), "/Info");
-    replaceKeyString(pdf, info, "/GTS_PDFXVersion", "PDF/X-4");
-    const pages = c.qpdf_get_num_pages(pdf);
-    for (0..@intCast(pages)) |index| {
-        const page = c.qpdf_get_page_n(pdf, index);
-        const media = c.qpdf_oh_get_key(pdf, page, "/MediaBox");
-        if (c.qpdf_oh_is_array(pdf, media) == 0) return error.PdfPageBoxInvalid;
-        c.qpdf_oh_replace_key(pdf, page, "/TrimBox", cloneArray(pdf, media));
-        c.qpdf_oh_replace_key(pdf, page, "/BleedBox", cloneArray(pdf, media));
-    }
     try checkError(pdf);
 }
 
@@ -424,7 +532,7 @@ fn addAcroForm(allocator: std.mem.Allocator, pdf: c.qpdf_data, fields: []const s
     try checkError(pdf);
 }
 
-fn addConformanceXmp(allocator: std.mem.Allocator, pdf: c.qpdf_data, info: c.qpdf_oh, conformance: Conformance) !void {
+fn addConformanceXmp(allocator: std.mem.Allocator, pdf: c.qpdf_data, info: c.qpdf_oh, conformance: Conformance, include_dates: bool) !void {
     const title_owned = try infoStringAlloc(allocator, pdf, info, "/Title");
     defer if (title_owned) |value| allocator.free(value);
     const author = try infoStringAlloc(allocator, pdf, info, "/Author");
@@ -471,6 +579,8 @@ fn addConformanceXmp(allocator: std.mem.Allocator, pdf: c.qpdf_data, info: c.qpd
         try xml.appendSlice(allocator, "<xmp:CreatorTool>");
         try appendXmlEscaped(&xml, allocator, value);
         try xml.appendSlice(allocator, "</xmp:CreatorTool>");
+    } else if (needsPdfX(conformance)) {
+        try xml.appendSlice(allocator, "<xmp:CreatorTool>zhtml2pdf</xmp:CreatorTool>");
     }
     if (creation_date) |value| try appendXmpDate(&xml, allocator, "CreateDate", value);
     if (modification_date) |value| try appendXmpDate(&xml, allocator, "ModifyDate", value);
@@ -478,9 +588,49 @@ fn addConformanceXmp(allocator: std.mem.Allocator, pdf: c.qpdf_data, info: c.qpd
         try xml.appendSlice(allocator, "<pdfaid:part>2</pdfaid:part><pdfaid:conformance>B</pdfaid:conformance>");
     if (needsPdfUa(conformance))
         try xml.appendSlice(allocator, "<pdfuaid:part>1</pdfuaid:part>");
-    if (needsPdfX(conformance))
-        try xml.appendSlice(allocator, "<pdfxid:GTS_PDFXVersion>PDF/X-4</pdfxid:GTS_PDFXVersion><pdfxid:GTS_PDFXConformance>PDF/X-4</pdfxid:GTS_PDFXConformance>");
-    try xml.appendSlice(allocator, "</rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end=\"w\"?>");
+    if (needsPdfX(conformance)) {
+        try xml.appendSlice(allocator, "<pdf:Trapped>False</pdf:Trapped><pdfxid:GTS_PDFXVersion>PDF/X-4</pdfxid:GTS_PDFXVersion>");
+        var threaded = std.Io.Threaded.init(std.mem.Allocator.failing, .{});
+        defer threaded.deinit();
+        var id: [16]u8 = undefined;
+        try threaded.io().randomSecure(&id);
+        id[6] = (id[6] & 0x0f) | 0x40;
+        id[8] = (id[8] & 0x3f) | 0x80;
+        try xml.appendSlice(allocator, "<xmpMM:DocumentID xmlns:xmpMM=\"http://ns.adobe.com/xap/1.0/mm/\">uuid:");
+        const hex = "0123456789abcdef";
+        for (id, 0..) |byte, index| {
+            if (index == 4 or index == 6 or index == 8 or index == 10) try xml.append(allocator, '-');
+            try xml.append(allocator, hex[byte >> 4]);
+            try xml.append(allocator, hex[byte & 0x0f]);
+        }
+        try xml.appendSlice(allocator, "</xmpMM:DocumentID><xmpMM:VersionID xmlns:xmpMM=\"http://ns.adobe.com/xap/1.0/mm/\">1</xmpMM:VersionID><xmpMM:RenditionClass xmlns:xmpMM=\"http://ns.adobe.com/xap/1.0/mm/\">default</xmpMM:RenditionClass>");
+        if (include_dates) {
+            const now = c.g_date_time_new_now_utc() orelse return error.MetadataDateCreationFailed;
+            defer c.g_date_time_unref(now);
+            const date = c.g_date_time_format(now, "%Y-%m-%dT%H:%M:%SZ") orelse return error.MetadataDateFormatFailed;
+            defer c.g_free(date);
+            try xml.appendSlice(allocator, "<xmp:MetadataDate>");
+            try xml.appendSlice(allocator, std.mem.span(date));
+            try xml.appendSlice(allocator, "</xmp:MetadataDate>");
+        }
+    }
+    try xml.appendSlice(allocator, "</rdf:Description>");
+    if (needsPdfA(conformance) and needsPdfUa(conformance)) {
+        try xml.appendSlice(allocator,
+            \\<rdf:Description rdf:about="" xmlns:pdfaExtension="http://www.aiim.org/pdfa/ns/extension/" xmlns:pdfaSchema="http://www.aiim.org/pdfa/ns/schema#" xmlns:pdfaProperty="http://www.aiim.org/pdfa/ns/property#">
+            \\<pdfaExtension:schemas><rdf:Bag><rdf:li rdf:parseType="Resource">
+            \\<pdfaSchema:schema>PDF/UA Universal Accessibility Schema</pdfaSchema:schema>
+            \\<pdfaSchema:namespaceURI>http://www.aiim.org/pdfua/ns/id/</pdfaSchema:namespaceURI>
+            \\<pdfaSchema:prefix>pdfuaid</pdfaSchema:prefix>
+            \\<pdfaSchema:property><rdf:Seq><rdf:li rdf:parseType="Resource">
+            \\<pdfaProperty:name>part</pdfaProperty:name>
+            \\<pdfaProperty:valueType>Integer</pdfaProperty:valueType>
+            \\<pdfaProperty:category>internal</pdfaProperty:category>
+            \\<pdfaProperty:description>PDF/UA version identifier</pdfaProperty:description>
+            \\</rdf:li></rdf:Seq></pdfaSchema:property></rdf:li></rdf:Bag></pdfaExtension:schemas></rdf:Description>
+        );
+    }
+    try xml.appendSlice(allocator, "</rdf:RDF></x:xmpmeta><?xpacket end=\"w\"?>");
 
     const metadata = c.qpdf_oh_new_stream(pdf);
     const dict = c.qpdf_oh_get_dict(pdf, metadata);
@@ -789,10 +939,20 @@ fn cloneArray(pdf: c.qpdf_data, source: c.qpdf_oh) c.qpdf_oh {
     return copy;
 }
 
-fn reportWarnings(pdf: c.qpdf_data) void {
+fn reportWarnings(pdf: c.qpdf_data, warnings: ?*Warnings) void {
     while (c.qpdf_more_warnings(pdf) != 0) {
         const warning = c.qpdf_next_warning(pdf);
         const message = c.qpdf_get_error_full_text(pdf, warning);
+        if (warnings) |output| {
+            output.count += 1;
+            if (output.count == 1 and message != null) {
+                const text = std.mem.span(message);
+                output.first_len = @min(text.len, output.first.len);
+                output.first_truncated = text.len > output.first.len;
+                for (text[0..output.first_len], 0..) |byte, index|
+                    output.first[index] = if (byte >= 0x20 and byte <= 0x7e) byte else '?';
+            }
+        }
         if (message != null) std.log.warn("zhtml2pdf: PDF metadata warning: {s}", .{std.mem.span(message)});
     }
 }

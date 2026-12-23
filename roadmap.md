@@ -30,7 +30,7 @@ limits, and examples are documented in [Rendering](docs/rendering.md) and the
 | Typography and languages | Pango text shaping, font fallback, embedded or snapshotted font resources, Unicode text, right-to-left direction, and missing-glyph diagnostics. Output depends on installed fonts and native library versions. |
 | Images and resources | PNG, JPEG, SVG, data-image URIs, CSS backgrounds, and caller-supplied stylesheet/resource snapshots. The supervised worker does not fetch arbitrary external resources or read local image files. |
 | PDF options | Page geometry, metadata and date controls, compression, object streams, linearization, PDF versions, and AES-256 revision 6 encryption. |
-| PDF profiles and forms | PDF/A-2b, PDF/UA-1, PDF/X-4 structural output and preflight checks; HTML controls can produce AcroForm fields. Profile output is not a blanket conformance certification. |
+| PDF profiles and forms | PDF/A-2b and PDF/UA-1 structural output and preflight checks; HTML controls can produce AcroForm fields. PDF/X-4 is currently rejected pending a suitable color workflow. Profile output is not a blanket conformance certification. |
 | Barcodes | Native vector output for Zint-supported linear and 2D symbologies, including QR codes, with validation of data and options. |
 | API and supervision | C ABI for rendering, independent result ownership, policy limits, cancellation, resource bundles, preflight JSON reports, and per-render diagnostics/metrics. The library limits each instance to four active workers and reports excess work as `BUSY`. |
 | Language bindings | Wrappers and tests exist for Python, Node.js, PHP, Ruby, Go, Rust, Java, and .NET. Feature parity with the newest native API is not guaranteed; see the binding documentation and the capability audit in F3. |
@@ -73,11 +73,65 @@ combinations remain diagnosable; the rendering guide is updated.
 - [ ] Use representative customer-style templates to identify the highest-cost
   gaps in tables, pagination, typography, images, links/bookmarks, barcodes, and
   AcroForm behavior.
-- [ ] Prioritize accessibility improvements within the supported tagged-PDF and
-  PDF/UA profile, including semantic structure and alternative-text handling.
+- [x] Prioritize accessibility improvements within the supported tagged-PDF and
+  PDF/UA profile, including semantic structure and alternative-text handling;
+  see the progress and remaining review below.
 - [ ] Validate claimed PDF/A, PDF/UA, and PDF/X behavior with suitable independent
   validators; report unsupported cases rather than implying universal
   conformance.
+
+Progress:
+
+- [x] Check PDF/A and PDF/UA samples with veraPDF and the previous experimental
+  PDF/X output with proof-pdf; document failures and unsupported cases. These
+  sample checks do not complete profile validation; see
+  [independent validation](docs/contributing.md#independent-pdf-profile-validation).
+- [x] Repair PDF/A stream delimiters and PDF/UA font mappings and XMP extension
+  metadata found by veraPDF; provide a repeatable independent validation command.
+- [x] Preserve article and table-row semantics in tagged output, and treat
+  `aria-hidden` graphics as artifacts, with focused regressions.
+- [x] Preserve list bodies and labels, cell spans and header scopes, and unique
+  note IDs; reject unsupported list, table, opacity and hidden-navigation cases.
+- [x] Support image `aria-label`, SVG `<title>` and text-only `aria-labelledby`
+  alternatives with explicit diagnostics for unsupported references.
+- [x] Resolve image self-references in `aria-labelledby` using the image's own
+  accessible name, in reference order.
+- [x] Support nested and simple literal generated text in image label references, including
+  hidden descendants and block/inline spacing, with bounded traversal.
+- [x] Include simple HTML image `alt` text in image label references, preserving
+  hidden-content rules, spacing and name-size limits.
+- [x] Include direct text-only SVG titles in image label references with the
+  same hidden-content and resource limits.
+- [x] Apply the same bounded SVG title validation to an image's own accessible
+  name, including self-references, instead of silently accepting complex titles.
+- [x] Avoid adding synthetic punctuation to extracted text when tagging
+  images and barcodes; independently validate the hidden-graphics specimen.
+- [x] Surface QPDF finalization warnings in supervised render diagnostics and
+  preflight reports, including when a render succeeds.
+- [x] Independently check PDF/X-4 output with proof-pdf 0.5.0; the check
+  identified a monitor-class ICC profile and XMP errors. The
+  conformance runner also reports preflight warnings for passing samples.
+- [x] Correct PDF/X identification, trapping and document-management XMP in
+  the experimental date-enabled output; retain optional dates for other modes.
+- [ ] Resolve untagged PDF/UA decorative drawing operations and review reading
+  order with assistive technology.
+- [x] Reject PDF/X requests that disable required dates, including in preflight.
+- [x] Reject remaining PDF/X requests until a printer color workflow is available,
+  rather than emit output known to fail independent validation.
+- [ ] Use a genuine printer output profile with an appropriate colour workflow
+  for PDF/X; independently validate the result.
+
+An experimental CMYK printer-profile workflow passed proof-pdf 0.5.0 on a
+simple text sample, but a two-page sample with gradients, transparency, PNG and
+SVG failed its print-production checks for RGB transparency blending, RGB
+images and low image resolution. These checks include production policy, not
+just PDF/X syntax. The experiment is not enabled; a printer-approved color
+workflow and representative independent validation are still required.
+
+Cairo can emit a damaged intermediate cross-reference table for artifact tags;
+QPDF reports and repairs it during finalization. A clean intermediate and
+correct artifact tagging of decorative drawing operations remain required,
+even when a repaired final PDF passes a structural check.
 
 This phase improves existing capabilities; it does not imply that these
 features are absent today. Feature requests should be ranked by document impact
@@ -89,9 +143,9 @@ conformance claim is involved.
 
 ### F3. Close public API and binding feature gaps
 
-- [ ] Inventory which maintained bindings expose the supervised renderer and
+- [x] Inventory which maintained bindings expose the supervised renderer and
   which expose the newer policy, cancellation, resource-snapshot, and preflight
-  capabilities.
+  capabilities; see [language bindings](bindings/README.md#runtime-requirements).
 - [ ] Agree on a supported capability set per binding, then fill the highest
   impact gaps with idiomatic APIs and matching examples.
 - [ ] Add binding tests for ownership/lifetimes, errors, resource limits, and
@@ -204,9 +258,11 @@ application retries or queues.
   outputs with appropriate independent validators and document known limits.
   Do not describe a profile as certified unless the required external
   conformance process has actually been completed.
-- [ ] Test barcode/QR output, forms, metadata, encryption, fonts, Unicode/RTL,
+- [x] Test barcode/QR output, forms, metadata, encryption, fonts, Unicode/RTL,
   images, pagination, and resource bundles where those capabilities are
-  supported.
+  supported. The Linux [integration](tests/integration.zig) and
+  [visual](tests/production_quality.py) checks include barcode specimens, but
+  do not establish scanner readability across devices.
 - [ ] Run ABI and binding compatibility tests from clean environments for every
   binding included in 1.0.
 - [ ] Define the supported HTML/CSS subset and ensure unsupported features
@@ -226,8 +282,9 @@ documented.
 - [ ] Document immutable image deployment, least-privilege container settings,
   private writable storage, resource budgets, monitoring, incident response,
   and rollback.
-- [ ] Publish operational guidance for queue limits, the four-worker-per-library
-  capacity, timeouts, result-buffer ownership, and sensitive diagnostics.
+- [x] Publish operational guidance for queue limits, the four-worker-per-library
+  capacity, timeouts, result-buffer ownership, and sensitive diagnostics; see
+  [deployment](docs/deployment.md#default-policy) and [C API ownership](docs/c-api.md#independent-results-and-errors).
 - [ ] Add release notes, a versioning policy, and a reproducible release process.
 
 **Exit criteria:** A release can be rebuilt and verified from recorded inputs,

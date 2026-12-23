@@ -137,6 +137,9 @@ machine-readable report instead:
 On validation failure the native status remains the corresponding render
 status, while the result still carries an `ok: false` report. Every issue has a
 stable `code`, `severity`, human-readable `message`, and optional `page`/`field`.
+An `ok: true` report can contain `warning` issues: `pdf_metadata_warning`
+indicates that QPDF reported warnings while finalizing the PDF. Inspect these
+warnings even when the status is successful.
 The C entry points are `zhtml2pdf_preflight()` and
 `zhtml2pdf_preflight_with_resources()`; read the owned JSON with
 `zhtml2pdf_preflight_json()`, then release the ordinary render result.
@@ -676,7 +679,7 @@ values for every element; document/override CSS can change them.
 | `creator` | `NULL` | Optional name of the application creating the document; independent of `Producer`, which is always `zhtml2pdf`. |
 | `creation_date` | `NULL` | Creation timestamp: `NULL` uses the current UTC time when dates are enabled; a supplied value must be an accepted ISO 8601 timestamp. |
 | `modification_date` | `NULL` | Modification timestamp: `NULL` uses the current UTC time when dates are enabled; a supplied value must be an accepted ISO 8601 timestamp. |
-| `include_dates` | `1` | `1` writes dates; `0` removes creation/modification dates and requires both date pointers to be `NULL`. |
+| `include_dates` | `1` | `1` writes dates; `0` removes creation/modification dates and requires both date pointers to be `NULL`. PDF/X-4 requires `1`. |
 
 Explicit dates are parsed by GLib and normalized to UTC; a missing timezone
 means UTC. For example, `"2026-01-31T10:20:30Z"` or
@@ -1007,7 +1010,7 @@ An incompatible initializer size is rejected without writing to the buffer.
 | `allow_modify` | `1` | `1` permits modifications; `0` restricts document assembly, annotations, forms and other editing categories together. Requires encryption when set to `0`. |
 | `printing` | `ZHTML2PDF_PRINT_FULL` | Printing permission; all values are listed below. Restrictions require encryption. |
 | `encrypt_metadata` | `1` | `1` encrypts metadata when encryption is enabled; `0` requires encryption and excludes metadata from encryption. Does not make every information-dictionary string public. |
-| | `conformance` | `ZHTML2PDF_CONFORMANCE_NONE` | `PDFA_2B`, `PDFUA_1`, `PDFX_4`, or PDF/A + PDF/UA. PDF/X-4 requires PDF 1.6/AUTO; archival and print profiles reject encryption and interactive fields. |
+| `conformance` | `ZHTML2PDF_CONFORMANCE_NONE` | `PDFA_2B`, `PDFUA_1`, `PDFX_4`, or PDF/A + PDF/UA. PDF/X-4 is currently unavailable. Archival profiles reject encryption and interactive fields. |
 
 AES passwords must be distinct, nonempty, NUL-terminated printable ASCII
 strings of 1..127 bytes (characters `0x20..0x7e`). Unicode password normalization
@@ -1069,13 +1072,56 @@ as `Document`, `H1`-`H6`, `P`, `L`/`LI`, `Table`/`TR`/`TH`/`TD`, `Figure`,
 to `en`; supply the correct language in templates.
 The embedded ICC is LittleCMS's permission-free built-in sRGB matrix profile
 (`No copyright, use freely`).
+HTML `<article>` and `role="article"` map to PDF `Art`. Table cells are nested
+under their corresponding `TR` elements with their effective row and column
+spans. Table headers with `scope="row"` or `scope="col"` retain that scope;
+otherwise headers in the first row or `thead` are treated as column headers,
+and headers in the first column of subsequent rows as row headers. Other
+automatic header positions, explicit `auto`/`rowgroup`/`colgroup` scope, and
+explicit `headers` associations are rejected in PDF/UA mode. List markers outside the
+body use `Lbl`, list content uses `LBody`, and notes receive unique IDs.
+Images and barcodes marked
+`aria-hidden="true"`, including those with an `aria-hidden` ancestor, are
+artifacts and do not require alternative text.
 
-Every informative `<img>` must have a nonempty `alt`; inline `<svg>` must have
-`aria-label`. An explicitly empty `alt=""`, or
-`role="presentation"`/`role="none"`, marks the image as an artifact. Missing
-alternative text fails a PDF/UA render. A missing `<title>` receives the
+Every informative `<img>` must have a nonempty `aria-label` or `alt`; inline
+`<svg>` must have a nonempty `aria-label` or a direct text-only child `<title>`.
+`aria-label` takes precedence over `alt` and SVG `<title>`. An explicitly empty
+`alt=""` without `aria-label` or `aria-labelledby`, or
+`role="presentation"`/`role="none"`, marks the image as an artifact.
+Whitespace-only alternatives do not provide an accessible name. An empty
+`alt` with an unresolved or empty ARIA name is rejected instead of treated as
+decorative. Image
+`aria-labelledby` can reference up to 32 elements and takes
+precedence over `aria-label`. Missing references are ignored; if none yields a
+name, the renderer falls back to `aria-label`, `alt` or SVG `<title>`.
+An image can reference its own ID: its `aria-label`, `alt` or SVG `<title>`
+then contributes at that position, before or after other references. Nested
+text, simple literal generated text, HTML images with an `alt` attribute,
+SVG images with a direct text-only `<title>`, and supported inline or block
+display are handled;
+hidden descendants are excluded unless the directly referenced element is
+itself hidden. Referenced subtrees containing form controls, other graphics,
+HTML images without `alt`, SVG without a direct text-only `<title>`, explicit
+roles, ARIA name overrides, indirect references, `visibility`, or unsupported
+`display` values are rejected in PDF/UA mode. SVG titles used as names, including
+an image's own title, reject nested elements, ARIA name overrides, roles, and
+CSS generated content. For an image's own title, preflight reports
+`unsupported_svg_title`; other unsupported reference content reports
+`unsupported_image_label_reference`. Referenced names and SVG title names are limited to
+16 KiB and 32,768 visited nodes. Missing
+alternative text fails a PDF/UA render. A missing document `<title>` receives the
 fallback title `Untitled document`; production documents should provide a
 meaningful title.
+
+For example, `<svg><title>Revenue</title>...</svg>` was previously rejected
+without an `aria-label`. It now produces a Figure with alternative text
+`Revenue`, without changing the image. This does not replace a reading-order
+review with assistive technology.
+
+For example, `<span id="label" hidden>Annual <img alt="sales"> report</span>`
+can label an image with `aria-labelledby="label"`: its resulting alternative
+text is `Annual sales report`.
 
 PDF/A-2b cannot be combined with encryption. PDF/UA-1 alone can currently use
 the existing supported encryption rules, although encrypted documents still
@@ -1087,20 +1133,31 @@ These modes produce the required internal structures and are covered by
 structural tests. They are not a certification claim: formal conformance must be
 checked with an approved PDF/A/PDF/UA validator and reviewed with assistive
 technology, especially for reading order and complex layouts.
+Independent validation still finds untagged decorative drawing operations in
+complex documents. For some artifact tags Cairo emits an invalid intermediate
+cross-reference table; QPDF reports warnings and reconstructs it during
+finalization. Successful supervised renders include the warning in their
+result message, and preflight exposes a `pdf_metadata_warning` issue.
+PDF/UA mode rejects opacity groups and inside-positioned
+list markers, as well as navigation inside artifacts, including inline links
+marked `aria-hidden`. If Cairo cannot associate a Figure with marked content,
+the render is rejected with `UnsupportedPdfUaFigure`; this can affect
+standalone block images and vector barcodes. Do not assume that a successful
+render or preflight proves PDF/UA conformance.
 
 ## PDF/X-4
 
-Select `ZHTML2PDF_CONFORMANCE_PDFX_4` to produce a PDF 1.6 print-exchange
-document. The finalizer identifies the profile in XMP and the Info dictionary,
-adds a `/GTS_PDFX` output intent with the embedded sRGB ICC profile, and writes
-TrimBox and BleedBox entries for every page. The current default color intent is
-`sRGB IEC61966-2.1`; this is an RGB output condition, not a CMYK press profile.
+`ZHTML2PDF_CONFORMANCE_PDFX_4` is currently unavailable. Requests with dates
+enabled fail with `PdfXColorWorkflowUnavailable`; supervised rendering and
+preflight return `UNSUPPORTED`, and preflight reports
+`pdfx_color_workflow_unavailable`. Requests with `include_dates=0` instead
+report `PdfXDatesRequired`, since PDF/X requires dates.
 
-The shared preflight rejects encryption, JavaScript/external dependencies and
-interactive forms for PDF/X output. Page MediaBox and TrimBox geometry are
-verified before the file is written. As with PDF/A and PDF/UA, this emits the
-required internal structures but does not replace validation by the printer's
-selected PDF/X preflight and ICC workflow.
+Independent validation found that the previous output used a monitor-class
+sRGB profile, not a printer output profile. PDF/X generation is disabled until
+a suitable printer profile and color workflow are implemented and independently
+validated. Select another mode if PDF/X is not required; ordinary PDF output
+is not a substitute for a conforming print-exchange file.
 
 The owner password permits unrestricted access. PDF permission flags depend on
 reader enforcement and are not a security boundary against a reader that ignores

@@ -518,6 +518,14 @@ pub fn renderTrustedWithPdfFeaturesForTesting(
             error.ImageDecodeFailed,
             error.ImageTooLarge,
             error.MissingImageAlternativeText,
+            error.UnsupportedArtifactNavigation,
+            error.UnsupportedPdfUaListStacking,
+            error.UnsupportedPdfUaTableHeaders,
+            error.UnsupportedPdfUaInsideList,
+            error.UnsupportedPdfUaOpacity,
+            error.UnsupportedPdfUaFigure,
+            error.UnsupportedPdfUaLabelledBy,
+            error.UnsupportedPdfUaSvgTitle,
             error.ImageOutsideDocumentDirectory,
             error.InvalidTableSpan,
             error.TableSpanTooTall,
@@ -536,6 +544,7 @@ pub fn renderTrustedWithPdfFeaturesForTesting(
     write_options.form_fields = diagnostics.form_fields;
     if (pdf_features.conformance == .pdfua_1 or pdf_features.conformance == .pdfa_2b_pdfua_1) {
         write_options.image_alternatives = diagnostics.image_alternatives;
+        write_options.table_cell_spans = diagnostics.table_cell_spans;
         keep_lock = readPdf(output.path, write_options);
         return;
     }
@@ -589,8 +598,11 @@ fn readPdf(path: []const u8, options: fast_options.PdfWriteOptions) bool {
         return false;
     };
     defer std.heap.page_allocator.free(raw);
-    const pdf = metadata.finalize(std.heap.page_allocator, raw, options) catch |err| {
-        std.log.err("zhtml2pdf: unable to finalize PDF: {s}", .{@errorName(err)});
+    const pdf = metadata.finalize(std.heap.page_allocator, raw, options, null) catch |err| {
+        if (err == error.PdfXDatesRequired or err == error.PdfXColorWorkflowUnavailable)
+            std.log.warn("zhtml2pdf: rejected PDF options: {s}", .{@errorName(err)})
+        else
+            std.log.err("zhtml2pdf: unable to finalize PDF: {s}", .{@errorName(err)});
         return false;
     };
     defer std.heap.page_allocator.free(pdf);

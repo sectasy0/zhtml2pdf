@@ -97,6 +97,7 @@ const Box = struct {
     header: bool = false,
     image: ?*PlacedImage = null,
     marker: ?*c.PangoLayout = null,
+    table_cell_span: stencil.PdfTableCellSpan = .{},
     pagination_height: f64 = 0,
     caption: ?*Box = null,
     page_template: ?PageTemplate = null,
@@ -432,7 +433,10 @@ const Renderer = struct {
     refreshing_page_template: bool = false,
     settings: stencil.Options,
     tagged_pdf: bool = false,
+    artifact_depth: usize = 0,
     image_alternatives: std.ArrayList([]u8) = .empty,
+    image_label_targets: std.StringHashMapUnmanaged(*dom.Node) = .empty,
+    table_cell_spans: std.ArrayList(stencil.PdfTableCellSpan) = .empty,
     form_fields: std.ArrayList(stencil.PdfFormField) = .empty,
     policy: ?maestro.Policy = null,
     diagnostics: Diagnostics = .{},
@@ -478,6 +482,7 @@ const Renderer = struct {
         for (self.layouts.items) |layout| c.g_object_unref(@ptrCast(layout));
         for (self.image_alternatives.items) |alternative| std.heap.page_allocator.free(alternative);
         self.image_alternatives.deinit(std.heap.page_allocator);
+        self.table_cell_spans.deinit(std.heap.page_allocator);
         if (self.images) |*images| images.deinit();
         if (self.output_context) |output_context| {
             c.cairo_destroy(output_context);
@@ -643,6 +648,7 @@ const Renderer = struct {
     fn semanticTag(self: *Renderer, box: *const Box) !?SemanticTag {
         const node = box.source_node orelse return null;
         if (node.type != c.LXB_DOM_NODE_TYPE_ELEMENT) return null;
+        if (isAriaHidden(node)) return .{ .name = "Artifact" };
         const tag = nodeTag(node);
         if (box.barcode) |spec| {
             _ = spec;
@@ -663,11 +669,6 @@ const Renderer = struct {
                 .attributes = try self.structureAttribute("alt", cString(alt)),
             };
         }
-        if (dom.getAttribute(node, "aria-hidden")) |hidden| {
-            defer freeGLibMemory(hidden);
-            if (std.ascii.eqlIgnoreCase(cString(hidden), "true") or std.mem.eql(u8, cString(hidden), "1"))
-                return .{ .name = "Artifact" };
-        }
         if (dom.getAttribute(node, "role")) |raw_role| {
             defer freeGLibMemory(raw_role);
             const role = cString(raw_role);
@@ -678,25 +679,18 @@ const Renderer = struct {
             if (std.ascii.eqlIgnoreCase(role, "note")) return .{ .name = "Note" };
             if (std.ascii.eqlIgnoreCase(role, "main") or std.ascii.eqlIgnoreCase(role, "region"))
                 return .{ .name = "Sect" };
-            if (std.ascii.eqlIgnoreCase(role, "article")) return .{ .name = "Article" };
+            if (std.ascii.eqlIgnoreCase(role, "article")) return .{ .name = "Art" };
         }
         if (box.style.position == .fixed and (tagEquals(node, "header") or tagEquals(node, "footer")))
             return .{ .name = "Artifact" };
         if (tagEquals(node, "img") or tagEquals(node, "svg")) return null;
-        const name: [:0]const u8 = if (tagEquals(node, "h1")) "H1" else if (tagEquals(node, "h2")) "H2" else if (tagEquals(node, "h3")) "H3" else if (tagEquals(node, "h4")) "H4" else if (tagEquals(node, "h5")) "H5" else if (tagEquals(node, "h6")) "H6" else if (tagEquals(node, "p")) "P" else if (tagEquals(node, "ul") or tagEquals(node, "ol")) "L" else if (tagEquals(node, "li")) "LI" else if (tagEquals(node, "table")) "Table" else if (tagEquals(node, "thead")) "THead" else if (tagEquals(node, "tbody")) "TBody" else if (tagEquals(node, "tfoot")) "TFoot" else if (tagEquals(node, "tr")) "TR" else if (tagEquals(node, "th")) "TH" else if (tagEquals(node, "td")) "TD" else if (tagEquals(node, "caption") or tagEquals(node, "figcaption")) "Caption" else if (tagEquals(node, "figure")) "Sect" else if (tagEquals(node, "blockquote")) "BlockQuote" else if (tagEquals(node, "pre") or tagEquals(node, "code")) "Code" else if (tagEquals(node, "article")) "Article" else if (tagEquals(node, "nav")) "Sect" else if (tagEquals(node, "section") or tagEquals(node, "aside")) "Sect" else if (tag.len != 0 and (box.style.display == .inline_flow or box.style.display == .inline_block or box.kind == .text)) "Span" else "Div";
+        const name: [:0]const u8 = if (tagEquals(node, "h1")) "H1" else if (tagEquals(node, "h2")) "H2" else if (tagEquals(node, "h3")) "H3" else if (tagEquals(node, "h4")) "H4" else if (tagEquals(node, "h5")) "H5" else if (tagEquals(node, "h6")) "H6" else if (tagEquals(node, "p")) "P" else if (tagEquals(node, "ul") or tagEquals(node, "ol")) "L" else if (tagEquals(node, "li")) "LI" else if (tagEquals(node, "table")) "Table" else if (tagEquals(node, "thead")) "THead" else if (tagEquals(node, "tbody")) "TBody" else if (tagEquals(node, "tfoot")) "TFoot" else if (tagEquals(node, "tr")) "TR" else if (tagEquals(node, "th")) "TH" else if (tagEquals(node, "td")) "TD" else if (tagEquals(node, "caption") or tagEquals(node, "figcaption")) "Caption" else if (tagEquals(node, "figure")) "Sect" else if (tagEquals(node, "blockquote")) "BlockQuote" else if (tagEquals(node, "pre") or tagEquals(node, "code")) "Code" else if (tagEquals(node, "article")) "Art" else if (tagEquals(node, "nav")) "Sect" else if (tagEquals(node, "section") or tagEquals(node, "aside")) "Sect" else if (tag.len != 0 and (box.style.display == .inline_flow or box.style.display == .inline_block or box.kind == .text)) "Span" else "Div";
         return .{ .name = name };
     }
 
     fn imageSemanticTag(self: *Renderer, node: *dom.Node) !SemanticTag {
-        if (dom.getAttribute(node, "role")) |role| {
-            defer freeGLibMemory(role);
-            if (std.ascii.eqlIgnoreCase(cString(role), "presentation") or std.ascii.eqlIgnoreCase(cString(role), "none"))
-                return .{ .name = "Artifact" };
-        }
-        const alt = dom.getAttribute(node, if (tagEquals(node, "svg")) "aria-label" else "alt") orelse
-            return error.MissingImageAlternativeText;
+        const alt = (try imageAlternative(self, node)) orelse return .{ .name = "Artifact" };
         defer freeGLibMemory(alt);
-        if (cString(alt).len == 0) return .{ .name = "Artifact" };
         const owned = try std.heap.page_allocator.dupe(u8, cString(alt));
         errdefer std.heap.page_allocator.free(owned);
         try self.image_alternatives.append(std.heap.page_allocator, owned);
@@ -1695,6 +1689,8 @@ const Renderer = struct {
             style.border.left.width /= 2;
         }
         try validateStyle(style);
+        if (self.tagged_pdf and style.display != .none and style.opacity < 1)
+            return error.UnsupportedPdfUaOpacity;
         return style;
     }
 
@@ -1758,6 +1754,7 @@ const Renderer = struct {
             }
         }
         if (href == null and destination == null) return;
+        if (self.tagged_pdf and isAriaHidden(node)) return error.UnsupportedArtifactNavigation;
         try text.navigation_runs.append(self.arena.allocator(), .{
             .start = start,
             .end = end,
@@ -2521,6 +2518,8 @@ const Renderer = struct {
             }
         }
         if (style.display == .none) return box;
+        if (self.tagged_pdf and tagEquals(node, "li") and style.list_inside)
+            return error.UnsupportedPdfUaInsideList;
         if (tagEquals(node, "header") or tagEquals(node, "footer")) {
             if (try self.substitutePageCounters(node, parent) and !self.refreshing_page_template) {
                 box.page_template = .{ .node = node, .parent = parent, .available = available, .forced_width = forced_width };
@@ -2923,6 +2922,31 @@ const Renderer = struct {
         while (current) |item| {
             try self.document_order.put(self.arena.allocator(), item, index);
             index += 1;
+            if (item.first_child) |child| {
+                current = child;
+                continue;
+            }
+            var cursor = item;
+            while (cursor != root and cursor.next == null) cursor = cursor.parent orelse return error.EmptyHtmlDocument;
+            current = if (cursor == root) null else cursor.next;
+        }
+    }
+
+    fn indexImageLabelTargets(self: *Renderer, root: *dom.Node) !void {
+        var current: ?*dom.Node = root;
+        while (current) |item| {
+            if (item.type == c.LXB_DOM_NODE_TYPE_ELEMENT) {
+                if (dom.getAttribute(item, "id")) |id| {
+                    defer freeGLibMemory(id);
+                    if (cString(id).len != 0) {
+                        const entry = try self.image_label_targets.getOrPut(self.arena.allocator(), cString(id));
+                        if (!entry.found_existing) {
+                            entry.key_ptr.* = try self.arena.allocator().dupe(u8, cString(id));
+                            entry.value_ptr.* = item;
+                        }
+                    }
+                }
+            }
             if (item.first_child) |child| {
                 current = child;
                 continue;
@@ -3835,6 +3859,7 @@ const Renderer = struct {
             const row_style = try self.rowStyle(row, node, box.style);
             const row_box = try self.newBox(row_style);
             row_box.kind = .row;
+            if (self.tagged_pdf) row_box.source_node = row;
             row_box.width = width;
             row_box.header = tagEquals(row.parent, "thead");
             try box.children.append(self.arena.allocator(), row_box);
@@ -3848,6 +3873,32 @@ const Renderer = struct {
             const row_box = box.children.items[cell.row];
             const cell_box = try self.layoutNode(cell.node, row_box.style, cell_width, cell_width);
             cell_box.x = x;
+            cell_box.table_cell_span = .{ .columns = cell.columns, .rows = cell.rows };
+            if (self.tagged_pdf) {
+                if (dom.getAttribute(cell.node, "headers")) |headers| {
+                    freeGLibMemory(headers);
+                    return error.UnsupportedPdfUaTableHeaders;
+                }
+            }
+            if (self.tagged_pdf and tagEquals(cell.node, "th")) {
+                if (dom.getAttribute(cell.node, "scope")) |raw_scope| {
+                    defer freeGLibMemory(raw_scope);
+                    const scope = cString(raw_scope);
+                    if (std.ascii.eqlIgnoreCase(scope, "row")) {
+                        cell_box.table_cell_span.scope = .row;
+                    } else if (std.ascii.eqlIgnoreCase(scope, "col")) {
+                        cell_box.table_cell_span.scope = .column;
+                    } else {
+                        return error.UnsupportedPdfUaTableHeaders;
+                    }
+                } else if (tagEquals(rows.items[cell.row].parent, "thead") or cell.row == 0) {
+                    cell_box.table_cell_span.scope = .column;
+                } else if (cell.column == 0) {
+                    cell_box.table_cell_span.scope = .row;
+                } else {
+                    return error.UnsupportedPdfUaTableHeaders;
+                }
+            }
             cell.box = cell_box;
             if (cell.rows == 1) row_box.height = @max(row_box.height, cell_box.height);
             try row_box.children.append(self.arena.allocator(), cell_box);
@@ -4553,6 +4604,9 @@ const Renderer = struct {
         href: ?[:0]const u8,
         destination: ?[:0]const u8,
     ) !void {
+        if (!self.counting_pages and self.artifact_depth != 0 and
+            (destination != null or (href != null and validPdfLink(href.?))))
+            return error.UnsupportedArtifactNavigation;
         const line_start: usize = @intCast(c.pango_layout_line_get_start_index(line));
         const line_end = line_start + @as(usize, @intCast(c.pango_layout_line_get_length(line)));
         var first: c.PangoRectangle = undefined;
@@ -4638,14 +4692,20 @@ const Renderer = struct {
     }
 
     fn paintPendingInlineImage(self: *Renderer, pending: PendingInlineImage) !void {
+        if (self.artifact_depth != 0) {
+            self.painting_inline_image_callback = true;
+            defer self.painting_inline_image_callback = false;
+            try drawPlacedImage(self, pending.image, self.context, pending.x, pending.y);
+            paintAccessibilityMarker(self.context, pending.x, pending.y);
+            return;
+        }
         const tag = try self.imageSemanticTag(pending.image.source_node.?);
         c.cairo_tag_begin(self.context, tag.name.ptr, null);
         defer c.cairo_tag_end(self.context, tag.name.ptr);
         self.painting_inline_image_callback = true;
         defer self.painting_inline_image_callback = false;
         try drawPlacedImage(self, pending.image, self.context, pending.x, pending.y);
-        if (std.mem.eql(u8, tag.name, "Figure"))
-            paintAccessibilityMarker(self.context, pending.x, pending.y);
+        paintAccessibilityMarker(self.context, pending.x, pending.y);
     }
 
     fn paintPdfDestination(
@@ -4857,11 +4917,15 @@ const Renderer = struct {
             c.cairo_pop_group_to_source(self.context);
             c.cairo_paint_with_alpha(self.context, box.style.opacity);
         };
-        const semantic_tag = if (self.tagged_pdf and !self.counting_pages) try self.semanticTag(box) else null;
+        const semantic_tag = if (self.tagged_pdf and !self.counting_pages and self.artifact_depth == 0) try self.semanticTag(box) else null;
         if (semantic_tag) |tag| {
+            if (std.mem.eql(u8, tag.name, "TH") or std.mem.eql(u8, tag.name, "TD"))
+                try self.table_cell_spans.append(std.heap.page_allocator, box.table_cell_span);
             c.cairo_tag_begin(self.context, tag.name.ptr, if (tag.attributes) |attributes| attributes.ptr else null);
+            if (std.mem.eql(u8, tag.name, "Artifact")) self.artifact_depth += 1;
         }
         defer if (semantic_tag) |tag| {
+            if (std.mem.eql(u8, tag.name, "Artifact")) self.artifact_depth -= 1;
             c.cairo_tag_end(self.context, tag.name.ptr);
         };
         try self.paintBoxBackground(box, x, y);
@@ -4883,11 +4947,26 @@ const Renderer = struct {
                 .document_y = document_y,
             });
         }
+        const list_item = if (semantic_tag) |tag| std.mem.eql(u8, tag.name, "LI") else false;
+        if (list_item and box.marker != null and hasNegativeStackingItem(box))
+            return error.UnsupportedPdfUaListStacking;
+        var list_body_open = false;
+        defer if (list_body_open) c.cairo_tag_end(self.context, "LBody");
+        if (list_item and box.marker == null) {
+            c.cairo_tag_begin(self.context, "LBody", null);
+            list_body_open = true;
+        }
         try self.paintPositionedChildren(box, x, document_y, true);
         if (box.marker) |marker| {
+            if (list_item) c.cairo_tag_begin(self.context, "Lbl", null);
             c.cairo_move_to(self.context, x - 30, y);
             c.pango_cairo_show_layout(self.context, marker);
+            if (list_item) c.cairo_tag_end(self.context, "Lbl");
             self.page_has_content = true;
+        }
+        if (list_item and !list_body_open) {
+            c.cairo_tag_begin(self.context, "LBody", null);
+            list_body_open = true;
         }
         if (box.barcode) |barcode| {
             const content_width = @max(1, box.width - box.style.padding.horizontal() - box.style.border.horizontal());
@@ -4901,16 +4980,22 @@ const Renderer = struct {
                 content_height,
                 .{ box.style.color.red, box.style.color.green, box.style.color.blue, box.style.color.alpha },
             );
+            if (self.tagged_pdf and !self.counting_pages and (self.artifact_depth != 0 or semantic_tag != null))
+                paintAccessibilityMarker(self.context, x + @min(content_width / 2, 1), y + @min(content_height / 2, 1));
             self.page_has_content = true;
         } else if (box.form != null and box.form.?.kind != .text) {
             self.page_has_content = true;
         } else if (box.image) |image| {
-            try drawPlacedImage(self, image, self.context, x, y);
-            if (self.tagged_pdf and !self.counting_pages and image.source_node != null) {
+            if (self.tagged_pdf and !self.counting_pages and self.artifact_depth == 0 and image.source_node != null) {
                 const tag = try self.imageSemanticTag(image.source_node.?);
                 c.cairo_tag_begin(self.context, tag.name.ptr, null);
-                paintAccessibilityMarker(self.context, x, y);
-                c.cairo_tag_end(self.context, tag.name.ptr);
+                defer c.cairo_tag_end(self.context, tag.name.ptr);
+                try drawPlacedImage(self, image, self.context, x, y);
+                paintAccessibilityMarker(self.context, x + @min(image.width / 2, 1), y + @min(image.height / 2, 1));
+            } else {
+                try drawPlacedImage(self, image, self.context, x, y);
+                if (self.tagged_pdf and !self.counting_pages and self.artifact_depth != 0)
+                    paintAccessibilityMarker(self.context, x + @min(image.width / 2, 1), y + @min(image.height / 2, 1));
             }
             if (image.width > 0 and image.height > 0) self.page_has_content = true;
         } else if (box.layout) |layout| {
@@ -5273,6 +5358,10 @@ const Renderer = struct {
 
     fn paintBoxBackground(self: *Renderer, box: *Box, x: f64, y: f64) !void {
         if (self.settings.print_backgrounds == 0) return;
+        var has_background = box.style.background != null or box.style.gradient != null;
+        for (box.background_images[0..box.style.background_count]) |image|
+            has_background = has_background or image != null;
+        if (!has_background) return;
         if (box.style.background) |color| {
             setColor(self.context, color);
             roundedRectangle(self.context, x, y, box.width, box.height, box.style.radius);
@@ -5309,10 +5398,6 @@ const Renderer = struct {
         while (layer > 0) {
             layer -= 1;
             if (box.background_images[layer]) |image| try self.paintBackgroundImage(box, image, layer, x, y);
-        }
-        var has_background = box.style.background != null or box.style.gradient != null;
-        for (box.background_images[0..box.style.background_count]) |image| {
-            has_background = has_background or image != null;
         }
         const is_root = if (self.root_stacking_box) |root| root == box else false;
         if (box.height > 0 and has_background and !is_root) {
@@ -5457,6 +5542,9 @@ const Renderer = struct {
     }
 
     fn paintBorders(self: *Renderer, box: *Box, x: f64, y: f64) void {
+        const borders = box.style.border;
+        if (borders.top.width <= 0 and borders.bottom.width <= 0 and
+            borders.left.width <= 0 and borders.right.width <= 0) return;
         const border = box.style.border.top;
         if (box.style.radius > 0 and border.width > 0 and
             std.meta.eql(border, box.style.border.bottom) and
@@ -5583,11 +5671,13 @@ pub const Diagnostics = struct {
     details: [4096]u8 = @splat(0),
     details_len: usize = 0,
     image_alternatives: [][]u8 = &.{},
+    table_cell_spans: []stencil.PdfTableCellSpan = &.{},
     form_fields: []stencil.PdfFormField = &.{},
 
     pub fn deinit(self: Diagnostics) void {
         for (self.image_alternatives) |alternative| std.heap.page_allocator.free(alternative);
         std.heap.page_allocator.free(self.image_alternatives);
+        std.heap.page_allocator.free(self.table_cell_spans);
         for (self.form_fields) |field| {
             std.heap.page_allocator.free(field.name);
             std.heap.page_allocator.free(field.value);
@@ -5622,8 +5712,6 @@ pub fn renderFileToPdfWithPolicyAndConformance(input_uri: [*:0]const u8, options
     const doc = dom.parse(html) orelse return error.HtmlParseFailed;
     defer dom.destroy(doc);
     const root = dom.root(doc) orelse return error.EmptyHtmlDocument;
-    if (conformance == .pdfua_1 or conformance == .pdfa_2b_pdfua_1)
-        try validatePdfUaImages(root.first_child);
     if (policy) |limits| try checkDocument(root.first_child, limits);
     var renderer = try Renderer.init(output_path, options, conformance == .pdfua_1 or conformance == .pdfa_2b_pdfua_1);
     defer renderer.deinit();
@@ -5650,6 +5738,10 @@ pub fn renderFileToPdfWithPolicyAndConformance(input_uri: [*:0]const u8, options
     std.mem.sort(Rule, renderer.rules.items, {}, ruleLessThan);
     try renderer.collectPagedMedia(root.first_child, .{});
     try renderer.collectGeneratedContent(root.first_child);
+    if (renderer.tagged_pdf) {
+        try renderer.indexImageLabelTargets(root);
+        try validatePdfUaImages(&renderer, root.first_child);
+    }
     try renderer.renderDocument(doc);
     try renderer.finish();
     const language_raw = dom.getAttribute(root, "lang");
@@ -5658,6 +5750,12 @@ pub fn renderFileToPdfWithPolicyAndConformance(input_uri: [*:0]const u8, options
     renderer.diagnostics.language_len = @min(language.len, renderer.diagnostics.language.len);
     @memcpy(renderer.diagnostics.language[0..renderer.diagnostics.language_len], language[0..renderer.diagnostics.language_len]);
     renderer.diagnostics.image_alternatives = try renderer.image_alternatives.toOwnedSlice(std.heap.page_allocator);
+    errdefer {
+        for (renderer.diagnostics.image_alternatives) |alternative| std.heap.page_allocator.free(alternative);
+        std.heap.page_allocator.free(renderer.diagnostics.image_alternatives);
+    }
+    renderer.diagnostics.table_cell_spans = try renderer.table_cell_spans.toOwnedSlice(std.heap.page_allocator);
+    errdefer std.heap.page_allocator.free(renderer.diagnostics.table_cell_spans);
     renderer.diagnostics.form_fields = try ownFormFields(renderer.form_fields.items);
     return renderer.diagnostics;
 }
@@ -5692,9 +5790,10 @@ fn ownFormFields(fields: []const stencil.PdfFormField) ![]stencil.PdfFormField {
     return owned;
 }
 
-fn validatePdfUaImages(node_list: ?*dom.Node) !void {
+fn validatePdfUaImages(renderer: *Renderer, node_list: ?*dom.Node) !void {
     var current = node_list;
     while (current) |node| : (current = node.next) {
+        if (node.type == c.LXB_DOM_NODE_TYPE_ELEMENT and isAriaHidden(node)) continue;
         if (node.type == c.LXB_DOM_NODE_TYPE_ELEMENT and barcodeSymbology(node) != null) {
             if (dom.getAttribute(node, "role")) |role| {
                 defer freeGLibMemory(role);
@@ -5707,17 +5806,259 @@ fn validatePdfUaImages(node_list: ?*dom.Node) !void {
                 return error.MissingBarcodeAlternativeText;
         }
         if (node.type == c.LXB_DOM_NODE_TYPE_ELEMENT and (tagEquals(node, "img") or tagEquals(node, "svg"))) {
-            if (dom.getAttribute(node, "role")) |role| {
-                defer freeGLibMemory(role);
-                if (std.ascii.eqlIgnoreCase(cString(role), "presentation") or std.ascii.eqlIgnoreCase(cString(role), "none"))
-                    continue;
-            }
-            const alt = dom.getAttribute(node, if (tagEquals(node, "svg")) "aria-label" else "alt") orelse
-                return error.MissingImageAlternativeText;
-            freeGLibMemory(alt);
+            if (try imageAlternative(renderer, node)) |alt| freeGLibMemory(alt) else continue;
+            if (tagEquals(node, "svg")) continue;
         }
-        try validatePdfUaImages(node.first_child);
+        try validatePdfUaImages(renderer, node.first_child);
     }
+}
+
+fn imageAlternative(renderer: *Renderer, node: *dom.Node) !?[*:0]u8 {
+    if (isAriaHidden(node)) return null;
+    if (dom.getAttribute(node, "role")) |role| {
+        defer freeGLibMemory(role);
+        if (std.ascii.eqlIgnoreCase(cString(role), "presentation") or std.ascii.eqlIgnoreCase(cString(role), "none"))
+            return null;
+    }
+    if (dom.getAttribute(node, "aria-labelledby")) |references| {
+        defer freeGLibMemory(references);
+        if (try imageReferencedName(renderer, node, cString(references))) |name| return name;
+    }
+    if (try imageOwnName(renderer, node)) |name| return name;
+    if (tagEquals(node, "img")) {
+        const alt = dom.getAttribute(node, "alt") orelse return error.MissingImageAlternativeText;
+        defer freeGLibMemory(alt);
+        if (cString(alt).len == 0) {
+            const label = dom.getAttribute(node, "aria-label");
+            defer if (label != null) freeGLibMemory(label);
+            const references = dom.getAttribute(node, "aria-labelledby");
+            defer if (references != null) freeGLibMemory(references);
+            if (label == null and references == null) return null;
+        }
+    }
+    return error.MissingImageAlternativeText;
+}
+
+fn imageOwnName(renderer: *Renderer, node: *dom.Node) !?[*:0]u8 {
+    if (dom.getAttribute(node, "aria-label")) |label| {
+        if (std.mem.trim(u8, cString(label), " \t\r\n\x0c").len != 0) return label;
+        freeGLibMemory(label);
+    }
+    if (tagEquals(node, "svg")) {
+        var name: ImageLabelName = .{};
+        defer name.bytes.deinit(allocator);
+        try name.visitNode();
+        const found = appendImageLabelSvgTitle(renderer, node, 0, &name) catch |err| switch (err) {
+            error.UnsupportedPdfUaLabelledBy => return error.UnsupportedPdfUaSvgTitle,
+            else => return err,
+        };
+        if (!found or name.bytes.items.len == 0) return null;
+        return c.g_strndup(name.bytes.items.ptr, name.bytes.items.len) orelse error.OutOfMemory;
+    }
+    const alt = dom.getAttribute(node, "alt") orelse return null;
+    if (std.mem.trim(u8, cString(alt), " \t\r\n\x0c").len == 0) {
+        freeGLibMemory(alt);
+        return null;
+    }
+    return alt;
+}
+
+const ImageLabelName = struct {
+    bytes: std.ArrayList(u8) = .empty,
+    pending_space: bool = false,
+    nodes: usize = 0,
+
+    fn visitNode(self: *ImageLabelName) !void {
+        self.nodes += 1;
+        if (self.nodes > 32768) return error.ResourceLimit;
+    }
+
+    fn append(self: *ImageLabelName, value: []const u8) !void {
+        for (value) |byte| {
+            if (std.mem.indexOfScalar(u8, " \t\r\n\x0c", byte) != null) {
+                self.pending_space = true;
+                continue;
+            }
+            const separator: usize = @intFromBool(self.pending_space and self.bytes.items.len != 0);
+            if (self.bytes.items.len + separator + 1 > 16 * 1024) return error.ResourceLimit;
+            if (separator != 0) try self.bytes.append(allocator, ' ');
+            try self.bytes.append(allocator, byte);
+            self.pending_space = false;
+        }
+    }
+};
+
+fn supportedImageLabelDisplay(value: []const u8) bool {
+    return std.mem.eql(u8, value, "none") or std.mem.eql(u8, value, "block") or
+        std.mem.eql(u8, value, "inline") or std.mem.eql(u8, value, "inline-block") or
+        std.mem.eql(u8, value, "flex") or std.mem.eql(u8, value, "grid");
+}
+
+fn imageLabelDisplay(renderer: *Renderer, node: *dom.Node) !@FieldType(Style, "display") {
+    if (try renderer.cascadedProperty(node, "visibility", null) != null)
+        return error.UnsupportedPdfUaLabelledBy;
+    if (try renderer.cascadedProperty(node, "display", null)) |value| {
+        if (!supportedImageLabelDisplay(value)) return error.UnsupportedPdfUaLabelledBy;
+    }
+    return (try renderer.styleFor(node, .{})).display;
+}
+
+fn validateImageLabelPseudo(renderer: *Renderer, node: *dom.Node) !void {
+    if (renderer.generated_styles.contains(node)) return;
+    for ([_][]const u8{ "before", "after" }) |pseudo| {
+        const raw = (try renderer.cascadedProperty(node, "content", pseudo)) orelse continue;
+        const value = trim(raw);
+        if (std.mem.eql(u8, value, "none") or std.mem.eql(u8, value, "normal")) continue;
+        if (try renderer.cascadedProperty(node, "visibility", pseudo) != null)
+            return error.UnsupportedPdfUaLabelledBy;
+        if (try renderer.cascadedProperty(node, "display", pseudo)) |display| {
+            if (!supportedImageLabelDisplay(display)) return error.UnsupportedPdfUaLabelledBy;
+        }
+        if (value.len < 2 or (value[0] != '\'' and value[0] != '"') or
+            value[value.len - 1] != value[0] or
+            std.mem.indexOfScalar(u8, value[1 .. value.len - 1], value[0]) != null or
+            std.mem.indexOfScalar(u8, value[1 .. value.len - 1], '\\') != null)
+            return error.UnsupportedPdfUaLabelledBy;
+    }
+}
+
+fn imageLabelHidden(renderer: *Renderer, node: *dom.Node) !bool {
+    var current: ?*dom.Node = node;
+    var hidden = isAriaHidden(node);
+    var depth: usize = 0;
+    while (current) |item| : (current = item.parent) {
+        depth += 1;
+        if (depth > 128) return error.ResourceLimit;
+        if (item.type != c.LXB_DOM_NODE_TYPE_ELEMENT) continue;
+        if (hasAttribute(item, "hidden")) hidden = true;
+        if (try imageLabelDisplay(renderer, item) == .none) hidden = true;
+    }
+    return hidden;
+}
+
+fn appendImageLabel(renderer: *Renderer, node: *dom.Node, include_hidden: bool, depth: usize, name: *ImageLabelName) anyerror!void {
+    if (depth > 128) return error.ResourceLimit;
+    try name.visitNode();
+    if (node.type == c.LXB_DOM_NODE_TYPE_TEXT or node.type == c.LXB_DOM_NODE_TYPE_CDATA_SECTION) {
+        try name.append(dom.nodeText(node));
+        return;
+    }
+    if (node.type != c.LXB_DOM_NODE_TYPE_ELEMENT) return;
+    const display = if (hasAttribute(node, "hidden")) .none else try imageLabelDisplay(renderer, node);
+    const separated = depth != 0 and (display != .inline_flow or tagEquals(node, "br"));
+    if (depth != 0 and !include_hidden and (display == .none or isAriaHidden(node))) {
+        if (separated) name.pending_space = true;
+        return;
+    }
+    try validateImageLabelPseudo(renderer, node);
+    try rejectImageLabelOverrides(node);
+    if (tagEquals(node, "img")) {
+        const alt = dom.getAttribute(node, "alt") orelse return error.UnsupportedPdfUaLabelledBy;
+        defer freeGLibMemory(alt);
+        if (separated) name.pending_space = true;
+        try name.append(cString(alt));
+        if (separated) name.pending_space = true;
+        return;
+    }
+    if (tagEquals(node, "svg")) {
+        if (separated) name.pending_space = true;
+        if (!try appendImageLabelSvgTitle(renderer, node, depth, name))
+            return error.UnsupportedPdfUaLabelledBy;
+        if (separated) name.pending_space = true;
+        return;
+    }
+    if (tagEquals(node, "input") or
+        tagEquals(node, "textarea") or tagEquals(node, "select") or tagEquals(node, "option") or tagEquals(node, "button") or
+        tagEquals(node, "meter") or tagEquals(node, "progress") or tagEquals(node, "output") or
+        tagEquals(node, "object") or tagEquals(node, "iframe") or tagEquals(node, "canvas") or
+        tagEquals(node, "math") or tagEquals(node, "audio") or tagEquals(node, "video") or
+        tagEquals(node, "script") or tagEquals(node, "style") or tagEquals(node, "template") or
+        tagEquals(node, "noscript"))
+        return error.UnsupportedPdfUaLabelledBy;
+    if (separated) name.pending_space = true;
+    var child: ?*dom.Node = node.first_child;
+    while (child) |item| : (child = item.next)
+        try appendImageLabel(renderer, item, include_hidden, depth + 1, name);
+    if (separated) name.pending_space = true;
+}
+
+fn rejectImageLabelOverrides(node: *dom.Node) !void {
+    for ([_][*:0]const u8{ "aria-label", "aria-labelledby", "role" }) |attribute| {
+        if (dom.getAttribute(node, attribute)) |value| {
+            defer freeGLibMemory(value);
+            if (std.mem.trim(u8, cString(value), " \t\r\n\x0c").len != 0)
+                return error.UnsupportedPdfUaLabelledBy;
+        }
+    }
+}
+
+fn appendImageLabelSvgTitle(renderer: *Renderer, svg: *dom.Node, depth: usize, name: *ImageLabelName) !bool {
+    var child: ?*dom.Node = svg.first_child;
+    while (child) |item| : (child = item.next) {
+        if (depth + 1 > 128) return error.ResourceLimit;
+        try name.visitNode();
+        if (item.type != c.LXB_DOM_NODE_TYPE_ELEMENT or !tagEquals(item, "title")) continue;
+        try rejectImageLabelOverrides(item);
+        for ([_][]const u8{ "before", "after" }) |pseudo| {
+            if (try renderer.cascadedProperty(item, "content", pseudo)) |raw| {
+                const content = trim(raw);
+                if (!std.mem.eql(u8, content, "none") and !std.mem.eql(u8, content, "normal"))
+                    return error.UnsupportedPdfUaLabelledBy;
+            }
+        }
+        var title_child: ?*dom.Node = item.first_child;
+        while (title_child) |part| : (title_child = part.next) {
+            if (depth + 2 > 128) return error.ResourceLimit;
+            try name.visitNode();
+            if (part.type == c.LXB_DOM_NODE_TYPE_TEXT or part.type == c.LXB_DOM_NODE_TYPE_CDATA_SECTION) {
+                try name.append(dom.nodeText(part));
+            } else if (part.type != c.LXB_DOM_NODE_TYPE_COMMENT) {
+                return error.UnsupportedPdfUaLabelledBy;
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
+fn imageReferencedName(renderer: *Renderer, node: *dom.Node, references: []const u8) !?[*:0]u8 {
+    const max_references = 32;
+    var seen: [max_references]*dom.Node = undefined;
+    var seen_count: usize = 0;
+    var count: usize = 0;
+    var name: ImageLabelName = .{};
+    defer name.bytes.deinit(allocator);
+    var ids = std.mem.tokenizeAny(u8, references, " \t\r\n\x0c");
+    while (ids.next()) |id| {
+        count += 1;
+        if (count > max_references) return error.UnsupportedPdfUaLabelledBy;
+        const target = renderer.image_label_targets.get(id) orelse continue;
+        if (std.mem.indexOfScalar(*dom.Node, seen[0..seen_count], target) != null) continue;
+        seen[seen_count] = target;
+        seen_count += 1;
+        if (name.bytes.items.len != 0) name.pending_space = true;
+        if (target == node) {
+            const content = (try imageOwnName(renderer, node)) orelse continue;
+            defer freeGLibMemory(content);
+            try name.append(cString(content));
+        } else {
+            try appendImageLabel(renderer, target, try imageLabelHidden(renderer, target), 0, &name);
+        }
+    }
+    if (name.bytes.items.len == 0) return null;
+    return c.g_strndup(name.bytes.items.ptr, name.bytes.items.len) orelse error.OutOfMemory;
+}
+
+fn isAriaHidden(node: *dom.Node) bool {
+    var current: ?*dom.Node = node;
+    while (current) |item| : (current = item.parent) {
+        if (dom.getAttribute(item, "aria-hidden")) |hidden| {
+            defer freeGLibMemory(hidden);
+            if (std.ascii.eqlIgnoreCase(cString(hidden), "true") or std.mem.eql(u8, cString(hidden), "1"))
+                return true;
+        }
+    }
+    return false;
 }
 
 fn barcodeSymbology(node: *dom.Node) ?c_int {
@@ -6542,8 +6883,10 @@ fn paintAccessibilityMarker(cr: *c.cairo_t, x: f64, y: f64) void {
     c.cairo_set_source_rgba(cr, 0, 0, 0, 1);
     c.cairo_select_font_face(cr, "sans-serif", c.CAIRO_FONT_SLANT_NORMAL, c.CAIRO_FONT_WEIGHT_NORMAL);
     c.cairo_set_font_size(cr, 0.01);
-    c.cairo_move_to(cr, x, y);
-    c.cairo_show_text(cr, ".");
+    // Cairo emits a marked-content range only after a glyph operation.
+    const glyph: c.cairo_glyph_t = .{ .index = 0, .x = x, .y = y };
+    const cluster: c.cairo_text_cluster_t = .{ .num_bytes = 0, .num_glyphs = 1 };
+    c.cairo_show_text_glyphs(cr, "", 0, &glyph, 1, &cluster, 1, 0);
     c.cairo_restore(cr);
 }
 

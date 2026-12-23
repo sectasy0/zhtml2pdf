@@ -11,10 +11,11 @@ It implements a document-oriented HTML/CSS profile, not the entire web platform.
 JavaScript is not executed.
 
 The native renderer also supports barcode and QR elements, AcroForm controls,
-PDF/A-2b, PDF/UA-1 and PDF/X-4 structural output. Public preflight returns a
-versioned JSON report without retaining PDF bytes. Conformance modes share one
-preflight path and intentionally reject incompatible options such as
-encryption or interactive forms.
+and PDF/A-2b and PDF/UA-1 structural output. PDF/X-4 requests are currently
+rejected pending a printer color workflow. Public preflight returns a versioned
+JSON report without retaining PDF bytes. Conformance modes share one preflight
+path and intentionally reject incompatible options such as encryption or
+interactive forms.
 
 ## Licensing
 

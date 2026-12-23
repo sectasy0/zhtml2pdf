@@ -12,6 +12,11 @@ pub const Code = enum {
     invalid_form_geometry,
     duplicate_form_name,
     interactive_forms_forbidden,
+    pdfx_dates_required,
+    pdfx_color_workflow_unavailable,
+    unsupported_image_label_reference,
+    unsupported_svg_title,
+    pdf_metadata_warning,
 };
 
 pub const Severity = enum { warning, @"error" };
@@ -33,6 +38,11 @@ pub const Issue = struct {
             .invalid_form_geometry => "form control geometry is invalid",
             .duplicate_form_name => "form controls share a name but have incompatible types",
             .interactive_forms_forbidden => "conformance profile does not allow interactive forms",
+            .pdfx_dates_required => "PDF/X-4 requires creation, modification and metadata dates",
+            .pdfx_color_workflow_unavailable => "PDF/X-4 requires a validated printer color workflow that is not available",
+            .unsupported_image_label_reference => "complex PDF/UA image aria-labelledby reference is not supported",
+            .unsupported_svg_title => "complex PDF/UA SVG title is not supported",
+            .pdf_metadata_warning => "PDF finalizer reported warnings",
         };
     }
 };
@@ -63,6 +73,11 @@ pub const Report = struct {
                     .invalid_form_geometry => error.InvalidFormField,
                     .duplicate_form_name => error.InvalidFormField,
                     .interactive_forms_forbidden => error.InvalidRendererOptions,
+                    .pdfx_dates_required => error.PdfXDatesRequired,
+                    .pdfx_color_workflow_unavailable => error.PdfXColorWorkflowUnavailable,
+                    .unsupported_image_label_reference => error.UnsupportedPdfUaLabelledBy,
+                    .unsupported_svg_title => error.UnsupportedPdfUaSvgTitle,
+                    .pdf_metadata_warning => error.PdfMetadataUpdateFailed,
                 };
             }
         }
@@ -128,6 +143,10 @@ pub fn validateFeatures(options: stencil.PdfWriteOptions) !void {
     defer report.deinit(std.heap.page_allocator);
 
     const conformance = options.features.conformance;
+    if (conformance == .pdfx_4 and !options.include_dates) try report.add(std.heap.page_allocator, .{
+        .code = .pdfx_dates_required,
+        .severity = .@"error",
+    });
     if (conformance != .none and options.version != .auto) {
         const compatible = switch (conformance) {
             .pdfx_4 => options.version == .v1_6,
@@ -152,6 +171,10 @@ pub fn validateFeatures(options: stencil.PdfWriteOptions) !void {
             .code = .interactive_forms_forbidden,
             .severity = .@"error",
         });
+    if (conformance == .pdfx_4) try report.add(std.heap.page_allocator, .{
+        .code = .pdfx_color_workflow_unavailable,
+        .severity = .@"error",
+    });
 
     try report.check();
 }

@@ -638,13 +638,32 @@ fn firstFigureAlternative(allocator: std.mem.Allocator, pdf: c.qpdf_data, object
     const role = c.qpdf_oh_get_key(pdf, object, "/S");
     const kids = c.qpdf_oh_get_key(pdf, object, "/K");
     if (c.qpdf_oh_is_name(pdf, role) != 0 and
-        std.mem.eql(u8, std.mem.span(c.qpdf_oh_get_name(pdf, role)), "/Figure") and
-        c.qpdf_oh_is_integer(pdf, kids) != 0)
+        std.mem.eql(u8, std.mem.span(c.qpdf_oh_get_name(pdf, role)), "/Figure"))
     {
+        try std.testing.expect(c.qpdf_oh_is_null(pdf, kids) == 0);
         const alt = c.qpdf_oh_get_utf8_value(pdf, c.qpdf_oh_get_key(pdf, object, "/Alt"));
         return if (alt != null) try allocator.dupe(u8, std.mem.span(alt.?)) else null;
     }
     return firstFigureAlternative(allocator, pdf, kids);
+}
+
+fn countCellsInRows(pdf: c.qpdf_data, object: c.qpdf_oh) !usize {
+    if (c.qpdf_oh_is_array(pdf, object) != 0) {
+        var count: usize = 0;
+        for (0..@intCast(c.qpdf_oh_get_array_n_items(pdf, object))) |index|
+            count += try countCellsInRows(pdf, c.qpdf_oh_get_array_item(pdf, object, @intCast(index)));
+        return count;
+    }
+    if (c.qpdf_oh_is_dictionary(pdf, object) == 0) return 0;
+    const role = c.qpdf_oh_get_key(pdf, object, "/S");
+    const cell = c.qpdf_oh_is_name_and_equals(pdf, role, "/TH") != 0 or
+        c.qpdf_oh_is_name_and_equals(pdf, role, "/TD") != 0;
+    if (cell) {
+        const parent = c.qpdf_oh_get_key(pdf, object, "/P");
+        const parent_role = c.qpdf_oh_get_key(pdf, parent, "/S");
+        try std.testing.expect(c.qpdf_oh_is_name_and_equals(pdf, parent_role, "/TR") != 0);
+    }
+    return @as(usize, @intFromBool(cell)) + try countCellsInRows(pdf, c.qpdf_oh_get_key(pdf, object, "/K"));
 }
 
 fn pdfInfoField(info: []const u8, comptime name: []const u8) ![]const u8 {
@@ -1147,6 +1166,8 @@ test "fast renderer emits PDF/A-2b and PDF/UA-1 conformance structures" {
     try std.testing.expect(std.mem.indexOf(u8, xml, "pdfaid:part>2") != null);
     try std.testing.expect(std.mem.indexOf(u8, xml, "pdfaid:conformance>B") != null);
     try std.testing.expect(std.mem.indexOf(u8, xml, "pdfuaid:part>1") != null);
+    try std.testing.expect(std.mem.indexOf(u8, xml, "<pdfaProperty:name>part</pdfaProperty:name>") != null);
+    try std.testing.expect(std.mem.indexOf(u8, xml, "<pdfaSchema:namespaceURI>http://www.aiim.org/pdfua/ns/id/</pdfaSchema:namespaceURI>") != null);
     try std.testing.expect(std.mem.indexOf(u8, xml, document_title) != null);
     try std.testing.expect(c.qpdf_oh_is_null(reader, c.qpdf_oh_get_key(reader, trailer, "/Encrypt")) != 0);
     const font_pdf = "/tmp/zhtml2pdf-conformance-fonts.pdf";
@@ -1162,6 +1183,7 @@ test "fast renderer emits PDF/A-2b and PDF/UA-1 conformance structures" {
     defer std.testing.allocator.free(qdf.stderr);
     try std.testing.expect(qdf.term.success());
     try std.testing.expect(std.mem.indexOf(u8, qdf.stdout, "/Alt") != null);
+    try std.testing.expect(std.mem.indexOf(u8, qdf.stdout, "/CIDToGIDMap /Identity") != null);
     const alt = (try firstFigureAlternative(
         std.testing.allocator,
         reader,
@@ -1175,9 +1197,7 @@ test "fast renderer emits PDF/A-2b and PDF/UA-1 conformance structures" {
     try std.testing.expect(check.term.success());
 }
 
-test "fast renderer emits PDF/X-4 output intent and AcroForm fields independently" {
-    const options: api.FastRendererOptions = .{ .title = "Print order form" };
-    const features: api.PdfFeatures = .{ .conformance = .pdfx_4 };
+test "fast renderer emits AcroForm fields" {
     const form_html =
         \\<html lang="en"><head><title>Print order form</title>
         \\<style>input, textarea, select { display: inline-block; width: 160pt; height: 22pt; padding: 3pt; border: 1pt solid #777; } textarea { height: 48pt; }</style>
@@ -1190,46 +1210,6 @@ test "fast renderer emits PDF/X-4 output intent and AcroForm fields independentl
         \\<label>Stock <select name="stock"><option selected>Uncoated</option><option>Coated</option></select></label>
         \\</body></html>
     ;
-    const pdf = try renderFastPdfWithFeatures(
-        "<html lang=\"en\"><head><title>Print order form</title></head><body><h1>Print order</h1><p>Trim at 3 mm</p></body></html>",
-        &options,
-        &features,
-    );
-    defer std.testing.allocator.free(pdf);
-    try std.testing.expect(std.mem.startsWith(u8, pdf, "%PDF-1.6"));
-
-    var reader = c.qpdf_init();
-    try std.testing.expect(reader != null);
-    defer c.qpdf_cleanup(&reader);
-    c.qpdf_silence_errors(reader);
-    try std.testing.expectEqual(@as(c_int, 0), c.qpdf_read_memory(reader, "pdfx-form-test", @ptrCast(pdf.ptr), pdf.len, null));
-    const root = c.qpdf_get_root(reader);
-    const intents = c.qpdf_oh_get_key(reader, root, "/OutputIntents");
-    try std.testing.expectEqual(@as(c_int, 1), c.qpdf_oh_get_array_n_items(reader, intents));
-    const intent = c.qpdf_oh_get_array_item(reader, intents, 0);
-    try std.testing.expectEqualStrings("/GTS_PDFX", std.mem.span(c.qpdf_oh_get_name(reader, c.qpdf_oh_get_key(reader, intent, "/S"))));
-    const page = c.qpdf_get_page_n(reader, 0);
-    try std.testing.expect(c.qpdf_oh_is_array(reader, c.qpdf_oh_get_key(reader, page, "/TrimBox")) != 0);
-    try std.testing.expect(c.qpdf_oh_is_array(reader, c.qpdf_oh_get_key(reader, page, "/BleedBox")) != 0);
-    try std.testing.expect(c.qpdf_oh_is_null(reader, c.qpdf_oh_get_key(reader, root, "/AcroForm")) != 0);
-    const metadata = c.qpdf_oh_get_key(reader, root, "/Metadata");
-    var xmp: ?[*]u8 = null;
-    var xmp_len: usize = 0;
-    var filtered: c.QPDF_BOOL = 0;
-    try std.testing.expectEqual(
-        @as(c_int, 0),
-        c.qpdf_oh_get_stream_data(reader, metadata, c.qpdf_dl_all, &filtered, &xmp, &xmp_len),
-    );
-    defer c.free(xmp);
-    try std.testing.expect(std.mem.indexOf(u8, xmp.?[0..xmp_len], "GTS_PDFXVersion>PDF/X-4") != null);
-    const pdfx_path = "/tmp/zhtml2pdf-pdfx.pdf";
-    defer file_io.deleteFileAbsolute(pdfx_path) catch {};
-    try file_io.writeFileAbsolute(pdfx_path, pdf);
-    const check = try runTool(.{ .argv = &.{ "qpdf", "--check", pdfx_path } });
-    defer std.testing.allocator.free(check.stdout);
-    defer std.testing.allocator.free(check.stderr);
-    try std.testing.expect(check.term.success());
-
     const ordinary = try renderFastPdf(form_html, null);
     defer std.testing.allocator.free(ordinary);
     var form_reader = c.qpdf_init();
@@ -1251,6 +1231,99 @@ test "fast renderer emits PDF/X-4 output intent and AcroForm fields independentl
     try std.testing.expect(form_check.term.success());
 }
 
+test "PDF/X rejects unavailable color workflow in rendering and preflight" {
+    const features: api.PdfFeatures = .{ .conformance = .pdfx_4 };
+    const html = "<html><body>Print</body></html>";
+    for ([_]api.FastRendererOptions{ .{}, .{ .pdf_version = .v1_6 } }) |options| {
+        const result = try supervisedWithFeatures(html, &options, &features, &.{}, worker_policy);
+        defer api.zhtml2pdf_result_free(result);
+        try std.testing.expectEqual(api.RenderStatus.unsupported, result.status);
+        try std.testing.expectEqual(@as(usize, 0), result.pdf.len);
+        try std.testing.expect(std.mem.indexOf(u8, result.message, "PdfXColorWorkflowUnavailable") != null);
+        try std.testing.expectError(error.RendererReturnedNoContent, renderFastPdfWithFeatures(html, &options, &features));
+
+        const task = api.zhtml2pdf_task_create() orelse return error.TaskAllocationFailed;
+        defer std.testing.expectEqual(api.RenderStatus.ok, api.zhtml2pdf_task_free(task)) catch unreachable;
+        var report: ?*api.RenderResult = null;
+        const status = api.zhtml2pdf_preflight(task, html.ptr, html.len, &options, &features, &worker_policy, &report);
+        defer api.zhtml2pdf_result_free(report);
+        try std.testing.expectEqual(api.RenderStatus.unsupported, status);
+        const json = api.zhtml2pdf_preflight_json(report) orelse return error.MissingPreflightReport;
+        const parsed = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, std.mem.span(json), .{});
+        defer parsed.deinit();
+        try std.testing.expect(!parsed.value.object.get("ok").?.bool);
+        const issues = parsed.value.object.get("issues").?.array.items;
+        try std.testing.expectEqualStrings("pdfx_color_workflow_unavailable", issues[0].object.get("code").?.string);
+        try std.testing.expect(std.mem.indexOf(u8, issues[0].object.get("message").?.string, "printer color workflow") != null);
+    }
+}
+
+test "PDF/X remains unavailable when a profile resource is supplied" {
+    const features: api.PdfFeatures = .{ .conformance = .pdfx_4 };
+    const html = "<html><body>Print</body></html>";
+    const resource = [_]api.Resource{.{
+        .name = "zhtml2pdf/pdfx-output.icc",
+        .media_type = "application/vnd.iccprofile",
+        .bytes = "profile",
+        .byte_size = 7,
+    }};
+    const result = try supervisedWithFeatures(html, null, &features, &resource, worker_policy);
+    defer api.zhtml2pdf_result_free(result);
+    try std.testing.expectEqual(api.RenderStatus.unsupported, result.status);
+    try std.testing.expectEqual(@as(usize, 0), result.pdf.len);
+    try std.testing.expect(std.mem.indexOf(u8, result.message, "PdfXColorWorkflowUnavailable") != null);
+    var report: ?*api.RenderResult = null;
+    const status = api.zhtml2pdf_preflight_with_resources(null, html.ptr, html.len, null, 0, &resource, resource.len, null, &features, &worker_policy, &report);
+    defer api.zhtml2pdf_result_free(report);
+    try std.testing.expectEqual(api.RenderStatus.unsupported, status);
+    const json = api.zhtml2pdf_preflight_json(report) orelse return error.MissingPreflightReport;
+    const parsed = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, std.mem.span(json), .{});
+    defer parsed.deinit();
+    const issues = parsed.value.object.get("issues").?.array.items;
+    try std.testing.expectEqualStrings("pdfx_color_workflow_unavailable", issues[0].object.get("code").?.string);
+}
+
+test "PDF/X rejects disabled dates in rendering and preflight" {
+    const options: api.FastRendererOptions = .{ .include_dates = 0, .creator = "Studio & Press" };
+    const features: api.PdfFeatures = .{ .conformance = .pdfx_4 };
+    const html = "<html><body>Print</body></html>";
+    const result = try supervisedWithFeatures(html, &options, &features, &.{}, worker_policy);
+    defer api.zhtml2pdf_result_free(result);
+    try std.testing.expectEqual(api.RenderStatus.invalid_request, result.status);
+    try std.testing.expectEqual(@as(usize, 0), result.pdf.len);
+    try std.testing.expect(std.mem.indexOf(u8, result.message, "PdfXDatesRequired") != null);
+
+    const task = api.zhtml2pdf_task_create() orelse return error.TaskAllocationFailed;
+    defer std.testing.expectEqual(api.RenderStatus.ok, api.zhtml2pdf_task_free(task)) catch unreachable;
+    var report: ?*api.RenderResult = null;
+    const status = api.zhtml2pdf_preflight(task, html.ptr, html.len, &options, &features, &worker_policy, &report);
+    defer api.zhtml2pdf_result_free(report);
+    try std.testing.expectEqual(api.RenderStatus.invalid_request, status);
+    const json = api.zhtml2pdf_preflight_json(report) orelse return error.MissingPreflightReport;
+    const parsed = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, std.mem.span(json), .{});
+    defer parsed.deinit();
+    try std.testing.expect(!parsed.value.object.get("ok").?.bool);
+    const issues = parsed.value.object.get("issues").?.array.items;
+    try std.testing.expectEqualStrings("pdfx_dates_required", issues[0].object.get("code").?.string);
+    try std.testing.expect(std.mem.indexOf(u8, issues[0].object.get("message").?.string, "dates") != null);
+
+    try std.testing.expectError(error.RendererReturnedNoContent, renderFastPdfWithFeatures(html, &options, &features));
+    const pdfa: api.PdfFeatures = .{ .conformance = .pdfa_2b };
+    const direct = try renderFastPdfWithFeatures(html, &options, &pdfa);
+    defer std.testing.allocator.free(direct);
+    const ordinary = try supervisedWithFeatures(html, &options, &pdfa, &.{}, worker_policy);
+    defer api.zhtml2pdf_result_free(ordinary);
+    try std.testing.expectEqual(api.RenderStatus.ok, ordinary.status);
+    var reader = c.qpdf_init();
+    try std.testing.expect(reader != null);
+    defer c.qpdf_cleanup(&reader);
+    c.qpdf_silence_errors(reader);
+    try std.testing.expectEqual(@as(c_int, 0), c.qpdf_read_memory(reader, "pdfa-no-dates", @ptrCast(ordinary.pdf.ptr), ordinary.pdf.len, null));
+    const info = c.qpdf_oh_get_key(reader, c.qpdf_get_trailer(reader), "/Info");
+    try std.testing.expect(c.qpdf_oh_is_null(reader, c.qpdf_oh_get_key(reader, info, "/CreationDate")) != 0);
+    try std.testing.expect(c.qpdf_oh_is_null(reader, c.qpdf_oh_get_key(reader, info, "/ModDate")) != 0);
+}
+
 test "supervised renderer validates form controls through shared preflight" {
     const valid = try supervised(
         "<html><body><style>input { display:inline-block; width:120pt; height:24pt; }</style><input name=\"reference\" value=\"42\"></body></html>",
@@ -1264,7 +1337,7 @@ test "supervised renderer validates form controls through shared preflight" {
     defer api.zhtml2pdf_result_free(missing_name);
     try std.testing.expectEqual(api.RenderStatus.invalid_request, missing_name.status);
 
-    const features: api.PdfFeatures = .{ .conformance = .pdfx_4 };
+    const features: api.PdfFeatures = .{ .conformance = .pdfa_2b };
     const incompatible = try supervisedWithFeatures(
         "<input name=\"reference\" value=\"42\">",
         null,
@@ -1339,6 +1412,698 @@ test "PDF/UA rejects informative images without alternative text" {
     };
     defer std.testing.allocator.free(pdf);
     return error.TestUnexpectedResult;
+}
+
+test "PDF/UA resolves image labels and SVG titles" {
+    const features: api.PdfFeatures = .{ .conformance = .pdfua_1 };
+    const cases = [_]struct { html: []const u8, alternative: []const u8 }{
+        .{
+            .html = "<p>Before <img aria-label='Chart &amp; totals' alt='' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='10'%3E%3Crect width='20' height='10'/%3E%3C/svg%3E\"> after</p>",
+            .alternative = "Chart & totals",
+        },
+        .{
+            .html = "<p>Before <img aria-label='Sales logo' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='10'%3E%3Crect width='20' height='10'/%3E%3C/svg%3E\"> after</p>",
+            .alternative = "Sales logo",
+        },
+        .{
+            .html = "<p>Before <img aria-label='  ' alt='Fallback' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='10'%3E%3Crect width='20' height='10'/%3E%3C/svg%3E\"> after</p>",
+            .alternative = "Fallback",
+        },
+        .{
+            .html = "<span id='first'>Quarterly</span><span id='second' style='display:none'>  revenue \n total </span><p>Before <img aria-labelledby='missing first first second' aria-label='Wrong name' alt='' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='10'%3E%3Crect width='20' height='10'/%3E%3C/svg%3E\"> after</p>",
+            .alternative = "Quarterly revenue total",
+        },
+        .{
+            .html = "<p>Before <img aria-labelledby='missing' aria-label='Fallback label' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='10'%3E%3Crect width='20' height='10'/%3E%3C/svg%3E\"> after</p>",
+            .alternative = "Fallback label",
+        },
+        .{
+            .html = "<span id='label'>First</span><span id='label'>Second</span><p>Before <img aria-labelledby='label' alt='Fallback' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='10'%3E%3Crect width='20' height='10'/%3E%3C/svg%3E\"> after</p>",
+            .alternative = "First",
+        },
+        .{
+            .html = "<span id='label'>Once</span><p>Before <img aria-labelledby='" ++
+                "label label label label label label label label " ++
+                "label label label label label label label label " ++
+                "label label label label label label label label " ++
+                "label label label label label label label label' " ++
+                "alt='Fallback' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='10'%3E%3Crect width='20' height='10'/%3E%3C/svg%3E\"> after</p>",
+            .alternative = "Once",
+        },
+        .{
+            .html = "<span id='period'>annual revenue</span><p>Before <img id='chart' aria-labelledby='chart period chart' aria-label='Chart' alt='Wrong' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='10'%3E%3Crect width='20' height='10'/%3E%3C/svg%3E\"> after</p>",
+            .alternative = "Chart annual revenue",
+        },
+        .{
+            .html = "<span id='label'>Total</span><p>Before <img id='chart' aria-labelledby='label chart' alt='  42  units ' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='10'%3E%3Crect width='20' height='10'/%3E%3C/svg%3E\"> after</p>",
+            .alternative = "Total 42 units",
+        },
+        .{
+            .html = "<span id='label'>Named externally</span><p>Before <img id='chart' aria-labelledby='chart label' alt='' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='10'%3E%3Crect width='20' height='10'/%3E%3C/svg%3E\"> after</p>",
+            .alternative = "Named externally",
+        },
+        .{
+            .html = "<p>Before <img id='chart' aria-labelledby='chart' alt='Own name' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='10'%3E%3Crect width='20' height='10'/%3E%3C/svg%3E\"> after</p>",
+            .alternative = "Own name",
+        },
+        .{
+            .html = "<span id='period'>annual revenue</span><p>Before <svg id='chart' aria-labelledby='chart period' width='20' height='10'><title>Chart</title><rect width='20' height='10'/></svg> after</p>",
+            .alternative = "Chart annual revenue",
+        },
+        .{
+            .html = "<p id='label'>co<b>op</b>erate <em>annual</em> revenue</p><p>Before <img aria-labelledby='label' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='10'%3E%3Crect width='20' height='10'/%3E%3C/svg%3E\"> after</p>",
+            .alternative = "cooperate annual revenue",
+        },
+        .{
+            .html = "<style>.skip{display:none}.block{display:block}</style><p id='label'>A<span class='skip'>Hidden</span><span class='block'>B</span>CD</p><p>Before <img aria-labelledby='label' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='10'%3E%3Crect width='20' height='10'/%3E%3C/svg%3E\"> after</p>",
+            .alternative = "A B CD",
+        },
+        .{
+            .html = "<span id='label' style='display:none'>A<span aria-hidden='true' style='display:none'>B</span>C</span><p>Before <img aria-labelledby='label' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='10'%3E%3Crect width='20' height='10'/%3E%3C/svg%3E\"> after</p>",
+            .alternative = "A B C",
+        },
+        .{
+            .html = "<p id='label'>First<br>Second<span hidden>Hidden</span>Third</p><p>Before <img aria-labelledby='label' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='10'%3E%3Crect width='20' height='10'/%3E%3C/svg%3E\"> after</p>",
+            .alternative = "First Second Third",
+        },
+        .{
+            .html = "<style>#label::before{content:'Annual '}#label::after{content:' total'}</style><span id='label'>Revenue</span><p>Before <img aria-labelledby='label' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='10'%3E%3Crect width='20' height='10'/%3E%3C/svg%3E\"> after</p>",
+            .alternative = "Annual Revenue total",
+        },
+        .{
+            .html = "<div class='table-of-contents'><span id='removed'>Old label</span></div><h1 id='heading'>Report</h1><p>Before <img aria-labelledby='removed heading' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='10'%3E%3Crect width='20' height='10'/%3E%3C/svg%3E\"> after</p>",
+            .alternative = "Report",
+        },
+        .{
+            .html = "<p>Before <svg aria-label='Named chart' width='20' height='10'><title aria-label='Other name'>Other title</title><rect width='20' height='10'/></svg> after</p>",
+            .alternative = "Named chart",
+        },
+        .{
+            .html = "<p>Before <svg width='20' height='10'><title>  Annual \n revenue </title><rect width='20' height='10'/></svg> after</p>",
+            .alternative = "Annual revenue",
+        },
+        .{
+            .html = "<span id='label' style='display:none'>A<img alt='Sales'>B<img alt=''>C</span><p>Before <img aria-labelledby='label' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='10'%3E%3Crect width='20' height='10'/%3E%3C/svg%3E\"> after</p>",
+            .alternative = "ASalesBC",
+        },
+        .{
+            .html = "<span id='label' style='display:none'>A<img style='display:block' alt='Count'>B</span><p>Before <img aria-labelledby='label' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='10'%3E%3Crect width='20' height='10'/%3E%3C/svg%3E\"> after</p>",
+            .alternative = "A Count B",
+        },
+        .{
+            .html = "<img id='label' style='display:none' alt='Named source'><p>Before <img aria-labelledby='label' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='10'%3E%3Crect width='20' height='10'/%3E%3C/svg%3E\"> after</p>",
+            .alternative = "Named source",
+        },
+        .{
+            .html = "<span id='label'>A<img style='display:none' alt='Ignored'>B</span><p>Before <img aria-labelledby='label' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='10'%3E%3Crect width='20' height='10'/%3E%3C/svg%3E\"> after</p>",
+            .alternative = "A B",
+        },
+        .{
+            .html = "<span id='label' style='display:none'>A<img aria-hidden='true' alt='Hidden'>B</span><p>Before <img aria-labelledby='label' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='10'%3E%3Crect width='20' height='10'/%3E%3C/svg%3E\"> after</p>",
+            .alternative = "AHiddenB",
+        },
+        .{
+            .html = "<span id='label'>A<img aria-hidden='true' alt='Hidden' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='2' height='2'/%3E\">B</span><p>Before <img aria-labelledby='label' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='10'%3E%3Crect width='20' height='10'/%3E%3C/svg%3E\"> after</p>",
+            .alternative = "AB",
+        },
+        .{
+            .html = "<span id='label' style='display:none'><img alt=''></span><p>Before <img aria-labelledby='label' alt='Fallback' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='10'%3E%3Crect width='20' height='10'/%3E%3C/svg%3E\"> after</p>",
+            .alternative = "Fallback",
+        },
+        .{
+            .html = "<span id='label' style='display:none'>A<svg><title>Sales &amp; units</title><rect width='2' height='2'/></svg>B</span><p>Before <img aria-labelledby='label' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='10'%3E%3Crect width='20' height='10'/%3E%3C/svg%3E\"> after</p>",
+            .alternative = "ASales & unitsB",
+        },
+        .{
+            .html = "<span id='label' style='display:none'>A<svg style='display:block'><title>Total</title></svg>B</span><p>Before <img aria-labelledby='label' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='10'%3E%3Crect width='20' height='10'/%3E%3C/svg%3E\"> after</p>",
+            .alternative = "A Total B",
+        },
+        .{
+            .html = "<svg id='label' style='display:none'><title>Named SVG</title></svg><p>Before <img aria-labelledby='label' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='10'%3E%3Crect width='20' height='10'/%3E%3C/svg%3E\"> after</p>",
+            .alternative = "Named SVG",
+        },
+        .{
+            .html = "<span id='label' style='display:none'>A<svg aria-hidden='true'><title> </title><title>Ignored</title></svg>B</span><p>Before <img aria-labelledby='label' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='10'%3E%3Crect width='20' height='10'/%3E%3C/svg%3E\"> after</p>",
+            .alternative = "A B",
+        },
+        .{
+            .html = "<p>Before <svg aria-label=' ' width='20' height='10'><title>Revenue &amp; units</title><svg width='20' height='10'><rect width='20' height='10'/></svg></svg> after</p>",
+            .alternative = "Revenue & units",
+        },
+    };
+    for (cases, 0..) |item, index| {
+        const result = try supervisedWithFeatures(item.html, null, &features, &.{}, worker_policy);
+        defer api.zhtml2pdf_result_free(result);
+        if (result.status != .ok) std.log.warn("PDF/UA image label case {d}: {s}", .{ index, result.message });
+        try std.testing.expectEqual(api.RenderStatus.ok, result.status);
+        if (index == 2)
+            try writePdfPreview(result.pdf, "conformance/preview-feature-image-labelledby.pdf", .native);
+        if (index == 7)
+            try writePdfPreview(result.pdf, "conformance/preview-feature-image-self-labelledby.pdf", .native);
+        if (index == 12)
+            try writePdfPreview(result.pdf, "conformance/preview-feature-image-nested-labelledby.pdf", .native);
+        if (std.mem.eql(u8, item.alternative, "A Count B"))
+            try writePdfPreview(result.pdf, "conformance/preview-feature-image-embedded-alt.pdf", .native);
+        if (std.mem.eql(u8, item.alternative, "A Total B"))
+            try writePdfPreview(result.pdf, "conformance/preview-feature-image-embedded-svg-title.pdf", .native);
+        if (index == cases.len - 1)
+            try writePdfPreview(result.pdf, "conformance/preview-feature-svg-title.pdf", .native);
+        if (index == 7 or index == 12 or std.mem.eql(u8, item.alternative, "A Count B") or std.mem.eql(u8, item.alternative, "A Total B")) {
+            const task = api.zhtml2pdf_task_create() orelse return error.TaskAllocationFailed;
+            defer std.testing.expectEqual(api.RenderStatus.ok, api.zhtml2pdf_task_free(task)) catch unreachable;
+            var report: ?*api.RenderResult = null;
+            const status = api.zhtml2pdf_preflight(task, item.html.ptr, item.html.len, null, &features, &worker_policy, &report);
+            defer api.zhtml2pdf_result_free(report);
+            try std.testing.expectEqual(api.RenderStatus.ok, status);
+            const json = api.zhtml2pdf_preflight_json(report) orelse return error.MissingPreflightReport;
+            const parsed = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, std.mem.span(json), .{});
+            defer parsed.deinit();
+            try std.testing.expect(parsed.value.object.get("ok").?.bool);
+        }
+        var reader = c.qpdf_init();
+        try std.testing.expect(reader != null);
+        defer c.qpdf_cleanup(&reader);
+        c.qpdf_silence_errors(reader);
+        try std.testing.expectEqual(@as(c_int, 0), c.qpdf_read_memory(reader, "image-alternative", @ptrCast(result.pdf.ptr), result.pdf.len, null));
+        const root = c.qpdf_get_root(reader);
+        const alt = (try firstFigureAlternative(std.testing.allocator, reader, c.qpdf_oh_get_key(reader, root, "/StructTreeRoot"))) orelse
+            return error.MissingImageAlternativeText;
+        defer std.testing.allocator.free(alt);
+        try std.testing.expectEqualStrings(item.alternative, alt);
+    }
+
+    for ([_][]const u8{
+        "<img alt='  ' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E\">",
+        "<img aria-labelledby='missing' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E\">",
+        "<img id='self' aria-labelledby='self' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E\">",
+        "<img id='self' aria-labelledby='self' alt='' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E\">",
+        "<img aria-labelledby='missing' alt='' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E\">",
+        "<img aria-label=' ' alt='' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E\">",
+        "<svg aria-label=' ' width='20' height='10'><rect width='20' height='10'/></svg>",
+        "<svg width='20' height='10'><title>  </title><rect width='20' height='10'/></svg>",
+    }) |html| {
+        const result = try supervisedWithFeatures(html, null, &features, &.{}, worker_policy);
+        defer api.zhtml2pdf_result_free(result);
+        try std.testing.expect(result.status != .ok);
+        try std.testing.expect(std.mem.indexOf(u8, result.message, "MissingImageAlternativeText") != null);
+    }
+
+    const referenced = "<p id='label'><span aria-label='Actual label'>Text</span></p><p>Before <img aria-labelledby='label' aria-label='Wrong name' alt='Fallback' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='10'%3E%3Crect width='20' height='10'/%3E%3C/svg%3E\"> after</p>";
+    const unsupported = try supervisedWithFeatures(referenced, null, &features, &.{}, worker_policy);
+    defer api.zhtml2pdf_result_free(unsupported);
+    try std.testing.expectEqual(api.RenderStatus.unsupported, unsupported.status);
+    try std.testing.expect(std.mem.indexOf(u8, unsupported.message, "UnsupportedPdfUaLabelledBy") != null);
+    const task = api.zhtml2pdf_task_create() orelse return error.TaskAllocationFailed;
+    defer std.testing.expectEqual(api.RenderStatus.ok, api.zhtml2pdf_task_free(task)) catch unreachable;
+    var report: ?*api.RenderResult = null;
+    const status = api.zhtml2pdf_preflight(task, referenced.ptr, referenced.len, null, &features, &worker_policy, &report);
+    defer api.zhtml2pdf_result_free(report);
+    try std.testing.expectEqual(api.RenderStatus.unsupported, status);
+    const json = api.zhtml2pdf_preflight_json(report) orelse return error.MissingPreflightReport;
+    const parsed = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, std.mem.span(json), .{});
+    defer parsed.deinit();
+    const issues = parsed.value.object.get("issues").?.array.items;
+    try std.testing.expectEqualStrings("unsupported_image_label_reference", issues[0].object.get("code").?.string);
+    for ([_][]const u8{
+        "<span id='label' aria-label='Named elsewhere'>Text</span><img aria-labelledby='label' alt='Fallback' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E\">",
+        "<style>.label{visibility:hidden}</style><span id='label' class='label'>Text</span><img aria-labelledby='label' alt='Fallback' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E\">",
+        "<style>#label::before{content:'Hidden';visibility:hidden}</style><span id='label'>Text</span><img aria-labelledby='label' alt='Fallback' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E\">",
+        "<style>#label::before{content:attr(data-prefix)}</style><span id='label' data-prefix='Label'>Text</span><img aria-labelledby='label' alt='Fallback' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E\">",
+        "<span id='label'>Value <span role='slider'>5</span></span><img aria-labelledby='label' alt='Fallback' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E\">",
+        "<span id='label'>Value <input value='5'></span><img aria-labelledby='label' alt='Fallback' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E\">",
+        "<span id='label'>Value <img aria-label='Other' alt='Wrong'></span><img aria-labelledby='label' alt='Fallback' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E\">",
+        "<span id='label'>Value <img role='presentation' alt='Ignored'></span><img aria-labelledby='label' alt='Fallback' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E\">",
+        "<span id='label'>Value <img aria-labelledby='other' alt='Wrong'></span><span id='other'>Name</span><img aria-labelledby='label' alt='Fallback' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E\">",
+        "<span id='label' style='display:none'>Value <img aria-hidden='true' title='Unknown'></span><img aria-labelledby='label' alt='Fallback' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E\">",
+        "<span id='label' style='display:none'>Value <svg aria-hidden='true'><text>Unknown</text></svg></span><img aria-labelledby='label' alt='Fallback' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E\">",
+        "<span id='label'>Value <span style='display:contents'>5</span></span><img aria-labelledby='label' alt='Fallback' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E\">",
+        "<span id='label' aria-labelledby='other'>Text</span><span id='other' aria-labelledby='label'>Other</span><img aria-labelledby='label' alt='Fallback' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E\">",
+        "<span id='label'>Text</span><img aria-labelledby='" ++
+            "label label label label label label label label " ++
+            "label label label label label label label label " ++
+            "label label label label label label label label " ++
+            "label label label label label label label label label' " ++
+            "alt='Fallback' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E\">",
+        "<script id='label'>Text</script><img aria-labelledby='label' alt='Fallback' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E\">",
+    }) |html| {
+        const invalid = try supervisedWithFeatures(html, null, &features, &.{}, worker_policy);
+        defer api.zhtml2pdf_result_free(invalid);
+        try std.testing.expectEqual(api.RenderStatus.unsupported, invalid.status);
+        try std.testing.expect(std.mem.indexOf(u8, invalid.message, "UnsupportedPdfUaLabelledBy") != null);
+    }
+    for ([_]usize{ 16 * 1024, 16 * 1024 + 1 }) |length| {
+        const label = try std.testing.allocator.alloc(u8, length);
+        defer std.testing.allocator.free(label);
+        @memset(label, 'A');
+        const html = try std.fmt.allocPrint(std.testing.allocator, "<span id='label' style='display:none'><b>{s}</b>{s}</span><p>Before <img aria-labelledby='label' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='10'%3E%3Crect width='20' height='10'/%3E%3C/svg%3E\"> after</p>", .{ label[0 .. length / 2], label[length / 2 ..] });
+        defer std.testing.allocator.free(html);
+        const limited = try supervisedWithFeatures(html, null, &features, &.{}, worker_policy);
+        defer api.zhtml2pdf_result_free(limited);
+        if (length > 16 * 1024) {
+            try std.testing.expectEqual(api.RenderStatus.resource_limit, limited.status);
+        } else {
+            try std.testing.expectEqual(api.RenderStatus.ok, limited.status);
+            var reader = c.qpdf_init();
+            try std.testing.expect(reader != null);
+            defer c.qpdf_cleanup(&reader);
+            c.qpdf_silence_errors(reader);
+            try std.testing.expectEqual(@as(c_int, 0), c.qpdf_read_memory(reader, "long-image-alternative", @ptrCast(limited.pdf.ptr), limited.pdf.len, null));
+            const structure = c.qpdf_oh_get_key(reader, c.qpdf_get_root(reader), "/StructTreeRoot");
+            const alt = (try firstFigureAlternative(std.testing.allocator, reader, structure)) orelse return error.MissingImageAlternativeText;
+            defer std.testing.allocator.free(alt);
+            try std.testing.expectEqualStrings(label, alt);
+        }
+    }
+    for ([_]usize{ 32766, 32767 }) |comment_count| {
+        var html: std.ArrayList(u8) = .empty;
+        defer html.deinit(std.testing.allocator);
+        try html.appendSlice(std.testing.allocator, "<span id='label' style='display:none'>A");
+        for (0..comment_count) |_| try html.appendSlice(std.testing.allocator, "<!---->");
+        try html.appendSlice(std.testing.allocator, "</span><p>Before <img aria-labelledby='label' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='10'%3E%3Crect width='20' height='10'/%3E%3C/svg%3E\"> after</p>");
+        const limited = try supervisedWithFeatures(html.items, null, &features, &.{}, worker_policy);
+        defer api.zhtml2pdf_result_free(limited);
+        try std.testing.expectEqual(
+            if (comment_count == 32766) api.RenderStatus.ok else api.RenderStatus.resource_limit,
+            limited.status,
+        );
+    }
+    const ordinary = try supervised(referenced, worker_policy);
+    defer api.zhtml2pdf_result_free(ordinary);
+    try std.testing.expectEqual(api.RenderStatus.ok, ordinary.status);
+}
+
+test "PDF/UA reports unsupported SVG title separately from label references" {
+    const features: api.PdfFeatures = .{ .conformance = .pdfua_1 };
+    const cases = [_][]const u8{
+        "<svg width='20' height='10'><title aria-label='Named'>Raw</title><rect width='20' height='10'/></svg>",
+        "<style>title::before{content:'pre'}</style><svg width='20' height='10'><title>Raw</title><rect width='20' height='10'/></svg>",
+        "<svg id='chart' aria-labelledby='chart' width='20' height='10'><title>Complex <tspan>name</tspan></title><rect width='20' height='10'/></svg>",
+        "<span id='label' style='display:none'>Value <svg><title>Complex <tspan>name</tspan></title></svg></span><img aria-labelledby='label' alt='Fallback' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E\">",
+        "<span id='label' style='display:none'>Value <svg><title aria-label='Named'>Raw</title></svg></span><img aria-labelledby='label' alt='Fallback' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E\">",
+        "<style>title::before{content:'pre'}</style><span id='label' style='display:none'>Value <svg><title>Raw</title></svg></span><img aria-labelledby='label' alt='Fallback' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E\">",
+    };
+    for (cases) |html| {
+        const result = try supervisedWithFeatures(html, null, &features, &.{}, worker_policy);
+        defer api.zhtml2pdf_result_free(result);
+        try std.testing.expectEqual(api.RenderStatus.unsupported, result.status);
+        try std.testing.expect(std.mem.indexOf(u8, result.message, "UnsupportedPdfUaSvgTitle") != null);
+
+        const task = api.zhtml2pdf_task_create() orelse return error.TaskAllocationFailed;
+        defer std.testing.expectEqual(api.RenderStatus.ok, api.zhtml2pdf_task_free(task)) catch unreachable;
+        var report: ?*api.RenderResult = null;
+        const status = api.zhtml2pdf_preflight(task, html.ptr, html.len, null, &features, &worker_policy, &report);
+        defer api.zhtml2pdf_result_free(report);
+        try std.testing.expectEqual(api.RenderStatus.unsupported, status);
+        const json = api.zhtml2pdf_preflight_json(report) orelse return error.MissingPreflightReport;
+        const parsed = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, std.mem.span(json), .{});
+        defer parsed.deinit();
+        const issues = parsed.value.object.get("issues").?.array.items;
+        try std.testing.expectEqualStrings("unsupported_svg_title", issues[0].object.get("code").?.string);
+    }
+}
+
+test "PDF/UA bounds image alternatives embedded in image label references" {
+    const features: api.PdfFeatures = .{ .conformance = .pdfua_1 };
+    for ([_]usize{ 16 * 1024, 16 * 1024 + 1 }) |length| {
+        const label = try std.testing.allocator.alloc(u8, length);
+        defer std.testing.allocator.free(label);
+        @memset(label, 'A');
+        const html = try std.fmt.allocPrint(
+            std.testing.allocator,
+            "<span id='label' style='display:none'><img alt='{s}'></span><p>Before <img aria-labelledby='label' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='10'%3E%3Crect width='20' height='10'/%3E%3C/svg%3E\"> after</p>",
+            .{label},
+        );
+        defer std.testing.allocator.free(html);
+        const result = try supervisedWithFeatures(html, null, &features, &.{}, worker_policy);
+        defer api.zhtml2pdf_result_free(result);
+        if (length > 16 * 1024) {
+            try std.testing.expectEqual(api.RenderStatus.resource_limit, result.status);
+        } else {
+            try std.testing.expectEqual(api.RenderStatus.ok, result.status);
+            var reader = c.qpdf_init();
+            try std.testing.expect(reader != null);
+            defer c.qpdf_cleanup(&reader);
+            c.qpdf_silence_errors(reader);
+            try std.testing.expectEqual(@as(c_int, 0), c.qpdf_read_memory(reader, "embedded-image-alternative", @ptrCast(result.pdf.ptr), result.pdf.len, null));
+            const structure = c.qpdf_oh_get_key(reader, c.qpdf_get_root(reader), "/StructTreeRoot");
+            const alt = (try firstFigureAlternative(std.testing.allocator, reader, structure)) orelse return error.MissingImageAlternativeText;
+            defer std.testing.allocator.free(alt);
+            try std.testing.expectEqualStrings(label, alt);
+        }
+    }
+}
+
+test "PDF/UA bounds SVG titles embedded in image label references" {
+    const features: api.PdfFeatures = .{ .conformance = .pdfua_1 };
+    for ([_]usize{ 16 * 1024, 16 * 1024 + 1 }) |length| {
+        const label = try std.testing.allocator.alloc(u8, length);
+        defer std.testing.allocator.free(label);
+        @memset(label, 'A');
+        const html = try std.fmt.allocPrint(std.testing.allocator, "<span id='label' style='display:none'><svg><title>{s}</title></svg></span><p>Before <img aria-labelledby='label' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='10'%3E%3Crect width='20' height='10'/%3E%3C/svg%3E\"> after</p>", .{label});
+        defer std.testing.allocator.free(html);
+        const result = try supervisedWithFeatures(html, null, &features, &.{}, worker_policy);
+        defer api.zhtml2pdf_result_free(result);
+        if (length > 16 * 1024) {
+            try std.testing.expectEqual(api.RenderStatus.resource_limit, result.status);
+        } else {
+            try std.testing.expectEqual(api.RenderStatus.ok, result.status);
+            var reader = c.qpdf_init();
+            try std.testing.expect(reader != null);
+            defer c.qpdf_cleanup(&reader);
+            c.qpdf_silence_errors(reader);
+            try std.testing.expectEqual(@as(c_int, 0), c.qpdf_read_memory(reader, "embedded-svg-title", @ptrCast(result.pdf.ptr), result.pdf.len, null));
+            const structure = c.qpdf_oh_get_key(reader, c.qpdf_get_root(reader), "/StructTreeRoot");
+            const alt = (try firstFigureAlternative(std.testing.allocator, reader, structure)) orelse return error.MissingImageAlternativeText;
+            defer std.testing.allocator.free(alt);
+            try std.testing.expectEqualStrings(label, alt);
+        }
+    }
+    for ([_]usize{ 32764, 32765 }) |comment_count| {
+        var html: std.ArrayList(u8) = .empty;
+        defer html.deinit(std.testing.allocator);
+        try html.appendSlice(std.testing.allocator, "<span id='label' style='display:none'><svg>");
+        for (0..comment_count) |_| try html.appendSlice(std.testing.allocator, "<!---->");
+        try html.appendSlice(std.testing.allocator, "<title>A</title></svg></span><p>Before <img aria-labelledby='label' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='10'%3E%3Crect width='20' height='10'/%3E%3C/svg%3E\"> after</p>");
+        const result = try supervisedWithFeatures(html.items, null, &features, &.{}, worker_policy);
+        defer api.zhtml2pdf_result_free(result);
+        try std.testing.expectEqual(if (comment_count == 32764) api.RenderStatus.ok else api.RenderStatus.resource_limit, result.status);
+    }
+}
+
+test "PDF/UA bounds direct SVG title names" {
+    const features: api.PdfFeatures = .{ .conformance = .pdfua_1 };
+    for ([_]usize{ 16 * 1024, 16 * 1024 + 1 }) |length| {
+        const label = try std.testing.allocator.alloc(u8, length);
+        defer std.testing.allocator.free(label);
+        @memset(label, 'A');
+        const html = try std.fmt.allocPrint(std.testing.allocator, "<svg width='20' height='10'><title>{s}</title><rect width='20' height='10'/></svg>", .{label});
+        defer std.testing.allocator.free(html);
+        const result = try supervisedWithFeatures(html, null, &features, &.{}, worker_policy);
+        defer api.zhtml2pdf_result_free(result);
+        try std.testing.expectEqual(if (length == 16 * 1024) api.RenderStatus.ok else api.RenderStatus.resource_limit, result.status);
+        if (result.status == .ok) {
+            var reader = c.qpdf_init();
+            try std.testing.expect(reader != null);
+            defer c.qpdf_cleanup(&reader);
+            c.qpdf_silence_errors(reader);
+            try std.testing.expectEqual(@as(c_int, 0), c.qpdf_read_memory(reader, "svg-title", @ptrCast(result.pdf.ptr), result.pdf.len, null));
+            const structure = c.qpdf_oh_get_key(reader, c.qpdf_get_root(reader), "/StructTreeRoot");
+            const alt = (try firstFigureAlternative(std.testing.allocator, reader, structure)) orelse return error.MissingImageAlternativeText;
+            defer std.testing.allocator.free(alt);
+            try std.testing.expectEqualStrings(label, alt);
+        }
+    }
+}
+
+test "PDF/UA treats aria-hidden images and barcodes as artifacts" {
+    const features: api.PdfFeatures = .{ .conformance = .pdfua_1 };
+    const html =
+        \\<html lang="en"><head><title>Accessible report</title></head><body>
+        \\<p>Visible content</p>
+        \\<svg aria-hidden="true" width="12" height="12"><rect width="12" height="12"/></svg>
+        \\<div aria-hidden="true"><svg aria-hidden="false" width="12" height="12"><rect width="12" height="12"/></svg></div>
+        \\<div class="barcode barcode-qr" data-value="123" aria-hidden="true"></div>
+        \\<svg aria-label="Sales chart" width="12" height="12"><rect width="12" height="12"/></svg>
+        \\</body></html>
+    ;
+    const result = try supervisedWithFeatures(html, null, &features, &.{}, worker_policy);
+    defer api.zhtml2pdf_result_free(result);
+    if (result.status != .ok) std.log.warn("PDF/UA hidden graphics: {s}", .{result.message});
+    try std.testing.expectEqual(api.RenderStatus.ok, result.status);
+    try writePdfPreview(result.pdf, "conformance/preview-feature-hidden-graphics.pdf", .native);
+
+    var reader = c.qpdf_init();
+    try std.testing.expect(reader != null);
+    defer c.qpdf_cleanup(&reader);
+    c.qpdf_silence_errors(reader);
+    try std.testing.expectEqual(@as(c_int, 0), c.qpdf_read_memory(reader, "hidden-graphics", @ptrCast(result.pdf.ptr), result.pdf.len, null));
+    const structure = c.qpdf_oh_get_key(reader, c.qpdf_get_root(reader), "/StructTreeRoot");
+    const alt = (try firstFigureAlternative(std.testing.allocator, reader, structure)).?;
+    defer std.testing.allocator.free(alt);
+    try std.testing.expectEqualStrings("Sales chart", alt);
+
+    const path = native_preview_root ++ "conformance/preview-feature-hidden-graphics.pdf";
+    const text = try runTool(.{ .argv = &.{ "pdftotext", path, "-" } });
+    defer std.testing.allocator.free(text.stdout);
+    defer std.testing.allocator.free(text.stderr);
+    try std.testing.expect(text.term.success());
+    try std.testing.expectEqualStrings("Visible content", std.mem.trim(u8, text.stdout, " \t\r\n\x0c"));
+    const check = try runTool(.{ .argv = &.{ "qpdf", "--check", path } });
+    defer std.testing.allocator.free(check.stdout);
+    defer std.testing.allocator.free(check.stderr);
+    try std.testing.expect(check.term.success());
+    const qdf = try runTool(.{ .argv = &.{ "qpdf", "--qdf", "--object-streams=disable", path, "-" } });
+    defer std.testing.allocator.free(qdf.stdout);
+    defer std.testing.allocator.free(qdf.stderr);
+    try std.testing.expect(qdf.term.success());
+    try std.testing.expectEqual(@as(usize, 3), std.mem.count(u8, qdf.stdout, "/Artifact BMC"));
+    const figure = std.mem.indexOf(u8, qdf.stdout, "/Figure << /MCID") orelse return error.MissingFigureContent;
+    const end = std.mem.indexOfPos(u8, qdf.stdout, figure, "EMC") orelse return error.MissingFigureContent;
+    try std.testing.expect(std.mem.indexOf(u8, qdf.stdout[figure..end], " f") != null);
+}
+
+test "PDF/UA reports PDF finalizer warnings in rendering and preflight" {
+    const features: api.PdfFeatures = .{ .conformance = .pdfua_1 };
+    const clean_html = "<html lang='en'><head><title>Report</title></head><body><p>Visible content</p></body></html>";
+    const clean = try supervisedWithFeatures(clean_html, null, &features, &.{}, worker_policy);
+    defer api.zhtml2pdf_result_free(clean);
+    try std.testing.expectEqual(api.RenderStatus.ok, clean.status);
+    try std.testing.expect(std.mem.indexOf(u8, clean.message, "PDF finalizer reported") == null);
+    const html = "<html lang='en'><head><title>Report</title></head><body>" ++
+        "<p>Visible content</p><svg aria-hidden='true' width='12' height='12'>" ++
+        "<rect width='12' height='12'/></svg></body></html>";
+    const result = try supervisedWithFeatures(html, null, &features, &.{}, worker_policy);
+    defer api.zhtml2pdf_result_free(result);
+    try std.testing.expectEqual(api.RenderStatus.ok, result.status);
+    try std.testing.expect(std.mem.indexOf(u8, result.message, "PDF finalizer reported") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result.message, "file is damaged") != null);
+
+    var report: ?*api.RenderResult = null;
+    const status = api.zhtml2pdf_preflight(null, html.ptr, html.len, null, &features, &worker_policy, &report);
+    defer api.zhtml2pdf_result_free(report);
+    try std.testing.expectEqual(api.RenderStatus.ok, status);
+    const json = api.zhtml2pdf_preflight_json(report) orelse return error.MissingPreflightReport;
+    const parsed = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, std.mem.span(json), .{});
+    defer parsed.deinit();
+    try std.testing.expect(parsed.value.object.get("ok").?.bool);
+    const issues = parsed.value.object.get("issues").?.array.items;
+    try std.testing.expectEqual(@as(usize, 1), issues.len);
+    try std.testing.expectEqualStrings("pdf_metadata_warning", issues[0].object.get("code").?.string);
+    try std.testing.expectEqualStrings("warning", issues[0].object.get("severity").?.string);
+    try std.testing.expect(std.mem.indexOf(u8, issues[0].object.get("message").?.string, "file is damaged") != null);
+}
+
+test "PDF/UA requires structured content for block images and vector barcodes" {
+    defer file_io.deleteFileAbsolute(variant_path) catch {};
+    const features: api.PdfFeatures = .{ .conformance = .pdfua_1 };
+    const cases = [_]struct { html: []const u8, alt: []const u8 }{
+        .{ .html = "<svg style='display:block' width='12' height='12' aria-label='Chart'><rect width='12' height='12'/></svg>", .alt = "Chart" },
+        .{ .html = "<div class='barcode barcode-qr' data-value='123' data-alt='QR code'></div>", .alt = "QR code" },
+    };
+    for (cases) |item| {
+        const result = try supervisedWithFeatures(item.html, null, &features, &.{}, worker_policy);
+        defer api.zhtml2pdf_result_free(result);
+        if (result.status == .unsupported) {
+            try std.testing.expect(std.mem.indexOf(u8, result.message, "UnsupportedPdfUaFigure") != null);
+            continue;
+        }
+        if (result.status != .ok) std.log.warn("PDF/UA figure: {s}", .{result.message});
+        try std.testing.expectEqual(api.RenderStatus.ok, result.status);
+        var reader = c.qpdf_init();
+        try std.testing.expect(reader != null);
+        defer c.qpdf_cleanup(&reader);
+        c.qpdf_silence_errors(reader);
+        try std.testing.expectEqual(@as(c_int, 0), c.qpdf_read_memory(reader, "figure", @ptrCast(result.pdf.ptr), result.pdf.len, null));
+        const structure = c.qpdf_oh_get_key(reader, c.qpdf_get_root(reader), "/StructTreeRoot");
+        const alt = (try firstFigureAlternative(std.testing.allocator, reader, structure)) orelse return error.MissingFigureAlternative;
+        defer std.testing.allocator.free(alt);
+        try std.testing.expectEqualStrings(item.alt, alt);
+        try file_io.writeFileAbsolute(variant_path, result.pdf);
+        const text = try runTool(.{ .argv = &.{ "pdftotext", variant_path, "-" } });
+        defer std.testing.allocator.free(text.stdout);
+        defer std.testing.allocator.free(text.stderr);
+        try std.testing.expect(text.term.success());
+        try std.testing.expectEqualStrings("", std.mem.trim(u8, text.stdout, " \t\r\n\x0c"));
+        const qdf = try runTool(.{ .argv = &.{ "qpdf", "--qdf", "--object-streams=disable", variant_path, "-" } });
+        defer std.testing.allocator.free(qdf.stdout);
+        defer std.testing.allocator.free(qdf.stderr);
+        try std.testing.expect(qdf.term.success());
+        const begin = std.mem.indexOf(u8, qdf.stdout, "/Figure << /MCID") orelse return error.MissingFigureContent;
+        const end = std.mem.indexOfPos(u8, qdf.stdout, begin, "EMC") orelse return error.MissingFigureContent;
+        const content = qdf.stdout[begin..end];
+        try std.testing.expect(std.mem.indexOf(u8, content, " f") != null or std.mem.indexOf(u8, content, " Do") != null);
+    }
+}
+
+test "PDF/UA reports navigation inside artifacts as unsupported" {
+    const features: api.PdfFeatures = .{ .conformance = .pdfua_1 };
+    const cases = [_][]const u8{
+        "<html lang='en'><head><title>Hidden link</title></head><body><p>Visible content</p><div aria-hidden='true'><a href='https://example.com'>Hidden link</a></div></body></html>",
+        "<html lang='en'><head><title>Hidden link</title><style>@page{size:120pt 100pt;margin:5pt}.long{height:200pt;position:relative}</style></head><body><div aria-hidden='true'><a href='https://example.com'>Hidden link</a></div><div class='long'>Visible content</div></body></html>",
+        "<html lang='en'><head><title>Hidden link</title></head><body><p>Visible <a aria-hidden='true' href='https://example.com'>Hidden</a> text.</p></body></html>",
+    };
+    for (cases) |html| {
+        const result = try supervisedWithFeatures(html, null, &features, &.{}, worker_policy);
+        defer api.zhtml2pdf_result_free(result);
+        if (result.status != .unsupported) std.log.warn("PDF/UA hidden navigation: {s}", .{result.message});
+        try std.testing.expectEqual(api.RenderStatus.unsupported, result.status);
+        try std.testing.expect(std.mem.indexOf(u8, result.message, "UnsupportedArtifactNavigation") != null);
+    }
+}
+
+test "PDF/UA maps HTML and ARIA articles to PDF Art structure" {
+    defer file_io.deleteFileAbsolute(variant_path) catch {};
+    const features: api.PdfFeatures = .{ .conformance = .pdfua_1 };
+    const html = "<html lang='en'><head><title>Articles</title></head><body><article><h1>First</h1><p>Content.</p></article><div role='article'><h2>Second</h2><p>More content.</p></div></body></html>";
+    const result = try supervisedWithFeatures(html, null, &features, &.{}, worker_policy);
+    defer api.zhtml2pdf_result_free(result);
+    if (result.status != .ok) std.log.warn("PDF/UA articles: {s}", .{result.message});
+    try std.testing.expectEqual(api.RenderStatus.ok, result.status);
+    try file_io.writeFileAbsolute(variant_path, result.pdf);
+    const qdf = try runTool(.{ .argv = &.{ "qpdf", "--qdf", "--object-streams=disable", variant_path, "-" } });
+    defer std.testing.allocator.free(qdf.stdout);
+    defer std.testing.allocator.free(qdf.stderr);
+    try std.testing.expect(qdf.term.success());
+    try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, qdf.stdout, "/S /Art\n"));
+}
+
+test "PDF/UA associates table cells with their rows" {
+    const features: api.PdfFeatures = .{ .conformance = .pdfua_1 };
+    const html = "<html lang='en'><head><title>Invoice</title></head><body><table><thead><tr><th>Item</th><th>Price</th></tr></thead><tbody><tr><td>Paper</td><td>12</td></tr></tbody></table></body></html>";
+    const result = try supervisedWithFeatures(html, null, &features, &.{}, worker_policy);
+    defer api.zhtml2pdf_result_free(result);
+    if (result.status != .ok) std.log.warn("PDF/UA table: {s}", .{result.message});
+    try std.testing.expectEqual(api.RenderStatus.ok, result.status);
+    var reader = c.qpdf_init();
+    try std.testing.expect(reader != null);
+    defer c.qpdf_cleanup(&reader);
+    c.qpdf_silence_errors(reader);
+    try std.testing.expectEqual(@as(c_int, 0), c.qpdf_read_memory(reader, "table-structure", @ptrCast(result.pdf.ptr), result.pdf.len, null));
+    const structure = c.qpdf_oh_get_key(reader, c.qpdf_get_root(reader), "/StructTreeRoot");
+    try std.testing.expectEqual(@as(usize, 4), try countCellsInRows(reader, structure));
+}
+
+test "PDF/UA retains table cell spans in structure attributes" {
+    defer file_io.deleteFileAbsolute(variant_path) catch {};
+    const features: api.PdfFeatures = .{ .conformance = .pdfua_1 };
+    const html = "<html lang='en'><head><title>Spans</title></head><body><table><tr><th>A</th><th>B</th><th>C</th></tr><tr><td rowspan='2'>One</td><td colspan='2'>Two</td></tr><tr><td>Three</td><td>Four</td></tr></table></body></html>";
+    const result = try supervisedWithFeatures(html, null, &features, &.{}, worker_policy);
+    defer api.zhtml2pdf_result_free(result);
+    if (result.status != .ok) std.log.warn("PDF/UA spans: {s}", .{result.message});
+    try std.testing.expectEqual(api.RenderStatus.ok, result.status);
+    try file_io.writeFileAbsolute(variant_path, result.pdf);
+    const qdf = try runTool(.{ .argv = &.{ "qpdf", "--qdf", "--object-streams=disable", variant_path, "-" } });
+    defer std.testing.allocator.free(qdf.stdout);
+    defer std.testing.allocator.free(qdf.stderr);
+    try std.testing.expect(qdf.term.success());
+    try std.testing.expect(std.mem.indexOf(u8, qdf.stdout, "/ColSpan 2") != null);
+    try std.testing.expect(std.mem.indexOf(u8, qdf.stdout, "/RowSpan 2") != null);
+    try std.testing.expectEqual(@as(usize, 3), std.mem.count(u8, qdf.stdout, "/Scope /Column"));
+}
+
+test "PDF/UA supports explicit table header scopes and rejects unsupported associations" {
+    defer file_io.deleteFileAbsolute(variant_path) catch {};
+    const features: api.PdfFeatures = .{ .conformance = .pdfua_1 };
+    const html = "<html lang='en'><head><title>Headers</title></head><body><table><tr><th scope='col'>Name</th><th scope='col'>Value</th></tr><tr><th scope='row'>First</th><td>12</td></tr></table></body></html>";
+    const result = try supervisedWithFeatures(html, null, &features, &.{}, worker_policy);
+    defer api.zhtml2pdf_result_free(result);
+    if (result.status != .ok) std.log.warn("PDF/UA header scopes: {s}", .{result.message});
+    try std.testing.expectEqual(api.RenderStatus.ok, result.status);
+    try file_io.writeFileAbsolute(variant_path, result.pdf);
+    const qdf = try runTool(.{ .argv = &.{ "qpdf", "--qdf", "--object-streams=disable", variant_path, "-" } });
+    defer std.testing.allocator.free(qdf.stdout);
+    defer std.testing.allocator.free(qdf.stderr);
+    try std.testing.expect(qdf.term.success());
+    try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, qdf.stdout, "/Scope /Column"));
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, qdf.stdout, "/Scope /Row"));
+
+    const unsupported = [_][]const u8{
+        "<table><tr><th scope='colgroup'>Group</th></tr><tr><td>Value</td></tr></table>",
+        "<table><tr><th id='h'>Header</th></tr><tr><td headers='h'>Value</td></tr></table>",
+        "<table><tr><td>Value</td><td>Other</td></tr><tr><td>Value</td><th>Ambiguous</th></tr></table>",
+    };
+    for (unsupported) |input| {
+        const rejected = try supervisedWithFeatures(input, null, &features, &.{}, worker_policy);
+        defer api.zhtml2pdf_result_free(rejected);
+        try std.testing.expectEqual(api.RenderStatus.unsupported, rejected.status);
+        try std.testing.expect(std.mem.indexOf(u8, rejected.message, "UnsupportedPdfUaTableHeaders") != null);
+    }
+}
+
+test "PDF/UA handles empty nested and paginated table cells" {
+    const features: api.PdfFeatures = .{ .conformance = .pdfua_1 };
+    const cases = [_][]const u8{
+        "<table><tr><th>A</th><th>B</th></tr><tr><td></td><td>Value</td></tr></table>",
+        "<table><tr><th>A</th><th>B</th></tr><tr><td>Outer<table><tr><th>Inner</th></tr><tr><td>Detail</td></tr></table></td><td>End</td></tr></table>",
+        "<style>@page{size:200pt 160pt;margin:10pt}td,th{height:20pt}</style><table><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td rowspan='0'>First</td><td>One</td></tr><tr><td>Two</td></tr><tr><td>Three</td></tr></tbody><tbody><tr><td>Four</td><td>Five</td></tr><tr><td>Six</td><td>Seven</td></tr><tr><td>Eight</td><td>Nine</td></tr><tr><td>Ten</td><td>Eleven</td></tr></tbody></table>",
+    };
+    for (cases) |html| {
+        const result = try supervisedWithFeatures(html, null, &features, &.{}, worker_policy);
+        defer api.zhtml2pdf_result_free(result);
+        if (result.status != .ok) std.log.warn("PDF/UA table edge case: {s}", .{result.message});
+        try std.testing.expectEqual(api.RenderStatus.ok, result.status);
+        var reader = c.qpdf_init();
+        try std.testing.expect(reader != null);
+        defer c.qpdf_cleanup(&reader);
+        c.qpdf_silence_errors(reader);
+        try std.testing.expectEqual(@as(c_int, 0), c.qpdf_read_memory(reader, "table-edge", @ptrCast(result.pdf.ptr), result.pdf.len, null));
+        const structure = c.qpdf_oh_get_key(reader, c.qpdf_get_root(reader), "/StructTreeRoot");
+        try std.testing.expect((try countCellsInRows(reader, structure)) >= 4);
+    }
+}
+
+test "PDF/UA rejects unsupported inside markers and opacity without changing ordinary rendering" {
+    const features: api.PdfFeatures = .{ .conformance = .pdfua_1 };
+    const cases = [_]struct { html: []const u8, message: []const u8 }{
+        .{ .html = "<ul style='list-style-position:inside'><li>First</li></ul>", .message = "UnsupportedPdfUaInsideList" },
+        .{ .html = "<div style='opacity:.5'><p>Transparent text</p></div>", .message = "UnsupportedPdfUaOpacity" },
+        .{ .html = "<html style='opacity:.5'><body><p>Transparent root</p></body></html>", .message = "UnsupportedPdfUaOpacity" },
+    };
+    for (cases) |item| {
+        const rejected = try supervisedWithFeatures(item.html, null, &features, &.{}, worker_policy);
+        defer api.zhtml2pdf_result_free(rejected);
+        try std.testing.expectEqual(api.RenderStatus.unsupported, rejected.status);
+        try std.testing.expect(std.mem.indexOf(u8, rejected.message, item.message) != null);
+        const ordinary = try supervised(item.html, worker_policy);
+        defer api.zhtml2pdf_result_free(ordinary);
+        try std.testing.expectEqual(api.RenderStatus.ok, ordinary.status);
+    }
+}
+
+test "PDF/UA structures list bodies labels and unique notes" {
+    defer file_io.deleteFileAbsolute(variant_path) catch {};
+    const features: api.PdfFeatures = .{ .conformance = .pdfua_1 };
+    const html = "<html lang='en'><head><title>Lists and notes</title></head><body><h1>Report</h1><ul><li><p>First</p></li><li><p>Second</p></li></ul><div role='list'><article role='listitem'><h2>Third</h2><p>Details</p></article></div><aside role='note'>Note one</aside><aside role='note'>Note two</aside></body></html>";
+    const result = try supervisedWithFeatures(html, null, &features, &.{}, worker_policy);
+    defer api.zhtml2pdf_result_free(result);
+    if (result.status != .ok) std.log.warn("PDF/UA lists and notes: {s}", .{result.message});
+    try std.testing.expectEqual(api.RenderStatus.ok, result.status);
+    try file_io.writeFileAbsolute(variant_path, result.pdf);
+    const qdf = try runTool(.{ .argv = &.{ "qpdf", "--qdf", "--object-streams=disable", variant_path, "-" } });
+    defer std.testing.allocator.free(qdf.stdout);
+    defer std.testing.allocator.free(qdf.stderr);
+    try std.testing.expect(qdf.term.success());
+    try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, qdf.stdout, "/S /Lbl\n"));
+    try std.testing.expectEqual(@as(usize, 3), std.mem.count(u8, qdf.stdout, "/S /LBody\n"));
+    try std.testing.expect(std.mem.indexOf(u8, qdf.stdout, "/IDTree") != null);
+    try std.testing.expect(std.mem.indexOf(u8, qdf.stdout, "/ID (zhtml2pdf-note-0000000000000001)") != null);
+    try std.testing.expect(std.mem.indexOf(u8, qdf.stdout, "/ID (zhtml2pdf-note-0000000000000002)") != null);
+}
+
+test "PDF/UA renders the structured document preview" {
+    const features: api.PdfFeatures = .{ .conformance = .pdfa_2b_pdfua_1 };
+    const result = try supervisedWithFeatures(@embedFile("fixtures/feature-conformance.html"), null, &features, &.{}, worker_policy);
+    defer api.zhtml2pdf_result_free(result);
+    if (result.status != .ok) std.log.warn("PDF/UA structured preview: {s}", .{result.message});
+    try std.testing.expectEqual(api.RenderStatus.ok, result.status);
+    try writePdfPreview(result.pdf, "conformance/preview-feature-conformance-ua.pdf", .native);
+    var reader = c.qpdf_init();
+    try std.testing.expect(reader != null);
+    defer c.qpdf_cleanup(&reader);
+    c.qpdf_silence_errors(reader);
+    try std.testing.expectEqual(@as(c_int, 0), c.qpdf_read_memory(reader, "structured-preview", @ptrCast(result.pdf.ptr), result.pdf.len, null));
+    const structure = c.qpdf_oh_get_key(reader, c.qpdf_get_root(reader), "/StructTreeRoot");
+    try std.testing.expect((try countCellsInRows(reader, structure)) > 0);
 }
 
 test "barcode elements reject invalid types and require PDF/UA alternative text" {

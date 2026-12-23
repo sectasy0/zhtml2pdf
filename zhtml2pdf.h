@@ -124,7 +124,8 @@ typedef enum {
  * AES-256/R6 requires PDF 1.7 extension 8 or 2.0; AUTO selects 2.0.
  * Permissions require encryption and depend on reader enforcement.
  * PDF/A-2b and PDF/UA-1 require PDF 1.7/AUTO; PDF/X-4 requires PDF 1.6/AUTO.
- * PDF/A and PDF/X forbid encryption. */
+ * PDF/A and PDF/X forbid encryption; PDF/X also requires include_dates=1.
+ * PDF/X-4 is currently unavailable pending a printer color workflow. */
 typedef struct {
     size_t struct_size;
     unsigned int abi_version;
@@ -265,8 +266,10 @@ zhtml2pdf_status zhtml2pdf_preflight_with_resources(
 );
 const unsigned char* zhtml2pdf_result_pdf(const zhtml2pdf_render_result* result);
 size_t zhtml2pdf_result_pdf_size(const zhtml2pdf_render_result* result);
+/* Successful renders can also report PDF finalization warnings here. */
 const char* zhtml2pdf_result_message(const zhtml2pdf_render_result* result);
-/* Null unless the result came from zhtml2pdf_preflight[_with_resources]. */
+/* Null unless the result came from zhtml2pdf_preflight[_with_resources].
+ * A successful report can contain warning-severity issues. */
 const char* zhtml2pdf_preflight_json(const zhtml2pdf_render_result* result);
 uint64_t zhtml2pdf_result_duration_ms(const zhtml2pdf_render_result* result);
 size_t zhtml2pdf_result_peak_rss(const zhtml2pdf_render_result* result);

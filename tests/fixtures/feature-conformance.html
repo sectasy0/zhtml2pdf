@@ -22,6 +22,7 @@
     .eyebrow { color: #9de2dc; font-size: 7pt; font-weight: 700; letter-spacing: 1.1pt; text-transform: uppercase; }
     .profile-row { display: flex; gap: 7pt; margin: 8pt 0; }
     .profile { flex: 1; padding: 8pt; border: 1px solid #d7e5e9; border-top: 3pt solid #087f8c; border-radius: 5pt; }
+    .profile h2 { margin-bottom: 4pt; color: #10384c; font-size: 9pt; }
     .profile b { display: block; margin-bottom: 3pt; color: #e48b35; font-size: 13pt; }
     .note { margin: 7pt 0; padding: 8pt 10pt; border-left: 4pt solid #e48b35; background: #fff7ea; }
     .image-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8pt; margin: 7pt 0; }
@@ -50,8 +51,8 @@
       <p>PDF/A-2b zapewnia samowystarczalny profil archiwalny. PDF/UA-1 dodaje semantyczną strukturę, język, kolejność odczytu i opisy treści wizualnej.</p>
     </div>
     <div class="profile-row" role="list" aria-label="Dwa profile zgodności">
-      <article class="profile" role="listitem" aria-labelledby="pdfa-heading"><b>2B</b><h3 id="pdfa-heading">PDF/A</h3><p>XMP, PDF 1.7, sRGB OutputIntent, osadzone fonty i brak encryption.</p></article>
-      <article class="profile" role="listitem" aria-labelledby="pdfua-heading"><b>UA-1</b><h3 id="pdfua-heading">PDF/UA</h3><p>Struktura Document, oznaczone treści, język, tytuł, linki i alternatywy dla obrazów.</p></article>
+      <article class="profile" role="listitem" aria-labelledby="pdfa-heading"><b>2B</b><h2 id="pdfa-heading">PDF/A</h2><p>XMP, PDF 1.7, sRGB OutputIntent, osadzone fonty i brak encryption.</p></article>
+      <article class="profile" role="listitem" aria-labelledby="pdfua-heading"><b>UA-1</b><h2 id="pdfua-heading">PDF/UA</h2><p>Struktura Document, oznaczone treści, język, tytuł, linki i alternatywy dla obrazów.</p></article>
     </div>
     <h2 id="semantic-content">Treść semantyczna</h2>
     <p>Każdy nagłówek, akapit, lista, tabela i opis obrazu ma odpowiadający znacznik w strukturze PDF. Kolejność elementów odpowiada kolejności czytania dokumentu, a znaczniki są niezależne od wyglądu.</p>

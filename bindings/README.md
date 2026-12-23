@@ -68,7 +68,8 @@ retaining PDF bytes.
 
 PDF/A-2b, PDF/UA-1 and PDF/X-4 are selected with the `conformance` field on PDF features
 and the language-native `Conformance`/equivalent enum. PDF/A and PDF/X forbid
-encryption. PDF/X-4 uses PDF 1.6/AUTO, while PDF/A/PDF/UA use PDF 1.7/AUTO.
+encryption. PDF/X-4 is currently unavailable pending a printer color workflow;
+PDF/A/PDF/UA use PDF 1.7/AUTO.
 Conformance profiles reject interactive AcroForm controls; use ordinary output
 for fillable documents.
 PDF/UA requires `<html lang>`, a document title and nonempty `alt` text for

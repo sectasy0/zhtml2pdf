@@ -122,7 +122,14 @@ pub const PdfWriteOptions = struct {
     features: PdfFeatures = .{},
     language: []const u8 = "en",
     image_alternatives: []const []const u8 = &.{},
+    table_cell_spans: []const PdfTableCellSpan = &.{},
     form_fields: []const PdfFormField = &.{},
+};
+
+pub const PdfTableCellSpan = struct {
+    columns: usize = 1,
+    rows: usize = 1,
+    scope: enum { none, row, column } = .none,
 };
 
 pub const PdfFormKind = enum { text, checkbox, radio, choice };

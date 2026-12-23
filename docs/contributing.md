@@ -212,10 +212,15 @@ zig build integration-test -Dwebkit-package=webkit2gtk-4.1 \
 The test writes Native and WebKit PDFs and verifies supported CSS in strict
 mode, key document content, page counts and first/last-page counters.
 The focused set also emits
-`preview-feature-conformance.pdf`, a native-only two-page PDF/A-2b + PDF/UA-1
-specimen. Its test checks QPDF validity, XMP identification, the embedded ICC
-output intent, tagged structure, language, page tab order, embedded fonts and
-alternative text for informative images. WebKit does not generate this file.
+`preview-feature-conformance.pdf`, a native-only PDF/A-2b specimen. Its test
+checks QPDF validity, XMP identification, the embedded ICC output intent and
+embedded fonts. A separate PDF/A-2b + PDF/UA-1 version of the same structured
+document is written to
+`tests/previews/native/conformance/preview-feature-conformance-ua.pdf` by the
+PDF/UA structured-preview test. It is not part of the visual baseline corpus
+and currently fails independent PDF/UA validation. The separate image specimen
+tests tagged structure, language, page tab order and alternative text.
+WebKit does not generate these files.
 
 Regenerate the claim-form pair with `-Dintegration-test-filter="claim form"`
 using the GTK/Broadway environment above. The Docker images include
@@ -291,6 +296,51 @@ Environment/corpus drift fails rather than silently approving output.
 Review the PDFs before explicitly running `visual --update` in the approved
 environment and committing the updated baselines/manifest. WebKit comparison
 is not pixel parity and must not replace own-renderer regression checks.
+
+### Independent PDF profile validation
+
+Install the [veraPDF CLI](https://docs.verapdf.org/install/) separately and
+generate the integration previews first. Validate both profiles explicitly for
+the combined image specimen:
+
+```sh
+python3 tests/validate_conformance.py \
+  --pdfa tests/previews/native/preview-feature-conformance.pdf \
+  --pdfa tests/previews/native/preview-feature-conformance-image.pdf \
+  --pdfua tests/previews/native/preview-feature-conformance-image.pdf \
+  --pdfua tests/previews/native/conformance/preview-feature-image-labelledby.pdf \
+  --pdfua tests/previews/native/conformance/preview-feature-image-self-labelledby.pdf \
+  --pdfua tests/previews/native/conformance/preview-feature-image-nested-labelledby.pdf \
+  --pdfua tests/previews/native/conformance/preview-feature-image-embedded-alt.pdf \
+  --pdfua tests/previews/native/conformance/preview-feature-image-embedded-svg-title.pdf \
+  --pdfua tests/previews/native/conformance/preview-feature-hidden-graphics.pdf \
+  --pdfua tests/previews/native/conformance/preview-feature-svg-title.pdf
+```
+
+The representative structured specimen can also be checked with `--pdfua
+tests/previews/native/conformance/preview-feature-conformance-ua.pdf`; this
+check currently fails because some drawing operations are not tagged.
+Use `--validator /path/to/verapdf` if the executable is not on `PATH`.
+Missing tools, missing files, failed checks and malformed reports fail the
+command. These are sample-specific machine checks, not certification or a
+substitute for reading-order and assistive-technology review. veraPDF does not
+validate PDF/X-4. For a separate, experimental check, install
+[`proof-pdf`](https://github.com/release-art/proofpress) 0.5.0 in an isolated
+environment and use the same runner:
+
+```sh
+python3 tests/validate_conformance.py --pdfx path/to/sample.pdf
+```
+
+Use `--pdfx-validator /path/to/proof-pdf` if needed. Warnings are printed even
+when the validator passes; review them with the printer. The runner requires
+the expected PDF/X-4 report and rejects errors and incomplete results.
+The tool is alpha software; its result is not certification or a substitute
+for the printer's preflight. PDF/X-4 generation is currently disabled because
+its previous output failed this check, as described in
+[Rendering](rendering.md#pdfx-4).
+Complex PDF/UA output still has known gaps described in
+[Rendering](rendering.md#pdfa-2b-and-pdfua-1).
 
 ## Mutation and soak workloads
 

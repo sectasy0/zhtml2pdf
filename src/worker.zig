@@ -42,8 +42,8 @@ pub fn report(allocator: std.mem.Allocator, directory: [:0]const u8) !void {
         const status: maestro.Status = switch (err) {
             error.SandboxUnavailable => .sandbox_unavailable,
             error.ResourceLimit, error.ImageTooLarge, error.StreamTooLong, error.OutOfMemory => .resource_limit,
-            error.UnsupportedCss, error.InvalidCssSyntax, error.MissingGlyphs, error.MissingBarcodeAlternativeText => .unsupported,
-            error.InvalidRendererOptions, error.InvalidBarcodeOptions, error.InvalidBarcodeData, error.MissingBarcodeData, error.InvalidFormField => .invalid_request,
+            error.UnsupportedCss, error.UnsupportedArtifactNavigation, error.UnsupportedPdfUaListStacking, error.UnsupportedPdfUaTableHeaders, error.UnsupportedPdfUaInsideList, error.UnsupportedPdfUaOpacity, error.UnsupportedPdfUaFigure, error.UnsupportedPdfUaLabelledBy, error.UnsupportedPdfUaSvgTitle, error.PdfXColorWorkflowUnavailable, error.InvalidCssSyntax, error.MissingGlyphs, error.MissingBarcodeAlternativeText => .unsupported,
+            error.InvalidRendererOptions, error.PdfXDatesRequired, error.InvalidBarcodeOptions, error.InvalidBarcodeData, error.MissingBarcodeData, error.InvalidFormField => .invalid_request,
             error.BarcodeAllocationFailed => .resource_limit,
             else => .render_failed,
         };
@@ -53,6 +53,10 @@ pub fn report(allocator: std.mem.Allocator, directory: [:0]const u8) !void {
                 error.PdfUaStructureMissing, error.MissingImageAlternativeText => .missing_structure_tree,
                 error.PdfOutputIntentMissing => .missing_output_intent,
                 error.PdfPageBoxInvalid => .invalid_page_box,
+                error.PdfXDatesRequired => .pdfx_dates_required,
+                error.PdfXColorWorkflowUnavailable => .pdfx_color_workflow_unavailable,
+                error.UnsupportedPdfUaLabelledBy => .unsupported_image_label_reference,
+                error.UnsupportedPdfUaSvgTitle => .unsupported_svg_title,
                 else => .unsupported_pdf_version,
             },
             .severity = .@"error",
@@ -120,7 +124,6 @@ pub fn run(allocator: std.mem.Allocator, directory: [:0]const u8, enforce_isolat
     try options.validate();
     try features.validate(options.pdf_version);
     try policy.validate();
-
     if (request.html.len == 0 or request.html.len >= options.max_input_bytes) return error.InvalidRendererOptions;
     if (request.resources.len > 256) return error.InvalidRendererOptions;
 
@@ -145,6 +148,10 @@ pub fn run(allocator: std.mem.Allocator, directory: [:0]const u8, enforce_isolat
     if (enforce_isolation and (c.geteuid() == 0 or sentinel.zhtml2pdf_worker_isolate(directory.ptr) != 0))
         return error.SandboxUnavailable;
 
+    var feature_options = options.pdfWriteOptions();
+    feature_options.features = features;
+    try preflight.validateFeatures(feature_options);
+
     // The snapshot has no caller-controlled filesystem resources.
     options.allow_local_images = 0;
     const input_path = try std.fs.path.joinZ(allocator, &.{ directory, "input.html" });
@@ -161,9 +168,11 @@ pub fn run(allocator: std.mem.Allocator, directory: [:0]const u8, enforce_isolat
     write_options.features = features;
     write_options.language = diagnostics.language[0..diagnostics.language_len];
     write_options.image_alternatives = diagnostics.image_alternatives;
+    write_options.table_cell_spans = diagnostics.table_cell_spans;
     write_options.form_fields = diagnostics.form_fields;
 
-    const pdf = try metadata.finalize(allocator, raw, write_options);
+    var metadata_warnings: metadata.Warnings = .{};
+    const pdf = try metadata.finalize(allocator, raw, write_options, &metadata_warnings);
     if (pdf.len > policy.max_output_bytes) return error.ResourceLimit;
 
     if (!request.preflight) {
@@ -171,8 +180,25 @@ pub fn run(allocator: std.mem.Allocator, directory: [:0]const u8, enforce_isolat
         try file_io.writeFileAbsolute(output, pdf);
     }
 
-    const diagnostic_message = if (request.preflight)
-        try preflight.publicReportJson(
+    const warning_detail = if (metadata_warnings.count != 0)
+        try std.fmt.allocPrint(allocator, "PDF finalizer reported {d} warning(s); first: {s}{s}", .{
+            metadata_warnings.count,
+            if (metadata_warnings.first_len != 0) metadata_warnings.first[0..metadata_warnings.first_len] else "not available",
+            if (metadata_warnings.first_truncated) " (truncated)" else "",
+        })
+    else
+        null;
+    const diagnostic_message = if (request.preflight) blk: {
+        var warning_issue: [1]preflight.PublicIssue = undefined;
+        const issues: []const preflight.PublicIssue = if (warning_detail) |detail| issues_blk: {
+            warning_issue[0] = .{
+                .code = @tagName(preflight.Code.pdf_metadata_warning),
+                .severity = "warning",
+                .message = detail,
+            };
+            break :issues_blk &warning_issue;
+        } else &.{};
+        break :blk try preflight.publicReportJson(
             allocator,
             true,
             @tagName(maestro.Status.ok),
@@ -180,14 +206,18 @@ pub fn run(allocator: std.mem.Allocator, directory: [:0]const u8, enforce_isolat
             diagnostics.unsupported_css,
             diagnostics.missing_glyphs,
             diagnostics.form_fields.len,
-            &.{},
-        )
-    else
-        try std.fmt.allocPrint(
+            issues,
+        );
+    } else blk: {
+        const metrics = try std.fmt.allocPrint(
             allocator,
             "pages={d}; form_fields={d}; unsupported_css={d}; missing_glyphs={d}; omitted={s}",
             .{ diagnostics.pages, diagnostics.form_fields.len, diagnostics.unsupported_css, diagnostics.missing_glyphs, diagnostics.details[0..diagnostics.details_len] },
         );
+        if (warning_detail) |detail|
+            break :blk try std.fmt.allocPrint(allocator, "{s}; {s}", .{ metrics, detail });
+        break :blk metrics;
+    };
 
     return .{
         .status = .ok,
